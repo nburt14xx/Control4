@@ -748,5 +748,18 @@ ReceivedFromProxy(5001, 'DEVICE_DESELECTED', { ROOMID = '14' })
 Properties['Now Playing Refresh (s)'] = '5'
 stub.urlRequests = {}
 
+------------------------------------------------------------------ Bridge Status after launches
+stub.urlRequests = {}
+LaunchOnShield({ package = 'com.netflix.ninja' }, nil, nil)
+respondTo('/api/launch', 400, 'BAD REQUEST: Syntax error. Usage: GET /example/file.html')
+find(Properties['Bridge Status'], 'Launch failed: HTTP 400: BAD REQUEST: Syntax error', 'a plain-text refusal is shown, not just the code')
+LaunchOnShield({ package = 'com.netflix.ninja' }, nil, nil)
+respondTo('/api/launch', 400, '{"ok":false,"message":"no watch next row 7 (list may have changed; refresh)","launched":""}')
+find(Properties['Bridge Status'], 'no watch next row 7', 'the app\'s reason is shown')
+LaunchOnShield({ package = 'com.netflix.ninja' }, nil, nil)
+respondTo('/api/launch', 200, '{"ok":true,"message":"launched"}')
+eq(Properties['Bridge Status'], 'Online', 'a successful launch clears the old failure')
+stub.urlRequests = {}
+
 print(string.format('%d passed, %d failed', passed, failed))
 if (failed > 0) then os.exit(1) end

@@ -12,7 +12,7 @@ control driver (Shield Control Device ID), which can live in any room.
 Lua 5.1 (Control4 DriverWorks).
 --]]
 
-DRIVER_VERSION = "0.7.0"
+DRIVER_VERSION = "0.7.1"
 
 MSP_PROXY = 5001          -- media_service proxy binding: browse, search, poster Now Playing
 REMOTE_PROXY = 5002       -- media_player proxy binding: Control4's standard remote screen
@@ -394,6 +394,9 @@ function BridgeRequest(method, path, body, callback)
 			if (type(data) == 'table') then
 				if (data.error) then msg = msg .. ': ' .. tostring(data.error)
 				elseif (data.message) then msg = msg .. ': ' .. tostring(data.message) end
+			elseif (type(data) == 'string' and trim(data) ~= '') then
+				-- not JSON: the HTTP server itself refused the request; say what it said
+				msg = msg .. ': ' .. trim(data):sub(1, 160)
 			end
 			if (responseCode == 0) then SetBridgeOnline(false, msg) end
 			if (callback) then callback(msg, data, responseCode) end
@@ -694,6 +697,8 @@ function LaunchOnShield(target, display, roomId, onResult)
 				return
 			end
 			dbg('launch ok: ' .. tostring(type(data) == 'table' and data.message or data))
+			-- clear an earlier "Launch failed" so the status reflects now
+			C4:UpdateProperty('Bridge Status', 'Online')
 			if (onResult) then onResult(true) end
 		end)
 	end
