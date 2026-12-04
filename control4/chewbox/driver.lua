@@ -4,8 +4,12 @@
   Design (after Kaleidescape's player driver): one media_player proxy, the box
   draws its own on-screen UI, and Control4 sends it remote keys. The remote's
   d-pad and the touchscreen's d-pad both arrive here as proxy commands and go
-  to the box as keystrokes, so navigation works in the Chew Box UI, streaming
-  apps and MythTV alike.
+  to the box as keystrokes, so navigation works in the Chew Box UI and MythTV.
+  Inside a streaming app the box itself also acts on some keys: Left/Right
+  (and Scan) do the app's Back/Forward too (history back, or a click on the
+  app's seek button), Page Up/Down zoom the page. So in apps those keys are
+  sent once per press, never repeated while held, and Guide/Favorites (Chrome
+  shortcuts there) are not sent at all.
 
   Transport: HTTP POST to the box's API on port 6555, body cmd=api://<request>.
   That API passes its arguments to a shell, so this driver only ever sends
@@ -17,12 +21,13 @@
   its property, or ACTIONS["Stream Record"] here.
 ]]
 
-DRIVER_VERSION = "1.3.0"
+DRIVER_VERSION = "1.4.0"
 
 local PROXY_BINDING = 5002
 local NET_BINDING = 6001
 local REQUEST_TIMEOUT_MS = 6000
 local LAUNCH_RELEASE_MS = 500     -- app launches: stop waiting for an answer after this
+local LAUNCH_REPEAT_MS = 5000     -- the same app asked for again this soon is one launch (a second one restarts it)
 local TAP_GUARD_MS = 300          -- START_x and plain x this close together are one press
 local CTL_EVERY_N_POLLS = 6       -- re-read the helper status every Nth poll
 local MAX_QUEUE = 16
@@ -31,6 +36,11 @@ local HOLD_REPEAT_MS = 220
 local HOLD_FIRST_DELAY_MS = 450
 local HOLD_MAX_MS = 8000
 local DEBUG_AUTO_OFF_MS = 2 * 60 * 60 * 1000
+-- While a streaming app is open the box answers Left/Right (and Page Up/Down)
+-- itself a moment later with Alt+Left/Right (Ctrl+plus/minus). A key sent in
+-- that moment arrives with Alt held: Alt+6 restarts the box. So the next key
+-- waits this long after those.
+local KEY_GAP_MS = 500
 
 CB = CB or {}   -- driver internals, global so the test harness can reach them
 
@@ -62,7 +72,7 @@ local KEYS = set({
   "left", "right", "up", "down", "menu", "enter", "exit", "home", "info", "guide",
   "play", "pause", "playpause", "stop", "forward", "backward", "comskip", "comskipback",
   "pgup", "pgdn", "subtitles", "streamrecord", "timesave", "appexit", "tab", "delete",
-  "chanprev", "chanfav", "chan+", "chan-", "mute", "vol+", "vol-",
+  "chanfav", "chan+", "chan-", "mute", "vol+", "vol-",
   "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
 })
 
@@ -75,8 +85,12 @@ local FIXED = set({
 
 -- Chew Box settings helper (chew-box/scripts/chewbox-ctl.sh). The box's server
 -- runs these as plain shell commands, so only these exact strings are sent.
-local CTL_PATH = "/home/mythtv/bin/chewbox-ctl.sh"
-local CTL = set({ "ctl:status", "ctl:upscale on", "ctl:upscale off", "ctl:upscale toggle", "ctl:front" })
+-- It lives in our own folder: /home/mythtv/bin is the box's /opt/System/bin.
+local CTL_PATH = "/home/mythtv/chewbox/bin/chewbox-ctl.sh"
+local CTL = set({ "ctl:status", "ctl:upscale on", "ctl:upscale off", "ctl:upscale toggle", "ctl:front", "ctl:rec",
+  "ctl:mythtv" })
+-- helper commands whose answer is not the status list
+local CTL_NO_STATUS = set({ "ctl:front", "ctl:mythtv" })
 
 local function Allowed(req)
   if type(req) ~= "string" or #req > 80 then return false end
@@ -122,6 +136,22 @@ local ACTIONS = {
   ["Toggle Upscaler"]   = "ctl:upscale toggle",
 }
 CB.ACTIONS = ACTIONS
+
+-- Keys that do harm inside a streaming app (its Chrome window has focus):
+-- Ctrl+G opens Chrome's find bar, which then swallows the arrow keys;
+-- Ctrl+N opens a second browser window over the app.
+local NOT_IN_APPS = set({ "key.guide", "key.chanfav" })
+-- Keys the box answers itself while an app is open (see KEY_GAP_MS).
+local GAP_AFTER = set({ "key.left", "key.right", "key.backward", "key.forward", "key.pgup", "key.pgdn" })
+-- Held keys that repeat, except inside an app: there the box turns every
+-- press into Back/Forward or a zoom step (its own remote sends one per hold).
+local ONCE_IN_APPS = set({ "LEFT", "RIGHT", "SCAN_FWD", "SCAN_REV", "PAGE_UP", "PAGE_DOWN" })
+-- While the app in front is being recorded these would act on the recording:
+-- Left/Right/Scan/Page become the box's Back/Forward/zoom there, and Play/Pause/
+-- Stop pause the recorded stream. They are not sent then. Up/Down/OK/Back and
+-- digits still are (to answer an app's "Are you still watching?", say).
+local NOT_WHILE_RECORDING = set({ "LEFT", "RIGHT", "SCAN_FWD", "SCAN_REV", "PAGE_UP", "PAGE_DOWN",
+  "PLAY", "PAUSE", "STOP", "PLAYPAUSE", "PLAY_PAUSE" })
 
 -- Proxy command -> bindable key label (property "Playing: <label> key" / "Menus: <label> key").
 local BOUND_KEYS = {
@@ -173,6 +203,7 @@ local S = {
   app = "",
   recording = false,
   recApp = "",
+  recByHelper = false,    -- true once chewbox-ctl.sh reports recordings (it reads the process list)
   statusText = "",
   apps = {},
 }
@@ -256,7 +287,10 @@ function CB.Post(req, cb)
     watchdog = stopTimer(watchdog)
     if ticket then pending[ticket] = nil end
     CB.NoteResult(ok)
-    if ok and CTL[req] and req ~= "ctl:front" then CB.ApplyCtl(body) end
+    if ok and CTL[req] and not CTL_NO_STATUS[req] then
+      if req ~= "ctl:rec" then CB.ApplyCtl(body) end
+      CB.ApplyRec(body)
+    end
     cb(ok, body or "")
   end
 
@@ -319,8 +353,12 @@ function CB.Pump()
   busy = true
   local item = table.remove(queue, 1)
   CB.Post(item.req, function(ok, body)
-    busy = false
     if item.cb then item.cb(ok, body) end
+    if GAP_AFTER[item.req] and S.engine == "app"
+       and startTimer(KEY_GAP_MS, function() busy = false CB.Pump() end) then
+      return
+    end
+    busy = false
     CB.Pump()
   end)
 end
@@ -380,8 +418,8 @@ end
 ------------------------------------------------------------------------------
 -- Playback status. The box answers state.playback with one line, e.g.
 --   "Video Playback is active (MFE)"            "Video Playback is paused (MFE)"
---   "Video Playback is active (App open: Netflix)"
---   "Video Playback is stopped (App open: Hulu, App Recording: Hulu)"
+--   "Video Playback is active (App open: Netflix:0)"
+--   "Video Playback is stopped (App open: Hulu:0, App Recording: Hulu:0)"
 --   "Music Playback is active (playing: Album/Song.mp3)"
 --   "Playback is stopped"
 ------------------------------------------------------------------------------
@@ -418,7 +456,9 @@ function CB.ApplyStatus(r)
   local prev = { playback = S.playback, app = S.app, recording = S.recording, engine = S.engine }
   local first = not S.seen      -- first answer since the driver started: no events
   S.seen = true
-  S.playback, S.engine, S.app, S.recording, S.recApp = r.playback, r.engine, r.app, r.recording, r.recApp
+  S.playback, S.engine, S.app = r.playback, r.engine, r.app
+  -- the helper's answer (process list) wins over the status line's "App Recording"
+  if not S.recByHelper then S.recording, S.recApp = r.recording, r.recApp end
 
   if prev.playback ~= S.playback then
     setVar("PLAYBACK_STATE", S.playback)
@@ -436,13 +476,7 @@ function CB.ApplyStatus(r)
       if S.app ~= "" then fire("App Opened") else fire("App Closed") end
     end
   end
-  if prev.recording ~= S.recording then
-    setVar("RECORDING", S.recording and "1" or "0")
-    setVar("RECORDING_APP", S.recApp)
-    if not first then
-      if S.recording then fire("Recording Started") else fire("Recording Stopped") end
-    end
-  end
+  if prev.recording ~= S.recording then CB.RecordingChanged(first) end
   -- When a video ends the box leaves its old MythTV menu in front: bring the
   -- Chew Box home screen back so the remote lands on it.
   if not first and S.power and VIDEO_ENGINE[prev.engine] and S.app == ""
@@ -450,6 +484,36 @@ function CB.ApplyStatus(r)
     CB.Post("ctl:front")
   end
   CB.RefreshStatusText()
+end
+
+function CB.RecordingChanged(quiet)
+  setVar("RECORDING", S.recording and "1" or "0")
+  setVar("RECORDING_APP", S.recApp)
+  if not quiet then
+    if S.recording then fire("Recording Started") else fire("Recording Stopped") end
+  end
+end
+
+-- chewbox-ctl.sh (1.4.0 and later) lists running stream recordings from the
+-- process list: "recording=Netflix:0,Hulu:1", empty when none. The box's own
+-- status line can't be trusted for this: it keeps "App Recording" after a
+-- recording ended, names one app only, and loses a recording whose app window
+-- was closed. Returns nil when the answer has no such line (older helper).
+function CB.ApplyRec(body)
+  local list = (body or ""):match("recording=([^\r\n]*)")
+  if not list then return nil end
+  list = list:gsub("%s+$", "")
+  local first = list:match("^([^,]+)") or ""
+  local rec, app = list ~= "", (first:gsub(":%d+$", ""))
+  local quiet = not S.recByHelper and not S.seen
+  S.recByHelper = true
+  if rec ~= S.recording or app ~= S.recApp then
+    local changed = rec ~= S.recording
+    S.recording, S.recApp = rec, app
+    if changed then CB.RecordingChanged(quiet) else setVar("RECORDING_APP", app) end
+    CB.RefreshStatusText()
+  end
+  return rec
 end
 
 -- chewbox-ctl.sh answers with key=value lines, e.g. "upscale=on".
@@ -498,15 +562,21 @@ function CB.PollOnce(cb)
   local seq, idle = keySent, keySent == keySeq
   CB.Post("state.playback", function(ok, body)
     pollInFlight = false
+    local function done()
+      if cb then cb(ok) end
+      local w = pollWaiters
+      pollWaiters = {}
+      for _, f in ipairs(w) do f(ok) end
+    end
     if ok then
       -- only an answer asked for after the last Play/Pause was acknowledged counts
       if idle and seq == keySent then S.expect = nil end
       CB.ApplyStatus(CB.ParsePlayback(body))
+      -- recordings only start in an app, and outlive it until their timer ends;
+      -- whoever waits for this poll gets the answer once that is known too
+      if S.recByHelper and (S.app ~= "" or S.recording) then CB.Post("ctl:rec", done) return end
     end
-    if cb then cb(ok) end
-    local w = pollWaiters
-    pollWaiters = {}
-    for _, f in ipairs(w) do f(ok) end
+    done()
   end)
   -- the upscaler can also be switched on screen: re-read it now and then
   pollCount = pollCount + 1
@@ -528,11 +598,13 @@ end
 ------------------------------------------------------------------------------
 -- Apps
 ------------------------------------------------------------------------------
--- get.apps:video answers with JSON objects like {"type":"video","name":"Netflix","logofile":"..."}.
+-- get.apps:video answers with JSON objects like {"type":"video","name":"Netflix","logofile":"..."}
+-- inside a manifest that has a "name" of its own ("ModulusStreamApps"): only
+-- names that follow a "type" are apps.
 function CB.ParseApps(body)
   local names, seen = {}, {}
-  for name in (body or ""):gmatch('"name"%s*:%s*"([^"]*)"') do
-    if name:match("^[%w ]+$") and name:match("%w") and not seen[name] then
+  for name in (body or ""):gmatch('"type"%s*:%s*"[^"]*"%s*,%s*"name"%s*:%s*"([^"]*)"') do
+    if name:match("^[%w &+]+$") and name:match("%w") and #name <= 40 and not seen[name] then
       seen[name] = true
       names[#names + 1] = name
     end
@@ -557,9 +629,11 @@ end
 -- The box finds an app by its launcher FILE name (modulus-Disney+.sh), while
 -- get.apps lists the name inside it ("Disneyplus", "YouTube TV"). Spaces go,
 -- and a trailing "plus" goes, so the word matches the file name.
-local LAUNCH_AS = { playstationvue = "PSVue", sundancenow = "Sundance" }   -- file name unlike the listed name
+-- file name unlike the listed name; the box matches the word against the launcher's path, any case
+local LAUNCH_AS = { playstationvue = "PSVue", sundancenow = "Sundance", ["at&ttvnow"] = "ATT" }
 function CB.LaunchName(name)
   name = (name or ""):gsub("%s+", "")
+  if LAUNCH_AS[name:lower()] then return LAUNCH_AS[name:lower()] end
   if not name:match("^%w+$") then return nil end
   if LAUNCH_AS[name:lower()] then return LAUNCH_AS[name:lower()] end
   local stem = name:match("^(%w-)[Pp][Ll][Uu][Ss]$")
@@ -567,12 +641,61 @@ function CB.LaunchName(name)
   return name
 end
 
+-- Opening an app first closes the open one (the box's "app -k"), and on this
+-- box that happens even while it is being recorded. So no launch while a
+-- stream recording runs: the event lets programming tell the room why.
+local lastLaunch = { name = nil, timer = nil }
 function CB.LaunchApp(name)
   local launch = CB.LaunchName(name)
   if not launch then dbg("bad app name", name) return false end
-  return CB.Send("play.app:" .. launch, function(ok)
-    if ok then CB.PollSoon(4000) end   -- the box tells us when the app is really open
+  if lastLaunch.name == launch then dbg("already opening", launch) return true end
+  local function go()
+    if S.recording then
+      dbg("not opening", launch, "- recording", S.recApp)
+      fire("Refused While Recording")
+      return
+    end
+    lastLaunch.name = launch
+    lastLaunch.timer = stopTimer(lastLaunch.timer)
+    lastLaunch.timer = startTimer(LAUNCH_REPEAT_MS, function() lastLaunch.name = nil end)
+    CB.Send("play.app:" .. launch, function(ok)
+      if ok then CB.PollSoon(4000) end   -- the box tells us when the app is really open
+    end)
+  end
+  if S.recByHelper then CB.Post("ctl:rec", go) else go() end   -- ask fresh: recordings end on a timer
+  return true
+end
+
+-- Library items. Every play by the box's player starts with "app -k", which
+-- closes the open app window (the home screen is not one, it stays). During a
+-- stream recording that window is the one being recorded, and its recorder
+-- would go on recording a closed window: so not while a recording runs.
+function CB.PlayItem(id)
+  CB.PollOnce(function()
+    if S.recording then
+      dbg("not playing item", id, "- recording", S.recApp)
+      fire("Refused While Recording")
+      return
+    end
+    CB.Send("play.movies:" .. id)
   end)
+  return true
+end
+
+-- "Stop Playback" closes an open app at once, with no question asked. During a
+-- stream recording that leaves the recorder running on a dead window, so it is
+-- refused then (Exit App still works: the box itself asks before stopping a
+-- recording).
+function CB.StopPlayback()
+  CB.PollOnce(function()
+    if S.recording then
+      dbg("Stop Playback refused: recording", S.recApp)
+      fire("Refused While Recording")
+      return
+    end
+    CB.Send("play.stop")
+  end)
+  return true
 end
 
 ------------------------------------------------------------------------------
@@ -587,6 +710,10 @@ function CB.RunAction(name)
   local req = ACTIONS[name]
   if req == nil then dbg("unknown action", name) return false end
   if req == false then return true end
+  if NOT_IN_APPS[req] and S.engine == "app" then dbg("not sent inside an app:", req) return false end
+  -- MythTV changes screen through its network port without coming forward:
+  -- bring its window in front of the home screen first
+  if req == "jump.dvr.recorded" then CB.Send("ctl:mythtv") end
   return CB.Send(req)
 end
 
@@ -634,6 +761,7 @@ local function startHold(cmd)
   if not req then return end
   if tap.plain == cmd then tap.plain = nil else CB.Send(req) end
   noteTap("start", cmd)
+  if S.engine == "app" and ONCE_IN_APPS[cmd] then return end
   local h = { cmd = cmd, req = req, elapsed = 0 }
   hold = h
   h.timer = startTimer(HOLD_FIRST_DELAY_MS, function()
@@ -684,13 +812,19 @@ function CB.PowerOff()
   if wasOn then fire("Power Off") end
   local mode = Properties["When Room Turns Off"] or ""
   if mode ~= "Leave Chew Box as is" then
-    if S.recording then
-      dbg("room off: recording in progress, leaving playback alone")
-    elseif S.engine == "app" then
-      CB.Send("play.stop")          -- closes the streaming app, back to the menu
-    elseif CB.InPlaybackMode() then
-      CB.Send("key.stop")           -- MythTV / video player stop
+    local function stop()
+      if S.power then return end    -- the room came back on meanwhile
+      if S.recording then
+        dbg("room off: recording in progress, leaving playback alone")
+      elseif S.engine == "app" then
+        CB.Send("play.stop")        -- closes the streaming app, back to the menu
+      elseif CB.InPlaybackMode() then
+        CB.Send("key.stop")         -- MythTV / video player stop
+      end
     end
+    -- a recording that ended on its timer leaves the app open and the room
+    -- silent until the app closes: ask the box, don't trust an old answer
+    if S.recByHelper then CB.Post("ctl:rec", stop) else stop() end
   end
   CB.StartPolling()
 end
@@ -705,10 +839,15 @@ function CB.HandleProxyCommand(cmd, params)
 
   if cmd == "ON" then CB.PowerOn() return true end
   if cmd == "OFF" then CB.PowerOff() return true end
+  if S.recording and S.engine == "app" and NOT_WHILE_RECORDING[cmd:match("^START_(.+)$") or cmd] then
+    dbg("not sent while the app is recording:", cmd)
+    return true
+  end
   if cmd == "PLAY" then return CB.Play() end
   if cmd == "PAUSE" then return CB.Pause() end
-  -- Streaming apps have no "stop": the transport's Stop button pauses there.
-  -- (MythTV and the video player still get a real stop.)
+  -- Streaming apps have no "stop": the transport's Stop button sends the
+  -- play/pause toggle there (the box has one key for Play, Pause and Stop in
+  -- apps; a second Stop resumes). MythTV and the video player get a real stop.
   if cmd == "STOP" and S.engine == "app" then return CB.Send("key.pause") end
 
   local base = cmd:match("^START_(.+)$")
@@ -761,9 +900,9 @@ function CB.HandleCommand(cmd, params)
     elseif a == "REFRESH_APPS" then
       CB.RefreshApps(function(ok) print("[Chew Box] apps: " .. (ok and table.concat(S.apps, ", ") or "refresh failed")) end)
     elseif a == "PRINT_STATUS" then
-      print(string.format("[Chew Box] url=%s online=%s power=%s playback=%s engine=%s app=%s recording=%s queue=%d",
+      print(string.format("[Chew Box] url=%s online=%s power=%s playback=%s engine=%s app=%s recording=%s%s queue=%d",
         tostring(CB.BaseURL()), tostring(S.online), tostring(S.power), S.playback, S.engine, S.app,
-        tostring(S.recording), CB.QueueLength()))
+        tostring(S.recording), S.recByHelper and " (from helper)" or "", CB.QueueLength()))
     end
     return true
   end
@@ -771,11 +910,11 @@ function CB.HandleCommand(cmd, params)
   if cmd == "Play Library Item" then
     local id = tostring(params["Item ID"] or ""):gsub("%s+", "")
     if not id:match("^%d+$") then dbg("bad item id", id) return false end
-    return CB.Send("play.movies:" .. id)
+    return CB.PlayItem(id)
   end
   if cmd == "Run Action" then return CB.RunAction(params["Action"]) end
   if cmd == "Go Home" then return CB.Send("key.home") end
-  if cmd == "Stop Playback" then return CB.Send("play.stop") end
+  if cmd == "Stop Playback" then return CB.StopPlayback() end
   if cmd == "Stream Record" then return CB.RunAction("Stream Record") end
   if cmd == "Set Upscaler" then return CB.SetUpscaler(params["Mode"]) end
   if cmd == "Restart MythTV Frontend" then return CB.Send("sys.restart.MFE") end

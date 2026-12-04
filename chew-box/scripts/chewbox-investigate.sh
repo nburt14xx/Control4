@@ -27,6 +27,8 @@ api(){ curl -s -m 8 --data-urlencode "cmd=api://$1" http://localhost:6555/ 2>/de
 # -f: do not wait for other queries; -to 15: give up after 15 s (the wrapper's default waits without limit)
 sql(){ timeout 25 Mysql -f -to 15 -N "$1" 2>&1 | head -"${2:-12}"; }
 light(){ timeout 20 nice ionice -c3 "$@"; }   # disk reads that must not disturb a running recording
+# the helper: version 1.4.0 and later live in ~/chewbox/bin, older ones in ~/bin
+CTLX=""; for c in /home/mythtv/chewbox/bin/chewbox-ctl.sh /home/mythtv/bin/chewbox-ctl.sh; do [ -f "$c" ] && { CTLX=$c; break; }; done
 
 {
 echo "Chew Box investigation: $LABEL   $(date)"
@@ -63,20 +65,29 @@ sudo -n timeout 3 intel_gpu_top -l -s 1000 2>/dev/null | sed -n '1,2p;$p' | cut 
 
 line "2. HOME BUTTON HOOK (Home / room-on / Stop Playback depend on it)"
 MM=/opt/System/bin/mainmenu.sh
-ls -la $MM /home/mythtv/braun/mainmenu.sh.stock.bak 2>/dev/null
-echo "mentions braun: $(grep -ci braun $MM 2>/dev/null)"
+ls -la $MM /home/mythtv/braun/mainmenu.sh.stock.bak /home/mythtv/chewbox/backup/mainmenu.sh.stock-* 2>/dev/null
+echo "mentions braun: $(grep -ci braun $MM 2>/dev/null)   hook version: $(grep -o 'BRAUN-HOOK v[0-9]*' $MM 2>/dev/null | head -1)   md5: $(md5sum <$MM 2>/dev/null | cut -c1-12)"
+echo "hook state: $(cat /home/mythtv/.chewbox/homehook 2>/dev/null)   saved copy: $(cat /home/mythtv/.chewbox/homehook.backup 2>/dev/null)"
 echo "--- what was changed from stock ---"
-[ -f /home/mythtv/braun/mainmenu.sh.stock.bak ] && diff /home/mythtv/braun/mainmenu.sh.stock.bak $MM | head -60
+STOCK=$(cat /home/mythtv/.chewbox/homehook.backup 2>/dev/null); [ -f "$STOCK" ] || STOCK=/home/mythtv/braun/mainmenu.sh.stock.bak
+[ -f "$STOCK" ] && diff "$STOCK" $MM | head -80
 echo "--- lines that decide whether Home closes Chrome / the home screen ---"
 grep -nE 'chrome -k|chromekillOK|/tmp/gsr|nkill mpv|braun' $MM 2>/dev/null | cut -c1-200
 [ -f /opt/System/.bin/mainmenu.sh ] && { cmp -s /opt/System/.bin/mainmenu.sh $MM && echo "master copy in /opt/System/.bin: same" || echo "master copy in /opt/System/.bin: DIFFERENT (an update could put that one back)"; }
-echo "--- autostart entry ---"
-cat /home/mythtv/.config/autostart/braun-home.desktop 2>/dev/null
+echo "--- autostart entries that start the home screen ---"
+grep -l 'braun' /home/mythtv/.config/autostart/*.desktop 2>/dev/null | while read -r f; do echo "### $f"; grep -E '^(Exec|Hidden|X-GNOME-Autostart-enabled)=' "$f"; done
+echo "--- box updates: can they bring back a stock mainmenu.sh? ---"
+echo "updater repo in pacman.conf: $(grep -c '^\[mod-prop\]' /etc/pacman.conf 2>/dev/null)   cron: $(sudo -n crontab -l 2>/dev/null | grep -c mod-auto-update)   swupdisable: $(grep -h '^swupdisable=' /home/mythtv/.scripts.cfg 2>/dev/null)"
+echo "package: $(pacman -Q mms-scripts 2>/dev/null)   owns mainmenu.sh: $(pacman -Qqo /opt/System/bin/mainmenu.sh 2>/dev/null)"
+tail -5 /.t/mod-update.log 2>/dev/null | cut -c1-160
 
 line "3. HOME SCREEN (kiosk) AND ITS SAVED DATA"
 echo "installed UI version: $(grep -o "UI_VERSION = '[^']*'" /home/mythtv/braun/app.js 2>/dev/null)"
-ls -la /home/mythtv/braun /home/mythtv/bin 2>/dev/null
-echo "helper: $(/home/mythtv/bin/chewbox-ctl.sh status 2>&1 | tr '\n' ' ')"
+ls -la /home/mythtv/braun /home/mythtv/chewbox/bin 2>/dev/null; ls -la /home/mythtv/bin 2>/dev/null | head -3
+echo "our scripts in the box's own folder (1.3.0 and older put them there): $(ls /opt/System/bin 2>/dev/null | grep -E '^(chewbox-ctl|braun-launch|chewbox-investigate|diagnostics|apply-braun-hook)\.sh$' | tr '\n' ' ')"
+echo "helper ($CTLX): $([ -n "$CTLX" ] && CHEWBOX_READONLY=1 bash "$CTLX" status 2>&1 | tr '\n' ' ')"
+echo "keep-alive loop: $(pgrep -f 'chewbox-ctl.sh watch' | wc -l) running   home screen Chrome: $(pgrep -f 'user-data-dir=.*braun-kiosk' | wc -l) processes"
+echo "kept closed on purpose: $(ls /home/mythtv/.chewbox/kiosk-off 2>/dev/null)"
 echo "old profile:  $(ls -d /tmp/braun-kiosk 2>/dev/null)   new profile: $(ls -d /home/mythtv/.config/braun-kiosk 2>/dev/null)"
 echo "/tmp is: $(df -hT /tmp 2>/dev/null | tail -1)"
 echo "link: $(ls -la /.t/htsrv/braun 2>/dev/null)"
@@ -133,6 +144,12 @@ grep -nE "Using srec parms|GSR log|Started record|Stream Recording Started|durat
 
 line "6. DISPLAY, SOUND, SLEEP (matters for recording with the TV off)"
 xrandr --current 2>/dev/null | grep -E ' connected|\*'
+echo "screen-mode lock (left by an app that closed badly, it stops 4K/frame-rate switching): $(ls -la --time-style=+%H:%M /tmp/.xrandrlock.* 2>/dev/null | awk '{print $6, $7}')"
+echo "--- Alt+digit shortcuts (Alt+6 restarts the box; a key sent while an app holds Alt can hit them) ---"
+xfconf-query -c xfce4-keyboard-shortcuts -l -v 2>/dev/null | grep -iE '<Alt>([0-9]|F[0-9])' | head -12
+echo "--- earlier shutdowns (a plain 'sudo reboot' may count as unsafe and trigger a database repair) ---"
+echo "unsafe shutdowns noted: $(grep -c 'not shutdown safely' /.t/ms1.log 2>/dev/null)"
+tail -3 /.t/ms0.log /.t/manage-db.log 2>/dev/null | cut -c1-160
 for c in /sys/class/drm/card*-*; do [ -r "$c/status" ] && echo "$(basename "$c"): $(cat "$c/status") enabled=$(cat "$c/enabled" 2>/dev/null) dpms=$(cat "$c/dpms" 2>/dev/null)"; done
 echo "recorder's own display test (0 = it refuses to record): $(xrandr 2>/dev/null | grep -c -m1 ' connected ')"
 xset q 2>/dev/null | grep -A3 -i 'dpms' | head -5
@@ -160,7 +177,7 @@ sql "select intid, left(filename,90), length, left(hash,16) from videometadata o
 echo "--- playback profiles (upscaler setting) ---"
 sql "select data, count(*) from displayprofiles where value='pref_upscale' group by data" 6
 echo "--- helper's library answer (first 400 characters) ---"
-/home/mythtv/bin/chewbox-ctl.sh library 2>/dev/null | head -c 400; echo
+[ -n "$CTLX" ] && bash "$CTLX" library 2>/dev/null | head -c 400; echo
 
 line "8. PERMISSIONS (performance mode, server)"
 echo "server runs as: $(ps -eo user:12,args | grep '[S]impleHTTPServerMMS' | awk '{print $1}' | sort -u | tr '\n' ' ')"
@@ -168,7 +185,7 @@ echo "passwordless sudo for mythtv: $(sudo -n true 2>/dev/null && echo yes || ec
 echo "tools: $(for t in ffmpeg ffprobe python3 wmctrl xdotool flock vainfo curl at; do command -v $t >/dev/null 2>&1 && echo -n "$t " || echo -n "[$t MISSING] "; done)"
 
 line "9. HARDWARE (diagnostics.sh)"
-for d in "$HERE/diagnostics.sh" /home/mythtv/bin/diagnostics.sh; do
+for d in "$HERE/diagnostics.sh" /home/mythtv/chewbox/bin/diagnostics.sh /home/mythtv/bin/diagnostics.sh; do
   [ -f "$d" ] && { bash "$d" 2>&1; break; }
 done
 echo

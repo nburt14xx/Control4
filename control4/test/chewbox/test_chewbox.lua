@@ -417,7 +417,7 @@ test("app list parse and Launch App", function()
     .. '{"type":"video","name":"Hulu","logofile":""},{"type":"video","name":"bad;name","logofile":""},'
     .. '{"type":"video","name":"Netflix","logofile":""}]')
   eq(table.concat(apps, ","), "Hulu,Netflix")
-  CB.RefreshApps(); answer("get.apps:video", '{"name":"Max"},{"name":"AppleTV"}')
+  CB.RefreshApps(); answer("get.apps:video", '{"name":"ModulusStreamApps","streaming_apps": [{"type":"video","name":"Max"},{"type":"video","name":"AppleTV"}]}')
   eq(table.concat(GetCommandParamList("Launch App", "App"), ","), "AppleTV,Max")
   eq(fake.props["Installed Apps"], "AppleTV, Max")
   ExecuteCommand("Launch App", { App = "Max" })
@@ -437,7 +437,8 @@ test("app names are sent the way the box's launcher finds them", function()
   eq(CB.LaunchName("PlayStation Vue"), "PSVue"); eq(CB.LaunchName("SUNDANCE NOW"), "Sundance")
   eq(CB.LaunchName("Plus"), "Plus")
   eq(CB.LaunchName("bad;name"), nil)
-  local apps = CB.ParseApps('{"name":"YouTube TV"},{"name":"Disneyplus"},{"name":" "},{"name":"a;b"}')
+  local apps = CB.ParseApps('{"type":"video","name":"YouTube TV"},{"type":"video","name":"Disneyplus"},'
+    .. '{"type":"video","name":" "},{"type":"video","name":"a;b"}')
   eq(table.concat(apps, ","), "Disneyplus,YouTube TV")
   ExecuteCommand("Launch App", { App = "YouTube TV" }); answer("play.app:YouTubeTV")
   ExecuteCommand("Launch App", { App = "Disneyplus" }); answer("play.app:Disney")
@@ -456,7 +457,7 @@ end)
 
 test("the DVR button arrives as PVR", function()
   Properties["Menus: DVR key"] = "MythTV Recordings"
-  ReceivedFromProxy(5002, "PVR", {}); answer("jump.dvr.recorded")
+  ReceivedFromProxy(5002, "PVR", {}); answer("/home/mythtv/chewbox/bin/chewbox-ctl.sh mythtv", "mythtv=ok"); answer("jump.dvr.recorded")
 end)
 
 test("START_x plus plain x for one tap is one key", function()
@@ -513,7 +514,7 @@ end)
 test("the home screen comes back in front only after a video ends in a room that is on", function()
   ReceivedFromProxy(5002, "ON", {}); drain("Video Playback is active (MFE)")
   CB.ApplyStatus(CB.ParsePlayback("Playback is stopped"))
-  answer("/home/mythtv/bin/chewbox-ctl.sh front", "front=ok")
+  answer("/home/mythtv/chewbox/bin/chewbox-ctl.sh front", "front=ok")
   CB.ApplyStatus(CB.ParsePlayback("Music Playback is active (playing: a/b.mp3)"))
   CB.ApplyStatus(CB.ParsePlayback("Playback is stopped"))
   eq(#unanswered(), 0, "music ending leaves the screen alone")
@@ -544,14 +545,16 @@ end)
 test("the helper status is re-read so the upscaler stays in step with the screen", function()
   CB.ApplyStatus(CB.ParsePlayback("Playback is stopped"))
   for _ = 1, 6 do CB.PollOnce(); answer("state.playback", "Playback is stopped") end
-  answer("/home/mythtv/bin/chewbox-ctl.sh status", "upscale=on\n")
+  answer("/home/mythtv/chewbox/bin/chewbox-ctl.sh status", "upscale=on\n")
   eq(fake.props["Upscaler"], "On")
 end)
 
 test("programming commands", function()
-  ExecuteCommand("Play Library Item", { ["Item ID"] = " 1280 " }); answer("play.movies:1280")
+  ExecuteCommand("Play Library Item", { ["Item ID"] = " 1280 " })
+  answer("state.playback", "Playback is stopped"); answer("play.movies:1280")
   ExecuteCommand("Go Home", {}); answer("key.home")
-  ExecuteCommand("Stop Playback", {}); answer("play.stop")
+  ExecuteCommand("Stop Playback", {})
+  answer("state.playback", "Playback is stopped"); answer("play.stop")
   ExecuteCommand("Stream Record", {}); answer("key.streamrecord")
   ExecuteCommand("Run Action", { Action = "Web Browser" }); answer("jump.browseweb")
   ExecuteCommand("Restart MythTV Frontend", {}); answer("sys.restart.MFE")
@@ -588,12 +591,12 @@ local function rawBody(p) return p.req end   -- fake decodes the whole cmd= valu
 
 test("Set Upscaler sends the fixed helper command and shows the result", function()
   ExecuteCommand("Set Upscaler", { Mode = "On" })
-  eq(rawBody(fake.posts[1]), "/home/mythtv/bin/chewbox-ctl.sh upscale on")
+  eq(rawBody(fake.posts[1]), "/home/mythtv/chewbox/bin/chewbox-ctl.sh upscale on")
   answer(nil, "version=1.1.0\nupscale=on\nperf=off\nthumbs=0\n")
   eq(fake.props.Upscaler, "On")
   eq(fake.vars.UPSCALER, "1")
   ExecuteCommand("Set Upscaler", { Mode = "Toggle" })
-  eq(rawBody(fake.posts[2]), "/home/mythtv/bin/chewbox-ctl.sh upscale toggle")
+  eq(rawBody(fake.posts[2]), "/home/mythtv/chewbox/bin/chewbox-ctl.sh upscale toggle")
   answer(nil, "upscale=off\n")
   eq(fake.props.Upscaler, "Off")
 end)
@@ -601,11 +604,11 @@ end)
 test("Toggle Upscaler is a bindable key action", function()
   Properties["Menus: Blue key"] = "Toggle Upscaler"
   ReceivedFromProxy(5002, "PROGRAM_D", {})
-  eq(rawBody(fake.posts[1]), "/home/mythtv/bin/chewbox-ctl.sh upscale toggle")
+  eq(rawBody(fake.posts[1]), "/home/mythtv/chewbox/bin/chewbox-ctl.sh upscale toggle")
 end)
 
 test("helper not installed shows a hint, other modes refused", function()
-  CB.Post("ctl:status"); answer(nil, "bash: /home/mythtv/bin/chewbox-ctl.sh: No such file or directory\n")
+  CB.Post("ctl:status"); answer(nil, "bash: /home/mythtv/chewbox/bin/chewbox-ctl.sh: No such file or directory\n")
   assert(fake.props.Upscaler:find("install"), fake.props.Upscaler)
   eq(CB.SetUpscaler("max; reboot"), false)
   eq(CB.Allowed("ctl:perf on"), false)
@@ -614,7 +617,194 @@ end)
 
 test("late init reads the upscaler state", function()
   OnDriverLateInit()
-  assert(has(sent(), "/home/mythtv/bin/chewbox-ctl.sh status"))
+  assert(has(sent(), "/home/mythtv/chewbox/bin/chewbox-ctl.sh status"))
+end)
+
+------------------------------------------------------------------------------
+-- 1.4.0: the box as the simulation showed it
+------------------------------------------------------------------------------
+local CTL = "/home/mythtv/chewbox/bin/chewbox-ctl.sh "
+local REAL_APPS = '{\n"manifest_version":"1.0",\n"name":"ModulusStreamApps",\n"itemcount":"3",\n'
+  .. '"streaming_apps": [{"type":"video","name":"AT&T TV NOW","logofile":"AT&T TV Now."},'
+  .. '{"type":"video","name":"Netflix","logofile":"Netflix."},{"type":"video","name":"Disneyplus","logofile":"Disney+."}]}'
+
+test("the app list leaves out the manifest's own name and keeps AT&T", function()
+  eq(table.concat(CB.ParseApps(REAL_APPS), ","), "AT&T TV NOW,Disneyplus,Netflix")
+  eq(CB.LaunchName("AT&T TV NOW"), "ATT")
+  ExecuteCommand("Launch App", { App = "AT&T TV NOW" }); answer("play.app:ATT")
+  eq(CB.Allowed("play.app:AT&T"), false, "the & itself never reaches the box")
+end)
+
+test("the helper's process list decides recording, not the status line", function()
+  CB.ApplyStatus(CB.ParsePlayback("Playback is stopped"))
+  CB.Post("ctl:status"); answer(CTL .. "status", "version=1.4.0\nupscale=off\nrecording=\n")
+  eq(CB.S.recByHelper, true); eq(CB.S.recording, false)
+  -- the box's line keeps "App Recording" after the recording ended: ignored
+  CB.ApplyStatus(CB.ParsePlayback("Video Playback is stopped (App open: Netflix:0, App Recording: Netflix:0)"))
+  eq(CB.S.recording, false); eq(CB.S.app, "Netflix")
+  local quietEvents = #fake.events
+  -- a poll with an app open also asks the helper
+  CB.PollOnce(); answer("state.playback", "Video Playback is active (App open: Netflix:0)")
+  answer(CTL .. "rec", "rec=Netflix:0|5|60m|Show S01E02\nrecording=Netflix:0\n")
+  eq(CB.S.recording, true); eq(CB.S.recApp, "Netflix"); eq(fake.vars.RECORDING, "1"); eq(fake.vars.RECORDING_APP, "Netflix")
+  eq(fake.events[#fake.events], "Recording Started")
+  assert(fake.props.Status:find("recording Netflix"), fake.props.Status)
+  -- two apps open: the line names only the last one and drops the recording; the helper still has it
+  CB.ApplyStatus(CB.ParsePlayback("Video Playback is active (App open: Hulu:0)"))
+  eq(CB.S.recording, true, "no false Recording Stopped")
+  assert(#fake.events == quietEvents + 2, "only App Opened... and Recording Started so far")
+  -- recorder gone (timer ended) while the app window stays
+  CB.Post("ctl:rec"); answer(CTL .. "rec", "recording=\n")
+  eq(CB.S.recording, false); eq(fake.events[#fake.events], "Recording Stopped")
+end)
+
+test("the first helper answer after start-up fires no event", function()
+  CB.Post("ctl:status"); answer(CTL .. "status", "upscale=off\nrecording=Hulu:1\n")
+  eq(CB.S.recording, true); eq(CB.S.recApp, "Hulu"); eq(#fake.events, 0)
+end)
+
+test("no app is opened while a stream recording runs", function()
+  CB.Post("ctl:status"); answer(CTL .. "status", "recording=Netflix:0\n")
+  ExecuteCommand("Launch App", { App = "Hulu" })
+  answer(CTL .. "rec", "recording=Netflix:0\n")                    -- asks fresh first
+  eq(#unanswered(), 0, "play.app not sent")
+  eq(fake.events[#fake.events], "Refused While Recording")
+  ExecuteCommand("Launch App", { App = "Hulu" })
+  answer(CTL .. "rec", "recording=\n")                             -- ended meanwhile
+  answer("play.app:Hulu")
+end)
+
+test("a library item while an app is open plays at once (the box's player closes the app)", function()
+  ExecuteCommand("Play Library Item", { ["Item ID"] = "12" })
+  answer("state.playback", "Video Playback is active (App open: Netflix:0)")
+  answer("play.movies:12")
+end)
+
+test("no library item and no Stop Playback while a stream recording runs", function()
+  CB.Post("ctl:status"); answer(CTL .. "status", "recording=Netflix:0\n")
+  ExecuteCommand("Play Library Item", { ["Item ID"] = "12" })
+  answer("state.playback", "Video Playback is stopped (App open: Netflix:0, App Recording: Netflix:0)")
+  answer(CTL .. "rec", "recording=Netflix:0\n")
+  eq(#unanswered(), 0, "nothing played")
+  eq(fake.events[#fake.events], "Refused While Recording")
+  ExecuteCommand("Stop Playback", {})
+  answer("state.playback", "Video Playback is stopped (App open: Netflix:0, App Recording: Netflix:0)")
+  answer(CTL .. "rec", "recording=Netflix:0\n")
+  eq(#unanswered(), 0, "app not closed")
+  -- a recorder whose app window was closed still counts (the helper sees it)
+  ExecuteCommand("Stop Playback", {})
+  answer("state.playback", "Playback is stopped")
+  answer(CTL .. "rec", "recording=Netflix:0\n")
+  eq(#unanswered(), 0)
+  -- once it has ended
+  ExecuteCommand("Stop Playback", {})
+  answer("state.playback", "Playback is stopped")
+  answer(CTL .. "rec", "recording=\n")
+  answer("play.stop")
+end)
+
+test("room off asks the helper before closing an app", function()
+  ReceivedFromProxy(5002, "ON", {}); drain("Playback is stopped")
+  CB.Post("ctl:status"); answer(CTL .. "status", "recording=Netflix:0\n")
+  CB.ApplyStatus(CB.ParsePlayback("Video Playback is stopped (App open: Netflix:0, App Recording: Netflix:0)"))
+  ReceivedFromProxy(5002, "OFF", {})
+  answer(CTL .. "rec", "recording=\n")             -- the recording's timer ended: the app may close
+  answer("play.stop")
+  reset()
+  ReceivedFromProxy(5002, "ON", {}); drain("Playback is stopped")
+  CB.Post("ctl:status"); answer(CTL .. "status", "recording=\n")
+  CB.ApplyStatus(CB.ParsePlayback("Video Playback is active (App open: Netflix:0)"))
+  ReceivedFromProxy(5002, "OFF", {})
+  answer(CTL .. "rec", "recording=Netflix:0\n")    -- started just now: leave it
+  eq(#unanswered(), 0)
+  reset()
+  CB.Post("ctl:status"); answer(CTL .. "status", "recording=\n")
+  CB.ApplyStatus(CB.ParsePlayback("Video Playback is active (App open: Netflix:0)"))
+  ReceivedFromProxy(5002, "OFF", {})
+  ReceivedFromProxy(5002, "ON", {})                  -- back on before the box answered
+  answer(CTL .. "rec", "recording=\n")
+  assert(not has(sent(), "play.stop"), "room is on again: nothing closed")
+end)
+
+test("in an app the key after Left/Right waits for the box's own Alt+arrow", function()
+  CB.ApplyStatus(CB.ParsePlayback("Video Playback is active (App open: YouTube:0)"))
+  ReceivedFromProxy(5002, "LEFT", {}); ReceivedFromProxy(5002, "NUMBER_6", {})
+  answer("key.left")
+  eq(#unanswered(), 0, "key.6 held back")
+  advance(499); eq(#unanswered(), 0)
+  advance(1); answer("key.6")
+  -- outside apps there is no wait
+  reset()
+  CB.ApplyStatus(CB.ParsePlayback("Video Playback is active (MFE)"))
+  ReceivedFromProxy(5002, "LEFT", {}); ReceivedFromProxy(5002, "NUMBER_6", {})
+  answer("key.left"); answer("key.6")
+end)
+
+test("in an app a held Left, Scan or Page Up is one press (the box acts on each)", function()
+  CB.ApplyStatus(CB.ParsePlayback("Video Playback is active (App open: YouTube:0)"))
+  for _, k in ipairs({ "LEFT", "SCAN_FWD", "PAGE_UP" }) do
+    ReceivedFromProxy(5002, "START_" .. k, {}); ReceivedFromProxy(5002, k, {})
+    drain(); advance(3000); drain()
+    ReceivedFromProxy(5002, "STOP_" .. k, {})
+  end
+  local n = 0
+  for _, r in ipairs(sent()) do if r ~= "state.playback" then n = n + 1 end end
+  eq(n, 3, "one key each")
+  -- Up/Down still repeat in apps, and Left repeats in menus
+  reset()
+  CB.ApplyStatus(CB.ParsePlayback("Video Playback is active (App open: YouTube:0)"))
+  ReceivedFromProxy(5002, "START_DOWN", {}); drain(); advance(450 + 220); drain()
+  ReceivedFromProxy(5002, "STOP_DOWN", {})
+  assert(#sent() >= 2, "Down repeats in an app")
+  reset()
+  ReceivedFromProxy(5002, "START_LEFT", {}); drain(); advance(450 + 220); drain()
+  ReceivedFromProxy(5002, "STOP_LEFT", {})
+  assert(#sent() >= 2, "Left repeats in menus")
+end)
+
+test("while the app in front records, keys that would act on the recording are not sent", function()
+  CB.Post("ctl:status"); answer(CTL .. "status", "recording=Netflix:0\n")
+  CB.ApplyStatus(CB.ParsePlayback("Video Playback is stopped (App open: Netflix:0, App Recording: Netflix:0)"))
+  for _, k in ipairs({ "LEFT", "START_RIGHT", "SCAN_FWD", "PAGE_UP", "PLAY", "PAUSE", "STOP", "PLAYPAUSE" }) do
+    ReceivedFromProxy(5002, k, {})
+  end
+  ReceivedFromProxy(5002, "STOP_RIGHT", {})
+  eq(#unanswered(), 0, "none sent")
+  ReceivedFromProxy(5002, "DOWN", {}); answer("key.down")
+  ReceivedFromProxy(5002, "ENTER", {}); answer("key.enter")
+  -- the recorder runs on with its app closed: MythTV gets every key again
+  CB.ApplyStatus(CB.ParsePlayback("Video Playback is active (MFE)"))
+  ReceivedFromProxy(5002, "LEFT", {}); answer("key.left")
+end)
+
+test("Guide and Favorites are not sent into a streaming app", function()
+  Properties["Playing: Guide key"] = "Guide"
+  Properties["Playing: Red key"] = "Favorites"
+  CB.ApplyStatus(CB.ParsePlayback("Video Playback is active (App open: Netflix:0)"))
+  ReceivedFromProxy(5002, "GUIDE", {}); ReceivedFromProxy(5002, "PROGRAM_A", {})
+  eq(#fake.posts, 0)
+  CB.ApplyStatus(CB.ParsePlayback("Video Playback is active (MFE)"))
+  ReceivedFromProxy(5002, "GUIDE", {}); answer("key.guide")
+  ReceivedFromProxy(5002, "PROGRAM_A", {}); answer("key.chanfav")
+end)
+
+test("MythTV Recordings brings MythTV in front first", function()
+  ExecuteCommand("Run Action", { Action = "MythTV Recordings" })
+  answer(CTL .. "mythtv", "mythtv=ok"); answer("jump.dvr.recorded")
+  eq(fake.props.Upscaler, nil, "a window answer is not a status list")
+end)
+
+test("the same app asked for twice in a row opens once", function()
+  ExecuteCommand("Launch App", { App = "Netflix" }); ExecuteCommand("Launch App", { App = "Netflix" })
+  answer("play.app:Netflix"); advance(500)
+  eq(#unanswered(), 0)
+  advance(5000); answer("state.playback", "Playback is stopped")
+  ExecuteCommand("Launch App", { App = "Netflix" }); answer("play.app:Netflix")
+  ExecuteCommand("Launch App", { App = "Hulu" }); advance(500); answer("play.app:Hulu")
+end)
+
+test("key.chanprev is gone (the box sends a lone Alt for it)", function()
+  eq(CB.Allowed("key.chanprev"), false)
 end)
 
 ------------------------------------------------------------------------------
@@ -639,7 +829,8 @@ test("every action in driver.xml is known to the driver, and back", function()
   end
   for _, req in pairs(CB.FIXED_KEYS) do assert(CB.Allowed(req), req) end
   for _, ev in ipairs({ "Power On", "Power Off", "Playback Started", "Playback Paused", "Playback Stopped",
-    "App Opened", "App Closed", "Recording Started", "Recording Stopped", "Chew Box Online", "Chew Box Offline" }) do
+    "App Opened", "App Closed", "Recording Started", "Recording Stopped", "Refused While Recording",
+    "Chew Box Online", "Chew Box Offline" }) do
     assert(xml:find("<name>" .. ev .. "</name>", 1, true), "event missing in xml: " .. ev)
   end
 end)

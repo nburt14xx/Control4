@@ -9,7 +9,7 @@ let fails = 0;
 const ok = (c, m) => { if (c) console.log('ok   ' + m); else { fails++; console.log('FAIL ' + m); } };
 const setMock = (o) => fetch(BASE + '/__set?' + new URLSearchParams(o));
 const mock = async () => (await fetch(BASE + '/__state')).json();
-const CTL = '/home/mythtv/bin/chewbox-ctl.sh';
+const CTL = '/home/mythtv/chewbox/bin/chewbox-ctl.sh';
 
 (async () => {
   const browser = await chromium.launch();
@@ -77,7 +77,7 @@ const CTL = '/home/mythtv/bin/chewbox-ctl.sh';
   ok(/Continue from/.test(await focusedText()), 'Continue is focused first');
   await key('ArrowDown'); await key('Enter');                               // Start over
   await page.waitForTimeout(300);
-  ok((await mock()).log.some(c => /^\/home\/mythtv\/bin\/chewbox-ctl\.sh startover \d+$/.test(c)), 'Start over sent to the box');
+  ok((await mock()).log.some(c => c.startsWith(CTL + ' startover ') && /\d+$/.test(c)), 'Start over sent to the box');
   ok(await page.locator('#sheet').isHidden(), 'sheet closes on play');
   await page.evaluate(() => hideOverlay());
 
@@ -173,6 +173,48 @@ const CTL = '/home/mythtv/bin/chewbox-ctl.sh';
   await key('Enter');
   await page.waitForFunction(() => document.getElementById('sw-upscale').textContent === 'On');
   ok((await mock()).upscale === 'on', 'upscaler toggles'); await key('Enter');
+  ok(/API 7\.7\.5/.test(await page.locator('#sabout').textContent()), 'About shows the server version in full');
+
+  // ---- titles: films with the same name stay films; a show needs episodes
+  { const r = await page.evaluate(() => buildEntries([
+      { id: '1', title: 'Solaris', year: '1972', season: 0, episode: 0, contenttype: 'MOVIE' },
+      { id: '2', title: 'Solaris', year: '2002', season: 0, episode: 0, contenttype: 'MOVIE' },
+      { id: '3', title: 'Pilot Show', year: '', season: 1, episode: 1, contenttype: 'TELEVISION' },
+    ], true).map(e => e.key + ':' + e.isSeries + ':' + e.count).join(','));
+    ok(r === 'pilot show:true:1,solaris|2:false:1,solaris|1:false:1', 'remakes stay two films, a one-episode show is a show (' + r + ')'); }
+
+  // ---- playlists follow the file when the box renumbers its library
+  { const r = await page.evaluate(() => {
+      PLAYLISTS.push({ id: 't', name: 'T', items: [{ id: '999', hash: 'h102', title: 'The Bear', se: 'S01E03' }, { id: '108', title: 'How High', se: '' }] });
+      reconcilePlaylists();
+      const out = findPL('t').items.map(i => i.id + '/' + (i.hash || '')).join(',');
+      PLAYLISTS = PLAYLISTS.filter(p => p.id !== 't'); savePL();
+      return out; });
+    ok(r === '102/h102,108/h108', 'playlist items found again by file hash; older items get theirs (' + r + ')'); }
+
+  // ---- library play goes through the helper; the box's own request when it is missing
+  await setMock({ clearlog: 1 });
+  await page.evaluate(() => playItem('108')); await page.waitForTimeout(150);
+  { const log = (await mock()).log; ok(log.includes(CTL + ' open 108') && !log.includes('api://play.movies:108'), 'Play asks the helper'); }
+  await setMock({ clearlog: 1, nohelper: 1 });
+  await page.evaluate(() => playItem('108')); await page.waitForTimeout(150);
+  ok((await mock()).log.includes('api://play.movies:108'), 'no helper: the box plays it directly');
+  await setMock({ nohelper: 0 });
+  await page.evaluate(() => hideOverlay());
+
+  // ---- during a stream recording: no app opens, nothing plays
+  await setMock({ clearlog: 1, recording: 'Netflix:0' });
+  await page.evaluate(() => { LAUNCHING = null; return launchApp('Hulu'); }); await page.waitForTimeout(150);
+  ok(!(await mock()).log.includes('api://play.app:Hulu'), 'no app opened while recording');
+  ok(/recording is running \(Netflix\)/.test(await page.locator('#toast').textContent()), 'says why (' + await page.locator('#toast').textContent() + ')');
+  await page.evaluate(() => playItem('108')); await page.waitForTimeout(150);
+  { const log = (await mock()).log; ok(!log.includes('api://play.movies:108') && log.includes(CTL + ' open 108'), 'library item not played while recording'); }
+  ok(/recording is running/.test(await page.locator('#toast').textContent()) && await page.locator('#launch').isHidden(), 'says why, no spinner left');
+  // ...and once it has finished, a second OK during the launch does not open the app twice
+  await setMock({ clearlog: 1, recording: '' });
+  await page.evaluate(() => { LAUNCHING = null; launchApp('Hulu'); return launchApp('Hulu'); }); await page.waitForTimeout(300);
+  ok((await mock()).log.filter(c => c === 'api://play.app:Hulu').length === 1, 'two OKs on a tile open the app once');
+  await page.evaluate(() => { hideOverlay(); LAUNCHING = null; });
 
   // ---- resume points refresh without a library change (Start over was used above)
   ok(await page.evaluate(() => refreshLibrary(false)), 'library re-read after watching, though the title list is unchanged');
@@ -194,7 +236,7 @@ const CTL = '/home/mythtv/bin/chewbox-ctl.sh';
     const shot = await browser.newContext({ viewport: { width: 1600, height: 900 }, deviceScaleFactor: 2 });
     const p2 = await shot.newPage();
     await p2.goto(BASE + '/'); await p2.waitForSelector('#cw .card');
-    await p2.evaluate(() => { PLAYLISTS = [{ id: 'x', name: 'Christmas', items: [{ id: '103', title: 'How High', se: '' }] }]; savePL(); });
+    await p2.evaluate(() => { PLAYLISTS = [{ id: 'x', name: 'Christmas', items: [{ id: '108', hash: 'h108', title: 'How High', se: '' }] }]; savePL(); });
     await p2.screenshot({ path: OUT + '/home@2x.png' });
     await p2.evaluate(() => switchView('recordings')); await p2.waitForSelector('#rwall .pcard');
     await p2.evaluate(() => openDetails('oppenheimer')); await p2.waitForTimeout(200);

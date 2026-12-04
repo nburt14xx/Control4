@@ -14,6 +14,7 @@ mkdir -p "$T/bin"
 cat >"$T/bin/Mysql" <<'EOF'
 #!/bin/bash
 db="$FAKEDB/db"; [ "$1" = "-N" ] && shift; q="$1"
+echo "$q" >>"$FAKEDB/sql.log"
 # the real wrapper rewrites its table shortcut " v " to " videometadata ": such SQL would break
 case "$q" in *" v "*) echo "alias v" >>"$FAKEDB/badsql.log"; exit 1 ;; esac
 case "$q" in
@@ -26,6 +27,8 @@ case "$q" in
     v=$(echo "$q" | sed -n "s/.*set data='\([a-z0-9]*\)'.*/\1/p"); id=${q##*profileid=}
     sed -i "s/^$id [a-z0-9]*$/$id $v/" "$db" ;;
   "delete from filemarkup where type='2' and filename in (select"*) echo del >>"$FAKEDB/fm.log" ;;
+  *"select recordedid from recorded"*) cat "$FAKEDB/recid" 2>/dev/null ;;
+  "delete from recordedmarkup where type='2'"*"recordedid="*) echo "${q##*recordedid=}" | tr -d ')' >>"$FAKEDB/rm.log" ;;
   *bookmarkdb*) [ -e "$FAKEDB/nobm" ] || cat "$FAKEDB/vm" ;;
   *"select hash from videometadata where intid="*) echo "abc123hash" ;;
   *videometadata*) sed 's/\x1f[^\x1f]*$/\x1f/' "$FAKEDB/vm" ;;
@@ -39,6 +42,20 @@ for c in 0 1; do mkdir -p "$T/cpu/cpu$c/cpufreq"; echo schedutil >"$T/cpu/cpu$c/
 echo "performance schedutil powersave" >"$T/cpu/cpu0/cpufreq/scaling_available_governors"
 # fake 'sudo -n' so the governor writes work when not root
 printf '#!/bin/bash\n[ "$1" = -n ] && shift\nexec "$@"\n' >"$T/bin/sudo"; chmod +x "$T/bin/sudo"
+# fake pgrep: only the box's playback-profile rebuild is ever looked for
+cat >"$T/bin/pgrep" <<'EOF2'
+#!/bin/bash
+case "$*" in
+  "-f /tmp/gsr-record") [ -e "$FAKEDB/recording" ] ;;
+  *mythconverg-vpp*) [ -e "$FAKEDB/vpprunning" ] ;;
+  *braun-kiosk*)     [ -e "$FAKEDB/kiosk" ] ;;
+  *chrome*)          [ -e "$FAKEDB/playing" ] ;;
+  *) exit 1 ;;
+esac
+EOF2
+chmod +x "$T/bin/pgrep"
+# fake ps: the process list comes from $T/ps
+printf '#!/bin/bash\ncat "$FAKEDB/ps" 2>/dev/null\n' >"$T/bin/ps"; chmod +x "$T/bin/ps"
 
 kv() { echo "$1" | sed -n "s/^$2=//p"; }
 
@@ -58,7 +75,15 @@ check "saved flag" "$(cat "$T/state/upscale")" off
 bash "$CTL" upscale on >/dev/null
 printf '1 bilinear\n2 bilinear\n' >"$T/db"
 out=$(bash "$CTL" boot);             check "boot re-applies upscale" "$(kv "$out" upscale)" on
+# ...and so does any status call (the box resets them at every frontend start)...
+printf '1 bilinear\n2 bilinear\n' >"$T/db"
+touch "$T/vpprunning"
+out=$(bash "$CTL" status);           check "no heal while the box rebuilds" "$(kv "$out" upscale)" off
+rm -f "$T/vpprunning"
+out=$(bash "$CTL" status);           check "status heals upscale" "$(kv "$out" upscale)" on
 bash "$CTL" upscale off >/dev/null
+: >"$T/sql.log"
+bash "$CTL" status >/dev/null;       check "no heal when off" "$(grep -c '^update' "$T/sql.log")" 0
 
 # ---- performance mode
 out=$(bash "$CTL" perf on);          check "perf on" "$(kv "$out" perf)" on
@@ -68,16 +93,19 @@ check "previous governor back" "$(cat "$T/cpu/cpu1/cpufreq/scaling_governor")" s
 rm -rf "$T/cpu"
 out=$(bash "$CTL" status);           check "no cpufreq" "$(kv "$out" perf)" n/a
 
-# ---- library JSON (10 fields: ..., length, bookmark data "mark@@@...@@@fps")
-printf '12\x1fThe Bear\x1fSystem\x1f1\x1f1\x1f2023\x1fbear.jpg\x1fbearfan.jpg\x1f30\x1f27000@@@a@@@b@@@f.mkv@@@c@@@d@@@29.97\n' >"$T/vm"
-printf '11\x1fHow High\x1f\x1f0\x1f0\x1f2001\x1fNo Cover\x1f\x1f93\x1f\n' >>"$T/vm"
+# ---- library JSON (13 fields: ..., length, category, contenttype, hash, bookmark data "mark@@@...@@@fps")
+printf '12\x1fThe Bear\x1fSystem\x1f1\x1f1\x1f2023\x1fbear.jpg\x1fbearfan.jpg\x1f30\x1f9\x1fTELEVISION\x1fh12\x1f27000@@@a@@@b@@@f.mkv@@@c@@@d@@@29.97\n' >"$T/vm"
+printf '11\x1fHow High\x1f\x1f0\x1f0\x1f2001\x1fNo Cover\x1fFAIL1FA\x1f93\x1f1\x1fMOVIE\x1fh11\x1f\n' >>"$T/vm"
 printf 'garbage line\n' >>"$T/vm"
-pyq='import json,sys; d=json.load(sys.stdin); a,b=d["items"]; print(len(d["items"]), a["season"], a["subtitle"], a["length"], a["resume"], repr(b["coverfile"]), b["resume"], d["full"])'
+pyq='import json,sys; d=json.load(sys.stdin); a,b=d["items"]; print(len(d["items"]), a["season"], a["subtitle"], a["length"], a["resume"], a["category"], a["contenttype"], a["hash"], repr(b["coverfile"]), repr(b["fanart"]), b["resume"], d["full"])'
+: >"$T/sql.log"
 out=$(bash "$CTL" library)
-check "library json" "$(echo "$out" | python3 -c "$pyq")" "2 1 System 30 900 '' 0 True"
+check "library json" "$(echo "$out" | python3 -c "$pyq")" "2 1 System 30 892 9 TELEVISION h12 '' '' 0 True"
+check "library leaves out trailers" "$(grep -c 'ifnull(category,0)<>6' "$T/sql.log")" 1
+check "library leaves out bookmark objects" "$(grep -c "not like '%.bookmark:%.bm'" "$T/sql.log")" 1
 touch "$T/nobm"
 out=$(bash "$CTL" library)
-check "library without bookmark table" "$(echo "$out" | python3 -c "$pyq")" "2 1 System 30 0 '' 0 True"
+check "library without bookmark table" "$(echo "$out" | python3 -c "$pyq")" "2 1 System 30 0 9 TELEVISION h12 '' '' 0 True"
 rm -f "$T/nobm"
 
 # ---- start over: clears the bookmark by hash, then plays
@@ -91,6 +119,12 @@ check "played" "$(cat "$T/play.log")" "-i 1280"
 check "no SQL trips the wrapper's ' v ' shortcut" "$(cat "$T/badsql.log" 2>/dev/null)" ""
 check "MythTV's own resume marks removed too" "$(wc -l <"$T/fm.log" | tr -d ' ')" 2
 bash "$CTL" startover "12; reboot" >/dev/null 2>&1; check "startover refuses junk" "$?" 2
+# an item that is also a MythTV TV recording: only that recording's bookmark goes
+: >"$T/bm.log"; echo 4417 >"$T/recid"
+out=$(bash "$CTL" startover 1281); sleep 0.3
+check "DVR item: recording bookmark cleared" "$(cat "$T/rm.log")" "4417"
+check "DVR item: bookmark-manage not used" "$(cat "$T/bm.log")" ""
+rm -f "$T/recid"
 
 # ---- play one item without the box's auto-next-episode
 : >"$T/play.log"
@@ -98,11 +132,115 @@ out=$(bash "$CTL" play 77); sleep 0.3
 check "play answer" "$out" "play=77"
 check "play uses -noautonext" "$(cat "$T/play.log")" "-i 77 -noautonext"
 bash "$CTL" play "7 -k" >/dev/null 2>&1; check "play refuses junk" "$?" 2
+: >"$T/play.log"
+out=$(bash "$CTL" open 78); sleep 0.3
+check "open answer" "$out" "open=78"
+check "open plays the box's usual way" "$(cat "$T/play.log")" "-i 78"
+# no library play while a stream recording runs (the player's "app -k" would close the recorded app)
+: >"$T/play.log"; : >"$T/fm.log"; touch "$T/recording"
+check "play refused while recording" "$(bash "$CTL" play 77)" "play=recording"
+check "open refused while recording" "$(bash "$CTL" open 77)" "open=recording"
+check "startover refused while recording" "$(bash "$CTL" startover 77)" "startover=recording"
+sleep 0.3
+check "nothing played, no bookmark touched" "$(cat "$T/play.log" "$T/fm.log")" ""
+rm -f "$T/recording"
 
 # ---- front: raises the home screen window
-printf '#!/bin/bash\necho "$@" >>"$FAKEDB/wm.log"\n' >"$T/bin/wmctrl"; chmod +x "$T/bin/wmctrl"
+printf '#!/bin/bash\n[ "$1" = -l ] && { cat "$FAKEDB/wmlist" 2>/dev/null; exit 0; }\necho "$@" >>"$FAKEDB/wm.log"\n' >"$T/bin/wmctrl"; chmod +x "$T/bin/wmctrl"
+printf '#!/bin/bash\ncat "$FAKEDB/active" 2>/dev/null\n' >"$T/bin/xdotool"; chmod +x "$T/bin/xdotool"
 out=$(bash "$CTL" front);            check "front answer" "$out" "front=ok"
-check "front raises Modulus" "$(cat "$T/wm.log")" "-a Modulus"
+check "front raises exactly Modulus" "$(cat "$T/wm.log")" "-F -a Modulus"
+: >"$T/wm.log"
+out=$(bash "$CTL" mythtv);           check "mythtv answer" "$out" "mythtv=ok"
+check "mythtv raises MythTV" "$(cat "$T/wm.log")" "-F -a MythTV Frontend"
+
+# ---- stream recordings from the process list
+cat >"$T/ps" <<'EOF2'
+    5 /usr/bin/python3 /opt/System/bin/SimpleHTTPServerMMS.py
+  312 timeout 60m /tmp/gsr-record.Netflix0 -w 0x00e00002 -c matroska -q very_high -k hevc -ac aac -f 30 -cursor no -cr full -v no -o /home/mythtv/storage/Stream Recordings/Sim Show/Season 01/Sim Show S01E02.mkv -a SRecordNetflix0.monitor
+  311 /tmp/gsr-record.Netflix0 -w 0x00e00002 -c matroska -o /x.mkv -a SRecordNetflix0.monitor
+   40 timeout 1.5m /tmp/gsr-record.Hulu1 -w 0x1 -o /home/mythtv/storage/Stream Recordings/Plain.mkv -a SRecordHulu1.monitor
+    9 grep /tmp/gsr-record
+EOF2
+out=$(bash "$CTL" rec)
+check "rec list" "$(kv "$out" recording)" "Netflix:0,Hulu:1"
+check "rec details" "$(echo "$out" | grep '^rec=' | tr '\n' ';')" "rec=Netflix:0|312|60m|Sim Show S01E02;rec=Hulu:1|40|1.5m|Plain;"
+out=$(bash "$CTL" status);           check "status names recordings" "$(kv "$out" recording)" "Netflix:0,Hulu:1"
+: >"$T/ps"
+out=$(bash "$CTL" status);           check "status: nothing recording" "$(echo "$out" | grep -c '^recording=$')" 1
+
+# ---- the /braun link: put back by boot and by the keep-alive loop
+mkdir -p "$T/htsrv" "$T/ui"
+export CHEWBOX_HTSRV="$T/htsrv" CHEWBOX_UI="$T/ui"
+bash "$CTL" boot >/dev/null;         check "boot makes link" "$(readlink "$T/htsrv/braun")" "$T/ui"
+rm -f "$T/htsrv/braun"
+CHEWBOX_WATCH_SECS=0.2 timeout 3 bash "$CTL" watch & wpid=$!
+sleep 0.5
+check "watch makes link" "$(readlink "$T/htsrv/braun")" "$T/ui"
+rm -f "$T/htsrv/braun"; sleep 0.6
+check "watch puts link back" "$(readlink "$T/htsrv/braun")" "$T/ui"
+s0=$(date +%s%N); timeout 2 bash "$CTL" watch; rc=$?; s1=$(date +%s%N)
+check "second watch exits at once" "$rc:$(( (s1 - s0) / 1000000 < 1500 ))" "0:1"
+kill $wpid 2>/dev/null; wait $wpid 2>/dev/null
+# ...and puts the Home hook back after a box update, only when it was added before
+cp "$HERE/fixtures/mainmenu-standin.sh" "$T/mm-stock.sh"
+export CHEWBOX_BACKUP="$T/backup"
+CHEWBOX_MAINMENU="$T/mm-stock.sh" CHEWBOX_WATCH_SECS=0.2 timeout 1 bash "$CTL" watch
+check "watch leaves mainmenu alone without opt-in" "$(grep -c BRAUN-HOOK "$T/mm-stock.sh")" 0
+echo on >"$T/state/homehook"
+CHEWBOX_MAINMENU="$T/mm-stock.sh" CHEWBOX_WATCH_SECS=0.2 timeout 1 bash "$CTL" watch
+check "watch re-adds the hook after an update" "$(grep -c 'BRAUN-HOOK v2 begin' "$T/mm-stock.sh")" 1
+rm -f "$T/state/homehook"
+
+# ---- a new MythTV window that covers the home screen (late at boot, MythTV restart)
+printf '0x0a00001  0 box MythTV Frontend\n0x0c00002  0 box Modulus\n' >"$T/wmlist"
+echo "MythTV Frontend" >"$T/active"; touch "$T/kiosk"; : >"$T/wm.log"
+CHEWBOX_MFE_LAST= CHEWBOX_WATCH_SECS=0.1 timeout 0.5 bash "$CTL" watch
+check "new MythTV window: home screen back once" "$(cat "$T/wm.log")" "-F -a Modulus"
+: >"$T/wm.log"; touch "$T/playing"
+CHEWBOX_MFE_LAST= CHEWBOX_WATCH_SECS=0.1 timeout 0.5 bash "$CTL" watch
+check "not while something plays" "$(cat "$T/wm.log")" ""
+rm -f "$T/playing"
+CHEWBOX_WATCH_SECS=0.1 timeout 0.5 bash "$CTL" watch
+check "a MythTV window there before the loop is left alone" "$(cat "$T/wm.log")" ""
+echo "Netflix0 - Google Chrome" >"$T/active"
+CHEWBOX_MFE_LAST= CHEWBOX_WATCH_SECS=0.1 timeout 0.5 bash "$CTL" watch
+check "not when MythTV is not the window in front" "$(cat "$T/wm.log")" ""
+rm -f "$T/kiosk" "$T/wmlist" "$T/active"
+
+# ---- the home screen closed by something: started again once nothing plays
+printf '#!/bin/bash\necho launched >>"$FAKEDB/launch.log"\n' >"$T/launch"; chmod +x "$T/launch"
+printf '#!/bin/bash\ncat "$FAKEDB/pbstat"\n' >"$T/bin/playback-stat.sh"; chmod +x "$T/bin/playback-stat.sh"
+export CHEWBOX_LAUNCH="$T/launch"
+echo "Playback is stopped" >"$T/pbstat"; : >"$T/launch.log"; rm -f "$T/kiosk"
+CHEWBOX_WATCH_SECS=0.1 timeout 0.6 bash "$CTL" watch
+check "kiosk never seen (boot): not started" "$(wc -l <"$T/launch.log")" 0
+CHEWBOX_KIOSK_SEEN=1 CHEWBOX_WATCH_SECS=0.1 timeout 0.6 bash "$CTL" watch; sleep 0.2
+check "kiosk gone, nothing plays: started once" "$(wc -l <"$T/launch.log")" 1
+: >"$T/launch.log"; echo "Video Playback is active (MFE)" >"$T/pbstat"
+CHEWBOX_KIOSK_SEEN=1 CHEWBOX_WATCH_SECS=0.1 timeout 0.6 bash "$CTL" watch; sleep 0.2
+check "not while MythTV plays" "$(wc -l <"$T/launch.log")" 0
+echo "Playback is stopped" >"$T/pbstat"; touch "$T/playing"
+CHEWBOX_KIOSK_SEEN=1 CHEWBOX_WATCH_SECS=0.1 timeout 0.6 bash "$CTL" watch; sleep 0.2
+check "not while an app is open" "$(wc -l <"$T/launch.log")" 0
+rm -f "$T/playing"; touch "$T/state/kiosk-off"
+CHEWBOX_KIOSK_SEEN=1 CHEWBOX_WATCH_SECS=0.1 timeout 0.6 bash "$CTL" watch; sleep 0.2
+check "not when closed on purpose (kiosk-off)" "$(wc -l <"$T/launch.log")" 0
+rm -f "$T/state/kiosk-off"; touch "$T/kiosk"
+CHEWBOX_KIOSK_SEEN=1 CHEWBOX_WATCH_SECS=0.1 timeout 0.6 bash "$CTL" watch; sleep 0.2
+check "running kiosk left alone" "$(wc -l <"$T/launch.log")" 0
+rm -f "$T/kiosk"
+
+# ---- a screen-mode lock left behind by an app that died
+export CHEWBOX_XLOCKDIR="$T/xl"; mkdir -p "$T/xl"
+touch -d '-5 minutes' "$T/xl/.xrandrlock.0"; touch "$T/playing"
+bash "$CTL" status >/dev/null;       check "lock kept while an app is open" "$(ls -A "$T/xl")" ".xrandrlock.0"
+rm -f "$T/playing"; touch "$T/xl/.xrandrlock.0"
+bash "$CTL" status >/dev/null;       check "fresh lock kept" "$(ls -A "$T/xl")" ".xrandrlock.0"
+touch -d '-5 minutes' "$T/xl/.xrandrlock.0"
+CHEWBOX_READONLY=1 bash "$CTL" status >/dev/null
+check "read-only status leaves it" "$(ls -A "$T/xl")" ".xrandrlock.0"
+bash "$CTL" status >/dev/null;       check "old lock, no app: removed" "$(ls -A "$T/xl")" ""
 
 # ---- home hook check
 export CHEWBOX_MAINMENU="$T/mainmenu.sh"

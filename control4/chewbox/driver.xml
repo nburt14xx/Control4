@@ -5,8 +5,8 @@
   <name>Chew Box</name>
   <model>Chew Box (Modulus M2)</model>
   <created>2026-12-04 12:00</created>
-  <modified>2026-12-04 14:55</modified>
-  <version>4</version>
+  <modified>2026-12-04 20:01</modified>
+  <version>5</version>
   <search_type>chewbox:media_player</search_type>
   <identify_text>Enter the Chew Box IP address in Properties</identify_text>
   <small image_source="c4z">icons/device_sm.png</small>
@@ -79,6 +79,11 @@
       <id>11</id>
       <name>Chew Box Offline</name>
       <description>When NAME stops answering</description>
+    </event>
+    <event>
+      <id>12</id>
+      <name>Refused While Recording</name>
+      <description>When NAME did not open an app, play a library item or stop playback, because a stream recording is running</description>
     </event>
   </events>
 

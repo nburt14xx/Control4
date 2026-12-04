@@ -6,7 +6,7 @@
 'use strict';
 
 /* ---------- CONFIG ---------- */
-const UI_VERSION = '1.3.0';
+const UI_VERSION = '1.4.0';
 const ROOM = 'LIVING ROOM';
 const RECENT_COUNT = 10;        // cards in Continue Watching
 const API_BASE = '';            // '' = same origin. Remote dev: 'http://192.168.1.72:6555'
@@ -15,7 +15,7 @@ const LIB_MAX_AGE = 12 * 3600 * 1000;   // refetch the library at least this oft
 // The settings helper on the box (chew-box/scripts/chewbox-ctl.sh). The box's
 // server runs plain commands through a shell, so the UI only ever sends one
 // of these exact strings.
-const CTL = '/home/mythtv/bin/chewbox-ctl.sh';
+const CTL = '/home/mythtv/chewbox/bin/chewbox-ctl.sh';
 const BOX_CMDS = {
   status: CTL + ' status',
   upscaleOn: CTL + ' upscale on', upscaleOff: CTL + ' upscale off',
@@ -24,6 +24,8 @@ const BOX_CMDS = {
   library: CTL + ' library',
   startover: CTL + ' startover',     // + numeric library id
   playone: CTL + ' play',            // + numeric library id (plays it alone: no auto next episode)
+  open: CTL + ' open',               // + numeric library id (plays it the box's usual way)
+  rec: CTL + ' rec',                 // stream recordings running now (recording=<App>:<n>,...)
   front: CTL + ' front',             // bring this screen back in front of the MythTV menu
 };
 
@@ -65,6 +67,14 @@ async function post(cmdText, timeout) {
   } finally { clearTimeout(t); }
 }
 function api(cmd, { timeout = 6000 } = {}) { return post('api://' + cmd, timeout); }
+// The box builds every get.movies answer in one shared file, so two at once
+// can hand one caller the other's list: these go one at a time.
+let GM_CHAIN = Promise.resolve();
+function getMovies(query, opts) {
+  const p = GM_CHAIN.then(() => api('get.movies' + query, opts));
+  GM_CHAIN = p.catch(() => {});
+  return p;
+}
 function boxcmd(name, { timeout = 15000, arg } = {}) {
   let c = BOX_CMDS[name];
   if (!c) return Promise.reject(new Error('unknown box command ' + name));
@@ -236,7 +246,7 @@ let LIB_SOURCE = 'none', LIB_REFRESHING = null, LIB_CHECKED_AT = 0;
 let LIB_EXPECT_CHANGE = false;           // something was just played: its resume point will move
 let LIB_PULLED_AT = 0;                   // last time the full list (with resume points) was fetched
 const RESUME_MAX_AGE = 60 * 1000;        // resume points change whenever something is watched
-const LIB_KEY = 'braun.lib.v3', EP_KEY = 'braun.ep.v3';
+const LIB_KEY = 'braun.lib.v4', EP_KEY = 'braun.ep.v4';
 function cleanTitle(t) {
   t = (t || '').trim().replace(/^\d{4,}\s+/, '');
   return t.replace(/\s{2,}/g, ' ').trim() || 'Untitled';
@@ -244,30 +254,42 @@ function cleanTitle(t) {
 function readStore(key) { try { return JSON.parse(localStorage.getItem(key)); } catch (_) { return null; } }
 function writeStore(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch (_) {} }
 
-// raw item: { id, title, year, cover (file), fanart (file), season, episode, subtitle }
+// raw item: { id, title, year, cover (file), fanart (file), season, episode, subtitle,
+//             resume, length, hash, category, contenttype }
+// With the helper's list (full) a title is a show only when its items are
+// episodes (season/episode set, or TV content): two films with the same name
+// (a remake) stay two films. The box's own list has no season/episode, so
+// there every title with more than one item is taken for a show.
+function isEpisode(it) { return it.season > 0 || it.episode > 0 || it.contenttype === 'TELEVISION'; }
 function buildEntries(raw, full) {
   const map = new Map();
   for (const it of raw) { const k = it.title.toLowerCase(); if (!map.has(k)) map.set(k, []); map.get(k).push(it); }
   const entries = [];
-  for (const [k, g] of map.entries()) {
+  const add = (key, g, isSeries) => {
     g.sort((a, b) => (parseInt(a.id) || 0) - (parseInt(b.id) || 0));
-    const isSeries = g.length > 1;
-    entries.push({
-      key: k, id: g[0].id, title: g[0].title, count: g.length, isSeries,
+    const e = {
+      key, id: g[0].id, title: g[0].title, count: g.length, isSeries,
       cover: (g.find(x => x.cover) || g[0]).cover,
       fanart: (g.find(x => x.fanart) || g[0]).fanart,
       year: g[0].year,
       recency: Math.max(...g.map(x => parseInt(x.id) || 0)),
-      sub: isSeries ? (g.length + ' EPISODES') : (g[0].year || ''),
+      sub: isSeries ? (g.length + (g.length === 1 ? ' EPISODE' : ' EPISODES')) : (g[0].year || ''),
       members: g.map(x => ({ id: x.id, cover: x.cover, season: x.season || 0, episode: x.episode || 0,
-                             subtitle: x.subtitle || '', resume: x.resume || 0, length: x.length || 0 })),
+                             subtitle: x.subtitle || '', resume: x.resume || 0, length: x.length || 0, hash: x.hash || '' })),
       full: !!full,          // members already carry season/episode
-    });
-    const e = entries[entries.length - 1];
+    };
     e.resume = isSeries ? 0 : (g[0].resume || 0);
     e.length = isSeries ? 0 : (g[0].length || 0);
     // series: the furthest episode that has a saved position is "continue"
     e.next = isSeries ? sortEpisodes(e.members.filter(m => m.resume > 30).slice()).pop() || null : null;
+    entries.push(e);
+  };
+  for (const [k, g] of map.entries()) {
+    if (!full) { add(k, g, g.length > 1); continue; }
+    const eps = g.filter(isEpisode), films = g.filter(x => !isEpisode(x));
+    if (eps.length) add(k, eps, true);
+    if (films.length === 1 && !eps.length) add(k, films, false);
+    else films.forEach(f => add(k + '|' + f.id, [f], false));
   }
   entries.sort((a, b) => (b.recency || 0) - (a.recency || 0));
   return entries;
@@ -276,6 +298,7 @@ function useLibrary(raw, full, source) {
   LIBRARY_CACHE = buildEntries(raw, full);
   ENTRY_BY_KEY = new Map(LIBRARY_CACHE.map(e => [e.key, e]));
   LIB_SOURCE = source;
+  reconcilePlaylists();
 }
 function mapRaw(list) {
   return list.map(o => ({
@@ -284,6 +307,7 @@ function mapRaw(list) {
     cover: o.coverfile || null, fanart: o.fanart || null,
     season: parseInt(o.season) || 0, episode: parseInt(o.episode) || 0, subtitle: o.subtitle || '',
     resume: parseInt(o.resume) || 0, length: parseInt(o.length) || 0,
+    hash: o.hash || '', category: parseInt(o.category) || 0, contenttype: o.contenttype || '',
   }));
 }
 // Instant start: whatever was saved last time.
@@ -317,7 +341,7 @@ function refreshLibrary(force) {
     } catch (_) {}
     if (!raw) {                 // stock API: titles and art only
       try {
-        const j = JSON.parse((await api('get.movies?limit=500', { timeout: 12000 })).trim());
+        const j = JSON.parse((await getMovies('?limit=500', { timeout: 12000 })).trim());
         raw = mapRaw(j.video_items || j.items || []);
       } catch (_) {}
     }
@@ -476,7 +500,7 @@ function drawWall(items) {
 async function openEpisodes(entry) {
   if (!entry) return;
   const over = document.getElementById('epover');
-  document.getElementById('eptitle').textContent = entry.title + ' · ' + entry.count + ' EPISODES';
+  document.getElementById('eptitle').textContent = entry.title + ' · ' + entry.count + (entry.count === 1 ? ' EPISODE' : ' EPISODES');
   const list = document.getElementById('eplist');
   const inp = document.getElementById('epinput'); if (inp) inp.value = '';
   list.innerHTML = '<div class="emptyrow">Loading episodes…</div>';
@@ -494,7 +518,7 @@ function sortEpisodes(eps) {
 // episode once, keep it for this library version, and share in-flight work.
 const EP_INFLIGHT = {};
 function episodesFor(entry, onProgress) {
-  if (entry.full) return Promise.resolve(sortEpisodes(entry.members.map(m => ({ id: m.id, season: m.season, episode: m.episode, subtitle: m.subtitle, resume: m.resume, length: m.length }))));
+  if (entry.full) return Promise.resolve(sortEpisodes(entry.members.map(m => ({ id: m.id, season: m.season, episode: m.episode, subtitle: m.subtitle, resume: m.resume, length: m.length, hash: m.hash }))));
   if (EP_CACHE[entry.key]) return Promise.resolve(EP_CACHE[entry.key]);
   if (EP_INFLIGHT[entry.key]) return EP_INFLIGHT[entry.key];
   EP_INFLIGHT[entry.key] = fetchEpisodes(entry, onProgress).then(eps => {
@@ -515,16 +539,19 @@ function maybePrefetch(el) {
 async function fetchEpisodes(entry, onProgress) {
   if (!ONLINE) return entry.members.map((m, i) => ({ id: m.id, season: 1, episode: i + 1, subtitle: '' }));
   let done = 0;
+  // one at a time (getMovies), and only an answer about this very item counts
   const eps = await mapPool(entry.members, async (m) => {
     let r = { id: m.id, season: 0, episode: 0, subtitle: '' };
-    try {
-      const j = JSON.parse((await api('get.movies?' + m.id)).trim());
-      const o = (j.video_items && j.video_items[0]) || j;
-      r = { id: m.id, season: parseInt(o.season) || 0, episode: parseInt(o.episode) || 0, subtitle: o.subtitle || '' };
-    } catch (_) {}
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const j = JSON.parse((await getMovies('?' + m.id)).trim());
+        const o = (j.video_items || [j]).find(x => x && String(x.intid) === String(m.id));
+        if (o) { r = { id: m.id, season: parseInt(o.season) || 0, episode: parseInt(o.episode) || 0, subtitle: o.subtitle || '' }; break; }
+      } catch (_) {}
+    }
     if (onProgress) onProgress(++done, entry.members.length);
     return r;
-  }, 6);
+  }, 1);
   return sortEpisodes(eps);
 }
 function epSE(ep) { return (ep.season || ep.episode) ? 'S' + String(ep.season).padStart(2, '0') + 'E' + String(ep.episode).padStart(2, '0') : '•'; }
@@ -584,7 +611,7 @@ function openDetails(key) {
   const e = ENTRY_BY_KEY.get(key); if (!e) return;
   document.getElementById('shtitle').textContent = e.title;
   const sub = [];
-  if (e.isSeries) sub.push(e.count + ' episodes');
+  if (e.isSeries) sub.push(e.count + (e.count === 1 ? ' episode' : ' episodes'));
   else { if (e.year) sub.push(e.year); if (e.length) sub.push(e.length + ' min'); }
   document.getElementById('shsub').textContent = sub.join(' · ');
   const art = document.getElementById('shart');
@@ -614,17 +641,32 @@ function resumeEntry(key) {
   if (e.isSeries) { if (e.next) playItem(e.next.id); else openDetails(key); }
   else playItem(e.id);
 }
+// The box's player closes the open app when it starts, and during a stream
+// recording that is the app being recorded: the helper refuses then
+// ("<verb>=recording"). Without the helper the box's own request is used.
+const REC_MSG = 'A stream recording is running. This can start once it has finished.';
+function refusedForRecording(answer, verb) {
+  if (!new RegExp('^' + verb + '=recording', 'm').test(answer || '')) return false;
+  hideOverlay(); toast(REC_MSG); return true;
+}
 async function playItem(id) {
   closeAllOverlays();
   overlay('Starting playback…');
-  try { await api('play.movies:' + id); } catch (_) {}
+  if (/^\d{1,9}$/.test(String(id))) {
+    let answer = null;
+    try { answer = await boxcmd('open', { arg: id, timeout: 8000 }); } catch (_) {}   // slow: it may well have started
+    if (refusedForRecording(answer, 'open')) return;
+    if (answer !== null && !/^open=\d+/m.test(answer)) { try { await api('play.movies:' + id); } catch (_) {} }   // no helper
+  } else { try { await api('play.movies:' + id); } catch (_) {} }
   LIB_PULLED_AT = 0; LIB_EXPECT_CHANGE = true;     // its resume point is about to change
   setTimeout(hideOverlay, 4000);
 }
 async function startOver(id) {
   closeAllOverlays();
   overlay('Starting from the beginning…');
-  try { await boxcmd('startover', { arg: id }); } catch (_) {}
+  let answer = '';
+  try { answer = await boxcmd('startover', { arg: id }); } catch (_) {}
+  if (refusedForRecording(answer, 'startover')) return;
   LIB_PULLED_AT = 0; LIB_EXPECT_CHANGE = true;     // its resume point just changed
   setTimeout(hideOverlay, 4000);
 }
@@ -641,16 +683,37 @@ function memberById(id) {
   for (const e of (LIBRARY_CACHE || [])) for (const m of e.members) if (String(m.id) === String(id)) return { e, m };
   return null;
 }
+// The box numbers its library anew when its movie database is rebuilt, so a
+// saved item is also known by its file's hash (from the helper's list): this
+// points every saved item at its file's current number, and gives items saved
+// by older versions their hash while the numbers still match the titles.
+function reconcilePlaylists() {
+  if (!LIBRARY_CACHE || !PLAYLISTS.length) return;
+  const byHash = new Map(), byId = new Map();
+  for (const e of LIBRARY_CACHE) for (const m of e.members) { if (m.hash) byHash.set(m.hash, { e, m }); byId.set(String(m.id), { e, m }); }
+  if (!byHash.size) return;       // the box's own list has no hashes
+  let changed = false;
+  for (const pl of PLAYLISTS) for (const it of pl.items) {
+    if (it.hash) {
+      const h = byHash.get(it.hash);
+      if (h && String(h.m.id) !== String(it.id)) { it.id = h.m.id; changed = true; }
+    } else {
+      const h = byId.get(String(it.id));
+      if (h && h.m.hash && h.e.title === it.title) { it.hash = h.m.hash; changed = true; }
+    }
+  }
+  if (changed) savePL();
+}
 function itemLabel(it) { return it.se ? it.title + ' · ' + it.se + (it.sub ? ' ' + it.sub : '') : it.title; }
 async function itemsFor(spec) {
   if (spec.startsWith('item:')) {
     const id = spec.slice(5), hit = memberById(id); if (!hit) return [];
     const se = hit.e.isSeries ? epSE(hit.m) : '';
-    return [{ id, title: hit.e.title, se, sub: hit.e.isSeries ? hit.m.subtitle : '' }];
+    return [{ id, hash: hit.m.hash || '', title: hit.e.title, se, sub: hit.e.isSeries ? hit.m.subtitle : '' }];
   }
   const e = ENTRY_BY_KEY.get(spec.slice(5)); if (!e) return [];
   const eps = await episodesFor(e);
-  return eps.map(ep => ({ id: ep.id, title: e.title, se: epSE(ep), sub: ep.subtitle || '' }));
+  return eps.map(ep => ({ id: ep.id, hash: ep.hash || '', title: e.title, se: epSE(ep), sub: ep.subtitle || '' }));
 }
 function openPicker(mode, extra) {
   PICK = Object.assign({ mode }, extra || {});
@@ -677,8 +740,8 @@ async function pickName(name) {
 async function addTo(plid) {
   const pl = findPL(plid); if (!pl || !PICK) return;
   const items = await itemsFor(PICK.add);
-  const have = new Set(pl.items.map(i => String(i.id)));
-  const fresh = items.filter(i => !have.has(String(i.id)));
+  const have = new Set(pl.items.map(i => i.hash || String(i.id)));
+  const fresh = items.filter(i => !have.has(i.hash || String(i.id)));
   pl.items.push(...fresh); savePL();
   closeOverlay(); applyWallIfOpen();
   toast(fresh.length ? 'Added ' + (fresh.length === 1 ? itemLabel(fresh[0]) : fresh.length + ' episodes') + ' to ' + pl.name
@@ -775,6 +838,7 @@ async function playAlone(id) {
   let answer;
   try { answer = await boxcmd('playone', { arg: id, timeout: 8000 }); }
   catch (_) { return; }       // slow or lost answer: the box may well have started it, don't start it twice
+  if (refusedForRecording(answer, 'play')) { stopPlaylist(true); return; }
   if (!/^play=\d+/m.test(answer)) api('play.movies:' + id).catch(() => {});   // helper not installed
 }
 function stopPlaylist(quiet) {
@@ -884,6 +948,27 @@ async function runSearch() {
 }
 
 /* ---------- ACTIONS ---------- */
+// Opening an app again while it is still starting restarts it (the box closes
+// the open app first), so a second OK on the same app during the launch is
+// ignored (another app is fine: that one is wanted instead). During a
+// stream recording no app is opened: the box would close the recorded one.
+let LAUNCHING = null;     // { app, at }
+async function launchApp(app) {
+  if (LAUNCHING && LAUNCHING.app === app && Date.now() - LAUNCHING.at < 12000) return;
+  const mine = LAUNCHING = { app, at: Date.now() };
+  overlay('Launching ' + labelFor(app) + '…');
+  if (ONLINE) {
+    let rec = '';
+    try { rec = parseKV(await boxcmd('rec', { timeout: 4000 })).recording || ''; } catch (_) {}
+    if (rec) {
+      hideOverlay(); if (LAUNCHING === mine) LAUNCHING = null;
+      toast('A stream recording is running (' + rec.replace(/:\d+/g, '').replace(/,/g, ', ') + '). Apps open again once it has finished.');
+      return;
+    }
+  }
+  try { await api('play.app:' + app); } catch (_) {}   // the box answers when the app closes: stop waiting after 6 s
+  setTimeout(() => { hideOverlay(); if (LAUNCHING === mine) LAUNCHING = null; }, 4000);
+}
 async function doAction(el) {
   const act = el.dataset.action, arg = el.dataset.arg, view = el.dataset.view;
 
@@ -895,10 +980,7 @@ async function doAction(el) {
   switch (act) {
     case 'togglemenu': toggleMenu(); break;
     case 'arrange': toggleArrange(); break;
-    case 'launch':
-      overlay('Launching ' + labelFor(arg) + '…');
-      try { await api('play.app:' + arg); } catch (_) {}
-      setTimeout(hideOverlay, 4000); break;
+    case 'launch': launchApp(arg); break;
     case 'jump':
       overlay('Opening…');
       try { await api('jump.' + arg); } catch (_) {}
@@ -957,7 +1039,7 @@ function setLite(on) {
   try { localStorage.setItem('braun.lite', on ? '1' : '0'); } catch (_) {}
 }
 function applyStatus(kv) {
-  ['upscale', 'perf', 'thumbs', 'version', 'homehook'].forEach(k => { if (kv[k] !== undefined) SETTINGS[k] = kv[k]; });
+  ['upscale', 'perf', 'thumbs', 'version', 'homehook', 'recording'].forEach(k => { if (kv[k] !== undefined) SETTINGS[k] = kv[k]; });
   if (kv.thumbs !== undefined) {
     THUMBS_OK = (parseInt(kv.thumbs) || 0) > 0;
     try { localStorage.setItem('braun.thumbs', THUMBS_OK ? '1' : '0'); } catch (_) {}
@@ -1008,6 +1090,7 @@ function renderAbout() {
     ['Box', ONLINE ? ('online' + (BOX_VERSION ? ' · API ' + BOX_VERSION : '')) : 'offline (preview)'],
     ['Settings helper', SETTINGS.version || 'not installed'],
     ...(SETTINGS.homehook === 'no' ? [['Home button', 'hook missing on the box: Home would close this screen']] : []),
+    ...(SETTINGS.recording ? [['Recording now', SETTINGS.recording.replace(/:\d+/g, '').replace(/,/g, ', ')]] : []),
     ['Library', (LIBRARY_CACHE ? LIBRARY_CACHE.length : 0) + ' titles · ' + LIB_SOURCE],
     ['Poster thumbnails', (parseInt(SETTINGS.thumbs) || 0) + ' ready'],
   ];
@@ -1239,7 +1322,7 @@ async function boot() {
 
   try {
     const v = await api('sys.svrversion', { timeout: 2500 });
-    BOX_VERSION = (v || '').trim().slice(0, 24);
+    BOX_VERSION = (v || '').trim().replace(/^Modulus HTTP server v?/i, '').slice(0, 24);
     setConn(!!v && !/error|invalid/i.test(v));
   } catch (_) { setConn(false); }
 

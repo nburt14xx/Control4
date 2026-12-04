@@ -16,7 +16,7 @@ from xml.sax.saxutils import escape
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(os.path.dirname(HERE), "chewbox", "driver.xml")
 NAME = "chewbox"            # folder name == .c4z name == controller://driver/<NAME>/
-VERSION = 4   # integer Composer compares on "Update Driver": bump with every release (1.3.0 = 4)
+VERSION = 5   # integer Composer compares on "Update Driver": bump with every release (1.3.0 = 4, 1.4.0 = 5)
 
 # Everything a configurable key can do. "No action" first.
 ACTIONS = [
@@ -55,6 +55,8 @@ EVENTS = [
     ("Recording Stopped", "When NAME finishes a stream recording"),
     ("Chew Box Online", "When NAME answers again after being unreachable"),
     ("Chew Box Offline", "When NAME stops answering"),
+    # new events go at the end: Composer programming refers to events by number
+    ("Refused While Recording", "When NAME did not open an app, play a library item or stop playback, because a stream recording is running"),
 ]
 
 

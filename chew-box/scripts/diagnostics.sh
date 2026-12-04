@@ -65,8 +65,18 @@ if [ -n "$REC" ]; then
   else echo "(no ffprobe/mediainfo)"; fi
 else echo "(no Stream Recordings file found to probe)"; fi
 
-line "STREAMING-RECORD CAPTURE SETTINGS (SimpleScreenRecorder)"
-echo "--- SSR config / profile ---"
+line "STREAMING-RECORD CAPTURE SETTINGS"
+echo "--- M2: gpu-screen-recorder (quality setting 0-8, last command the box ran) ---"
+grep -h '^srecqual=' /home/mythtv/.scripts.cfg /etc/scripts.cfg 2>/dev/null | head -2
+grep -h 'gsr-record' /.t/modbrowser.log 2>/dev/null | grep -E 'timeout|cmd' | tail -2 | cut -c1-300
+G=$(ls -t /tmp/gsr.*.log 2>/dev/null | head -1); [ -n "$G" ] && { echo "### $G"; tail -5 "$G" | cut -c1-200; }
+echo "--- recording leftovers (a recording that ended badly leaves these; the room stays silent while"
+echo "    an SRecord sink holds an app's sound) ---"
+echo "recorders running now: $(pgrep -fc '/tmp/gsr-record' 2>/dev/null)"
+pactl list modules short 2>/dev/null | grep SRecord
+atq 2>/dev/null | head -5
+for v in /tmp/.srecvars.*; do [ -f "$v" ] && grep -q 'recstart="[0-9]' "$v" && echo "$v says recording (recstart set)"; done
+echo "--- older models: SimpleScreenRecorder config / profile ---"
 for f in /home/mythtv/.ssr/settings.conf /home/mythtv/.config/simplescreenrecorder/* ; do
   [ -f "$f" ] && { echo "### $f"; grep -iE 'width|height|frame_rate|video_bit|video_codec|audio_codec|audio_channels|scaling|video_scaled' "$f"; }
 done 2>/dev/null
