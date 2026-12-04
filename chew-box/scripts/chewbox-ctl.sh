@@ -350,9 +350,18 @@ mfe_cover_fix() {
   return 0
 }
 kiosk_up() { pgrep -f 'user-data-dir=.*braun-kiosk' >/dev/null 2>&1; }
-# nothing the home screen would cover: no app, recording or video player, and
-# the box itself says nothing plays (MythTV's own player, music)
-idle() { ! playing && [ "$(timeout 4 playback-stat.sh 2>/dev/null)" = "Playback is stopped" ]; }
+# Nothing the home screen would cover: no app, recording or video player, the
+# box itself says nothing plays (MythTV's own player, music), and MythTV is at
+# its main menu (where Home leaves it), not in one of its screens being used.
+idle() {
+  playing && return 1
+  case "$(timeout 4 playback-stat.sh 2>/dev/null)" in
+    "Playback is stopped"|"Playback is stopped (MFE)") ;;
+    *) return 1 ;;
+  esac
+  pgrep -f '^/usr/bin/mythfrontend' >/dev/null 2>&1 || return 0
+  [ "$(timeout 4 MFElocation 2>/dev/null | tr -d '[:space:]')" = mainmenu ]
+}
 kiosk_fix() {
   if kiosk_up; then KIOSK_SEEN=1 KIOSK_MISS=0; return 0; fi
   [ "$KIOSK_SEEN" = 1 ] || return 0

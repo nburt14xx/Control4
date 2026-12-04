@@ -49,6 +49,7 @@ case "$*" in
   "-f /tmp/gsr-record") [ -e "$FAKEDB/recording" ] ;;
   *mythconverg-vpp*) [ -e "$FAKEDB/vpprunning" ] ;;
   *braun-kiosk*)     [ -e "$FAKEDB/kiosk" ] ;;
+  *mythfrontend*)    [ -e "$FAKEDB/mfe" ] ;;
   *chrome*)          [ -e "$FAKEDB/playing" ] ;;
   *) exit 1 ;;
 esac
@@ -220,6 +221,15 @@ check "kiosk gone, nothing plays: started once" "$(wc -l <"$T/launch.log")" 1
 : >"$T/launch.log"; echo "Video Playback is active (MFE)" >"$T/pbstat"
 CHEWBOX_KIOSK_SEEN=1 CHEWBOX_WATCH_SECS=0.1 timeout 0.6 bash "$CTL" watch; sleep 0.2
 check "not while MythTV plays" "$(wc -l <"$T/launch.log")" 0
+# MythTV running: only at its main menu (Home leaves it there), not in a screen being used
+printf '#!/bin/bash\ncat "$FAKEDB/mfeloc"\n' >"$T/bin/MFElocation"; chmod +x "$T/bin/MFElocation"
+touch "$T/mfe"; echo "Playback is stopped (MFE)" >"$T/pbstat"; echo playbackbox >"$T/mfeloc"
+CHEWBOX_KIOSK_SEEN=1 CHEWBOX_WATCH_SECS=0.1 timeout 0.6 bash "$CTL" watch; sleep 0.2
+check "not over a MythTV screen in use" "$(wc -l <"$T/launch.log")" 0
+echo mainmenu >"$T/mfeloc"
+CHEWBOX_KIOSK_SEEN=1 CHEWBOX_WATCH_SECS=0.1 timeout 0.6 bash "$CTL" watch; sleep 0.2
+check "MythTV at its main menu: started" "$(wc -l <"$T/launch.log")" 1
+: >"$T/launch.log"; rm -f "$T/mfe"
 echo "Playback is stopped" >"$T/pbstat"; touch "$T/playing"
 CHEWBOX_KIOSK_SEEN=1 CHEWBOX_WATCH_SECS=0.1 timeout 0.6 bash "$CTL" watch; sleep 0.2
 check "not while an app is open" "$(wc -l <"$T/launch.log")" 0
