@@ -1,5 +1,14 @@
 # Chew Box: one-press Record and "add app" (design note)
 
+> **Correction (after the auto-record investigation):** on an M2 the apps run
+> through `modbrowser`, whose recorder is `gpu-screen-recorder`, not the
+> `srecord.sh` / SimpleScreenRecorder path described in sections 1-3 below.
+> The idea is unchanged (the box has a no-dialog start), but the command is
+> `modbrowser -n <App>:<n> rec "<title>" <season> <episode> <minutes>`, with
+> the app already open and playing. Confirm on the box which recorder runs
+> (`ps` during a recording) before building. See
+> [`CHEW-BOX-AUTORECORD-DESIGN.md`](CHEW-BOX-AUTORECORD-DESIGN.md).
+
 Status: **design only, nothing here is built yet.** The driver's Record key
 still sends the box's own `key.streamrecord` (the interactive recorder).
 Facts below come from reading the box's scripts in `/opt/System/bin`

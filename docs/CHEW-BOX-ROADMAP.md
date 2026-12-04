@@ -55,6 +55,7 @@ sudo cp /home/mythtv/braun/mainmenu.sh.stock.bak /opt/System/bin/mainmenu.sh
 
 - [ ] **One/two-click record from the Control4 UI** (and on-screen UI): press Record → popup **"From now" / "From the beginning" / "Cancel"** → records seamlessly. **Design written:** [`CHEW-BOX-RECORD-DESIGN.md`](CHEW-BOX-RECORD-DESIGN.md) — the box's `srecord.sh` already takes title / episode / length / no-prompt as arguments, so Record → OK is possible; needs a few checks on the box first.
   - Note: the box's Stream Record key is `ctrl+r`. Braun now swallows ctrl/⌘ shortcuts (no more reload/print from Record/Play on the home screen). In the C4 driver the Record key is a property (`Playing: Record key` / `Menus: Record key`, default *Stream Record*) — point it at the new one-button flow when it exists.
+- [ ] **Auto-record (after manual recording is proven):** overnight queue, background recording, later two at once. Sketch: [`CHEW-BOX-AUTORECORD-DESIGN.md`](CHEW-BOX-AUTORECORD-DESIGN.md). Faster-than-real-time is not feasible; unattended + parallel is.
 - [ ] **New recordings file correctly** into the Recordings section **with correct cover art** (we proved the TMDB art pipeline works via `fixart.sh` / `fixart-batch.sh`).
 - [x] **Recording detail flow:** OK on a poster → sheet with **Continue from 1:02:05** / **Continue S01E03** (focused), **Start over**, **Episodes**, **Add to playlist**. Resume points come from the box's own bookmarks. *Verify on the box: resume times match, and play resumes there.*
 - [ ] Make the whole record→file→watch loop simple and repeatable.
