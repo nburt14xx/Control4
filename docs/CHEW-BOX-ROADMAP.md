@@ -1,0 +1,119 @@
+# Chew Box — Roadmap & Running List
+
+> **"Chew Box"** = the Modulus M2 media server (the $8,000 streaming/DVR appliance).
+> When the user says *Chew Box*, they mean the Modulus.
+> Box: IP `192.168.1.72`, hostname `scooter`, Linux user `mythtv`. (User's own office demo unit.)
+
+This is the living plan. Check items off as we go. Priorities: **Recording first**, then **UI polish**, then **Control4 driver**, then **Quality**.
+
+---
+
+## 0. Control model (applies to everything)
+
+- **Target input = the Control4 remote only.** Design every flow to be completable with a D-pad + transport buttons.
+- Wireless keyboard/mouse is an acceptable *fallback for setup*, but never required for daily use.
+- The stock Modulus remote is out — we don't design for it.
+
+---
+
+## 1. RESUME POINT — do this first when back home
+
+We made Braun the real home screen (autostart on boot + Home button → Braun, both reversible). The reboot test showed Braun was **running fine but launching *behind* the stock MythTV Frontend** (a window-stacking race, not a crash — Braun returned `http=200`, window present).
+
+**Steps waiting to run (in order):**
+
+1. Reconnect (it will prompt for the `mythtv` password):
+   ```
+   plink -ssh mythtv@192.168.1.72
+   ```
+2. **Instant proof the fix works** (flips the TV to Braun right now):
+   ```
+   DISPLAY=:0 wmctrl -a "Modulus"
+   ```
+3. **Install the race-winning launcher** — the updated `/home/mythtv/bin/braun-launch.sh` that raises Braun for ~30s after boot. (Full paste block is in the chat just above this note; it adds an "already running → raise" branch and a post-launch raise loop.)
+4. `sudo reboot` and confirm the box settles on Braun on its own.
+
+**Rollback (if ever needed):**
+```
+sudo cp /home/mythtv/braun/mainmenu.sh.stock.bak /opt/System/bin/mainmenu.sh
+```
+(and remove `~/.config/autostart/braun-home.desktop`)
+
+---
+
+## 2. RECORDING — the headline feature (highest priority)
+
+*"The entire reason Modulus is $8,000 is because you can record streaming services."*
+
+- [ ] **One/two-click record from the Control4 UI** (and on-screen UI): press Record → popup **"From now" / "From the beginning" / "Cancel"** → records seamlessly.
+  - Note: Record currently maps to `ctrl+r`, which inside our kiosk Chrome would reload the page — needs intercepting/remapping.
+- [ ] **New recordings file correctly** into the Recordings section **with correct cover art** (we proved the TMDB art pipeline works via `fixart.sh` / `fixart-batch.sh`).
+- [ ] **Recording detail flow:** select a show/movie → menu to **pick an episode** *or* **"Continue where I left off."** (Episode browser already drafted in Braun; needs resume-position support.)
+- [ ] Make the whole record→file→watch loop simple and repeatable.
+
+**Leftover cleanups from last session:**
+- [ ] Give *How High* (1280) and *Close Enough* (1275, 1279) real posters — inetref is set but coverfile is empty; need to pull + populate art from TMDB.
+- [ ] Clean garbled disc-ISO titles (e.g. "Breakig Bad 1 . 7").
+
+---
+
+## 3. USER INTERFACE — Braun beta → polished
+
+Braun is a good beta but needs real polish. Keep the Dieter Rams look (neutral paper, hairline structure, single orange accent). Tabs we want:
+
+- [ ] **Home** — all apps (as now) + **Recently Played** + a simple **"＋ Add app"** icon.
+- [ ] **Search** — dedicated tab to search for anything and launch it.
+- [ ] **Recordings** — **Kaleidescape-style** cover-art wall.
+  - [ ] Click a recorded show → **"Select episode"** or **"Continue where I left off."**
+  - [ ] **Playlists inside Recordings** — e.g. a "Christmas" playlist mixing favorite recorded movies + TV episodes. Must be **very simple to create and modify.**
+- [ ] **Web browser** tab — "you never know."
+- [ ] **Settings** tab — background/wallpaper picker, app management (powers "＋ Add"), display.
+- [ ] **Remove the Live TV tab** — never used.
+- [ ] General polish pass: spacing, typography, transitions, focus states, snappier feel.
+
+---
+
+## 4. CONTROL4 DRIVER — new Chew Box driver
+
+Build a **new Control4 driver** modeled on `shield-bridge` (and the existing `control4/roku_bridge` driver as the C4 template — it already has d-pad/apps/continue/search nav icons). Goals:
+
+- [ ] **Search** shows/movies/anything and **launch** it — from the Control4 UI *or* the on-screen UI.
+- [ ] **Live thumbnail** of what's currently playing, shown in Control4 (shield-bridge has `NowPlaying.kt` / `ArtCache.kt` as reference for this pattern).
+- [ ] **Room experience:** walk into a room, select **Chew Box** → room turns on + device opens in Control4.
+- [ ] Inside the driver: **Recently played**, **launch streaming apps**, **search + launch into the right app**.
+- [ ] **Auto-download missing apps:** if the app isn't installed, pop a **confirmation** → on "Yes", auto-install the app and stream the content.
+- [ ] **Episode selection** from search results (not just the show).
+- [ ] **Favorite shows** to the app.
+- [ ] **D-Pad navigation inside the driver** — the big one.
+  - Known limitation hit with Shield/Roku. **Fallback idea (user's):** Control4 web-view / URL viewer driver → point the "remote" tab at a **local URL running our own custom D-pad navigation** (i.e. serve the Braun UI, which already does spatial arrow-key nav). This would be **touchscreen-only**; transport commands still go over the physical remote. **→ Investigate feasibility; open to other approaches.**
+
+---
+
+## 5. QUALITY — responsiveness & fidelity
+
+- [ ] **Make the UI snappier / more responsive** across the board.
+- [ ] **True 4K recording with multichannel audio** — *research feasibility.*
+  - ⚠️ Honest flag: streaming capture is usually gated by **DRM/HDCP** and by how the box taps the stream; many such boxes are capped at 1080p/stereo on the record path. Needs real investigation before promising anything.
+- [ ] If true-4K recording isn't possible: **native upscaling** options — video (GPU/output-resolution upscale) and/or audio (upmix to multichannel). *Research what the box supports.*
+
+---
+
+## Reference — box facts (so we don't re-derive)
+
+- x86 Linux, XFCE desktop (sddm). Stock home = **MythTV Frontend** (Qt). Our UI = **Braun** (Chrome kiosk, window title "Modulus").
+- **HTTP API on `:6555`** — POST `cmd=api://<request>`: `get.movies?limit=N`, `get.movies?<intid>` (full detail), `get.movies?<intid>:coverfile`, `play.app:<name>`, `play.movies:<intid>`, `jump.*`, `sys.svrversion`. Docroot `/.t/htsrv` is **rebuilt on server restart** → launcher re-creates the `/.t/htsrv/braun → /home/mythtv/braun` symlink on boot.
+- **Braun files** live in `/home/mythtv/braun/` (index.html, app.css, app.js), served at `http://localhost:6555/braun/`.
+- **DB:** `Mysql -N "select ..."` (mythconverg, `videometadata`). **TMDB:** `tmdb-search.sh` + key on the box; poster base `https://image.tmdb.org/t/p/w500`.
+- **Scripts:** ~600 orchestration scripts in `/opt/System/bin` (git repo, **no remote, no auto-update** → safe to edit with backups). `mainmenu.sh` runs fresh per call (safe to edit live); `modrcsvr` is a daemon (editing needs restart — avoid).
+- **Remote:** Halo Home button → `mainmenu.sh` (we hook Braun here). Record → `ctrl+r`.
+- Reconnect: `plink -ssh mythtv@192.168.1.72` (prompts for the `mythtv` password).
+
+---
+
+## Suggested sequencing (my recommendation)
+
+1. **Finish the home-screen boot fix** (resume point above) — small, closes out last session.
+2. **Recording end-to-end** — the marquee feature; also unblocks the Recordings UI (episodes + continue-watching).
+3. **UI polish pass** on Home/Search/Recordings/Settings (so the app can mirror it).
+4. **Control4 driver** — stand it up against the `:6555` API, tackle D-pad via the web-view approach early as a spike.
+5. **Quality** — responsiveness tuning throughout; 4K/audio as a research spike in parallel.
