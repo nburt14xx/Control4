@@ -79,7 +79,7 @@ be switched back with the same command.
 | `open <id>` | Plays an item the box's usual way (a series episode rolls on to the next one). |
 | `front` | Brings the Chew Box home screen in front of the MythTV menu. |
 | `mythtv` | Brings MythTV's own window to the front (for MythTV screens opened from Control4). |
-| `rec` | Stream recordings running now, read from the process list: `recording=<App>:<n>,...` plus one `rec=` line each (app, seconds running, length, file name). Also `altplay=1` while a library video plays in the box's other player, Mpv (see `stop`). |
+| `rec` | Stream recordings running now, read from the process list: `recording=<App>:<n>,...` plus one `rec=` line each (app, seconds running, length, file name). Also `altplay=1` while a library video plays in the box's other player, Mpv (see `stop`), and `appopen=1` while an app window is open (the box's status line calls an open app "stopped" once MythTV's music player has played). |
 | `stop` | Ends a library video playing in the box's Mpv player with the box's own `movie-play -k`, then brings the home screen back in front once the box has finished (as after any other video); does nothing otherwise (`stop=alt` / `stop=none`). The box's Stop request only ends MythTV and its main player; Mpv plays files that player can't index, such as a stream recording that ended on its timer. The driver sends this with every Stop. |
 | `boot` | Re-applies saved settings, re-links `/braun`, clears a stale lock, builds thumbnails. The launcher runs it at login. |
 | `watch` | The keep-alive loop (below). Started by the launcher and the installer; only one copy runs. |
@@ -92,10 +92,12 @@ The keep-alive loop checks every 10 seconds:
 - the `/.t/htsrv/braun` link: the box's web server empties its folder every
   time it restarts, not only at boot;
 - a new MythTV window (late at boot, or MythTV restarted) that covers the home
-  screen while nothing plays: the home screen comes back in front, once;
+  screen while nothing plays and MythTV is at its main menu: the home screen
+  comes back in front, once;
 - the home screen closed by something (Home on a box without the hook, a box
-  tool that closes every Chrome, a crash) while nothing plays: it is started
-  again, at most once in 5 minutes. To keep it closed on purpose:
+  tool that closes every Chrome, a crash) while nothing plays and MythTV is at
+  its main menu (where Home leaves it): it is started again, at most once in
+  5 minutes. To keep it closed on purpose:
   `touch ~/.chewbox/kiosk-off` (`rm` that file to resume);
 - every minute: a screen-mode lock (`/tmp/.xrandrlock.*`) is removed once it
   is older than a minute and no recorder runs. The box sets it when a stream
@@ -262,7 +264,8 @@ From a copy of the box's own scripts and a simulation of them; items marked
   fixed commands.
 - `play.app:<name>` and every library play close the open app first, even one
   that is recording. Our UI, helper and driver refuse them during a recording,
-  and the driver also refuses the web browser then.
+  and the web browser too (driver and the UI's Web button). The driver's
+  refusals need the 1.4.0 helper.
 - The server's folder `/.t/htsrv` is emptied every time the server restarts
   (boot, service restarts such as Alt+8); the keep-alive loop re-creates
   `/braun`.

@@ -928,5 +928,96 @@ test("the web browser is not opened while a stream recording runs", function()
   answer("jump.browseweb")
 end)
 
+------------------------------------------------------------------------------
+-- Review fixes: what the status line hides, launches, no helper, skip keys
+------------------------------------------------------------------------------
+test("once MythTV's music has played, an open app still counts as open (the helper says)", function()
+  withHelper()
+  CB.ApplyStatus(CB.ParsePlayback("Video Playback is active (App open: Netflix:0)"))
+  -- from now on the box's line calls the app (and its recording) "stopped (MFE)"
+  CB.PollOnce(); answer("state.playback", "Playback is stopped (MFE)")
+  answer(CTL .. "rec", "recording=Netflix:0\naltplay=0\nappopen=1\n")   -- asked: an app was open
+  eq(CB.S.recording, true); eq(CB.InApp(), true)
+  for _, k in ipairs({ "LEFT", "SKIP_FWD", "PLAY", "STOP", "CH_UP" }) do ReceivedFromProxy(5002, k, {}) end
+  eq(#unanswered(), 0, "keys that would act on the recording held back")
+  -- every poll asks again while the app is open
+  CB.PollOnce(); answer("state.playback", "Playback is stopped (MFE)")
+  answer(CTL .. "rec", "recording=\naltplay=0\nappopen=1\n")
+  eq(CB.S.recording, false); eq(CB.InApp(), true)
+  Properties["Playing: Guide key"] = "Guide"; Properties["Menus: Guide key"] = "Guide"
+  ReceivedFromProxy(5002, "GUIDE", {}); eq(#unanswered(), 0, "no Guide into the app")
+  ReceivedFromProxy(5002, "STOP", {}); answer("key.pause")
+  -- room on leaves it alone
+  ReceivedFromProxy(5002, "ON", {})
+  answer("state.playback", "Playback is stopped (MFE)"); answer(CTL .. "status", "upscale=off\nrecording=\n")
+  answer(CTL .. "rec", "recording=\naltplay=0\nappopen=1\n")
+  assert(not has(sent(), "key.home"), "no Home over an open app")
+  -- room off closes it
+  ReceivedFromProxy(5002, "OFF", {})
+  answer(CTL .. "rec", "recording=\naltplay=0\nappopen=1\n")
+  answer("play.stop")
+  -- the app closed: polls stop asking once the helper has said so
+  CB.PollOnce(); answer("state.playback", "Playback is stopped (MFE)")
+  answer(CTL .. "rec", "recording=\naltplay=0\nappopen=0\n")
+  eq(CB.InApp(), false)
+  CB.PollOnce(); answer("state.playback", "Playback is stopped (MFE)")
+  eq(#unanswered(), 0)
+end)
+
+test("a poll a command waits on always gets the helper's answer too", function()
+  withHelper()
+  ExecuteCommand("Play Library Item", { ["Item ID"] = "12" })
+  answer("state.playback", "Playback is stopped (MFE)")
+  answer(CTL .. "rec", "recording=Netflix:0\nappopen=0\n")       -- a recorder whose app was closed
+  eq(#unanswered(), 0, "nothing played")
+  eq(fake.events[#fake.events], "Refused While Recording")
+end)
+
+test("with the helper the same app asked for twice in a row opens once", function()
+  withHelper()
+  ExecuteCommand("Launch App", { App = "Netflix" }); ExecuteCommand("Launch App", { App = "Netflix" })
+  eq(#unanswered(), 1, "the helper is asked once")
+  answer(CTL .. "rec", "recording=\n"); answer("play.app:Netflix")
+  eq(#unanswered(), 0)
+end)
+
+test("without the helper the status line's 'App Recording' refuses nothing", function()
+  local line = "Video Playback is stopped (App open: Netflix:0, App Recording: Netflix:0)"
+  CB.ApplyStatus(CB.ParsePlayback(line))
+  eq(CB.S.recording, true)
+  ExecuteCommand("Launch App", { App = "Hulu" }); answer("play.app:Hulu")
+  ExecuteCommand("Run Action", { Action = "Web Browser" }); answer("jump.browseweb")
+  ExecuteCommand("Stop Playback", {}); answer("state.playback", line); answer("play.stop")
+  ExecuteCommand("Play Library Item", { ["Item ID"] = "12" }); answer("state.playback", line); answer("play.movies:12")
+  CB.ApplyStatus(CB.ParsePlayback(line))
+  ReceivedFromProxy(5002, "PLAY", {}); answer("key.play")
+end)
+
+test("the helper's first answer replaces the status line's recording without an event", function()
+  OnDriverLateInit()
+  answer("sys.svrversion", "7.7.5")
+  answer("state.playback", "Video Playback is stopped (App open: Netflix:0, App Recording: Netflix:0)")
+  eq(CB.S.recording, true)
+  answer("get.apps:video", REAL_APPS)
+  answer(CTL .. "status", "upscale=off\nrecording=\n")
+  eq(CB.S.recording, false)
+  assert(not has(fake.events, "Recording Stopped"), "a recording that never was did not stop")
+end)
+
+test("while recording, Skip and the keys bound to Skip or Page are not sent into the app", function()
+  CB.Post("ctl:status"); answer(CTL .. "status", "recording=Netflix:0\n")
+  CB.ApplyStatus(CB.ParsePlayback("Video Playback is stopped (App open: Netflix:0, App Recording: Netflix:0)"))
+  for _, k in ipairs({ "SKIP_FWD", "SKIP_REV", "CH_UP", "PULSE_CH_DOWN", "PROGRAM_C", "PROGRAM_D" }) do
+    ReceivedFromProxy(5002, k, {})
+  end
+  ExecuteCommand("Run Action", { Action = "Play/Pause" })
+  ExecuteCommand("Run Action", { Action = "Page Down" })
+  eq(#unanswered(), 0, "none sent")
+  ReceivedFromProxy(5002, "NUMBER_1", {}); answer("key.1")
+  -- the recorder runs on with its app closed: MythTV gets them again
+  CB.ApplyStatus(CB.ParsePlayback("Video Playback is active (MFE)"))
+  ReceivedFromProxy(5002, "SKIP_FWD", {}); answer("key.comskip")
+end)
+
 print(("chewbox: %d passed, %d failed"):format(passed, failed))
 if failed > 0 then os.exit(1) end

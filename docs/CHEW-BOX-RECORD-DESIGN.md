@@ -173,15 +173,22 @@ processes and prints one line per recording plus a summary:
 ```
 rec=Netflix:0|312|5m|Sim Show S01E02      (app, seconds running, length, file name)
 recording=Netflix:0                       (empty when nothing records)
+altplay=0                                 (1: a library video plays in the box's Mpv)
+appopen=1                                 (1: an app window is open)
 ```
 
 `chewbox-ctl.sh status` also prints the `recording=` line. The driver asks
-for it (`ctl:rec`) with its status poll while an app is open or a recording
-is known, and asks fresh before Launch App and at room off. It uses it for
-RECORDING / RECORDING_APP and the Recording Started/Stopped events, and falls
-back to the status line only with an older helper. The home screen asks
-`rec` before opening an app; its library plays go through the helper, which
-refuses them while a recording runs.
+for it (`ctl:rec`) with its status poll while an app is or was open or a
+recording is known, with every poll a command waits on (Play Library Item,
+Stop Playback, room on), and fresh before Launch App, the web browser and at
+room off. It uses it for RECORDING / RECORDING_APP and the Recording
+Started/Stopped events. With an older helper (or none) it shows the status
+line's recording but refuses nothing and holds back no key: that line keeps
+"App Recording" after a recording ended. `appopen=` covers a status line that
+calls an open app "stopped (MFE)", which it does for every app once MythTV's
+music player has played. The home screen asks `rec` before opening an app or
+the web browser; its library plays go through the helper, which refuses them
+while a recording runs.
 
 The box's own state file `/tmp/.srecvars.<App><n>` has the title, but its
 values can be from an older recording. Use it only when its `fil` equals the
@@ -206,15 +213,17 @@ values can be from an older recording. Use it only when its `fil` equals the
   sent: the box asks "stop and exit?" first (seen on a scripted recording;
   after a start with the box's dialogs: *check on the box*, row 6). While a
   recording runs and an app is open (normally the recorded one), Left,
-  Right, Scan, Page Up/Down, Play, Pause and Stop are not sent (they would
-  act on the recording); Up, Down, OK, Back and digits still go, e.g. for
-  "Are you still watching?". Room off (default setting) leaves a recording
+  Right, Scan, Page Up/Down, Play, Pause, Stop and Skip are not sent, nor a
+  bound key or Run Action that sends one of them (Skip is End/Home, a web
+  player's jump to the end or start; they would all act on the recording);
+  Up, Down, OK, Back and digits still go, e.g. for "Are you still watching?".
+  All of this needs the 1.4.0 helper. Room off (default setting) leaves a recording
   alone, and closes an app whose recording ended on its timer. Room on
   (default setting) shows the home screen only when nothing plays, is open
   or records.
-- **Home screen:** app tiles, library play, Continue, Start over and
-  playlists say why and do nothing while a recording runs. About shows
-  "Recording now".
+- **Home screen:** app tiles, the Web button, library play, Continue, Start
+  over and playlists say why and do nothing while a recording runs. About
+  shows "Recording now".
 - **Home hook** (`apply-braun-hook.sh`): during a recording Home closes
   nothing, as on a stock box. The box's Home still clicks near the top-left
   corner, which may land on the recorded app: don't press Home during a

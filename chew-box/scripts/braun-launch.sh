@@ -5,8 +5,15 @@
 export DISPLAY=:0
 HERE=$(dirname "$(readlink -f "$0")")
 CTL="$HERE/chewbox-ctl.sh"
-# stop pulling the home screen forward as soon as an app, a recording or a video is running
-busy() { pgrep -f '/tmp/chrome\.|/tmp/gsr-record|/usr/bin/mythavtest|/usr/bin/mpv' >/dev/null 2>&1; }
+# stop pulling the home screen forward as soon as an app, a recording or a video
+# is running, or the box says MythTV's own player or its music plays
+busy() {
+  pgrep -f '/tmp/chrome\.|/tmp/gsr-record|/usr/bin/mythavtest|/usr/bin/mpv' >/dev/null 2>&1 && return 0
+  case "$(timeout 4 /opt/System/bin/playback-stat.sh 2>/dev/null)" in
+    *" is active"*|*" is paused"*) return 0 ;;
+  esac
+  return 1
+}
 URL="http://localhost:6555/braun/"
 # Chrome profile for the home screen. It holds app order, playlists and
 # screen settings, so it lives in the home folder: /tmp is emptied at boot.

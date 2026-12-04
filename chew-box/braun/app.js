@@ -847,13 +847,26 @@ function stopPlaylist(quiet) {
   if (UPNEXT) { clearInterval(UPNEXT.timer); UPNEXT = null; if (topOverlayId() === 'upnext') closeOverlay(); }
   if (!quiet) toast('Playlist stopped');
 }
+// The box's status line can call a video in its other player (Mpv) stopped:
+// stream recordings that ended on their timer play there. The helper's "rec"
+// answer has altplay=1 while one plays. One look at a time.
+let WATCHING = false;
 async function watchPlayback() {
-  if (!PLQ || UPNEXT) return;
+  if (!PLQ || UPNEXT || WATCHING) return;
+  WATCHING = true;
+  try { await watchOnce(); } finally { WATCHING = false; }
+}
+async function watchOnce() {
   let t = '';
   try { t = await api('state.playback', { timeout: 5000 }); } catch (_) { return; }
-  if (!PLQ) return;
+  if (!PLQ || UPNEXT) return;
   if (/ is (active|paused) \((MFE|MAV|Mpv)\)/.test(t)) { PLQ.saw = true; return; }
+  let alt;
+  try { alt = parseKV(await boxcmd('rec', { timeout: 4000 })).altplay; } catch (_) { alt = 'unknown'; }
+  if (!PLQ || UPNEXT) return;
+  if (alt === '1') { PLQ.saw = true; return; }
   if (!PLQ.saw) { if (Date.now() - PLQ.startedAt > 90000) stopPlaylist(true); return; }
+  if (alt === 'unknown') return;     // ask again next time rather than cut a video short
   boxcmd('front', { timeout: 5000 }).catch(() => {});   // the box leaves its MythTV menu on top
   const pl = findPL(PLQ.plid);
   if (!pl || PLQ.idx + 1 >= pl.items.length) { stopPlaylist(true); toast('Playlist finished'); return; }
@@ -953,18 +966,22 @@ async function runSearch() {
 // ignored (another app is fine: that one is wanted instead). During a
 // stream recording no app is opened: the box would close the recorded one.
 let LAUNCHING = null;     // { app, at }
+// The apps being stream-recorded now ("Netflix, Hulu"), '' when none (or no answer).
+async function recordingNow() {
+  if (!ONLINE) return '';
+  let rec = '';
+  try { rec = parseKV(await boxcmd('rec', { timeout: 4000 })).recording || ''; } catch (_) {}
+  return rec.replace(/:\d+/g, '').replace(/,/g, ', ');
+}
 async function launchApp(app) {
   if (LAUNCHING && LAUNCHING.app === app && Date.now() - LAUNCHING.at < 12000) return;
   const mine = LAUNCHING = { app, at: Date.now() };
   overlay('Launching ' + labelFor(app) + '…');
-  if (ONLINE) {
-    let rec = '';
-    try { rec = parseKV(await boxcmd('rec', { timeout: 4000 })).recording || ''; } catch (_) {}
-    if (rec) {
-      hideOverlay(); if (LAUNCHING === mine) LAUNCHING = null;
-      toast('A stream recording is running (' + rec.replace(/:\d+/g, '').replace(/,/g, ', ') + '). Apps open again once it has finished.');
-      return;
-    }
+  const rec = await recordingNow();
+  if (rec) {
+    hideOverlay(); if (LAUNCHING === mine) LAUNCHING = null;
+    toast('A stream recording is running (' + rec + '). Apps open again once it has finished.');
+    return;
   }
   try { await api('play.app:' + app); } catch (_) {}   // the box answers when the app closes: stop waiting after 6 s
   setTimeout(() => { hideOverlay(); if (LAUNCHING === mine) LAUNCHING = null; }, 4000);
@@ -981,10 +998,16 @@ async function doAction(el) {
     case 'togglemenu': toggleMenu(); break;
     case 'arrange': toggleArrange(); break;
     case 'launch': launchApp(arg); break;
-    case 'jump':
+    case 'jump': {
       overlay('Opening…');
+      // the web browser is an app window too: not opened while a recording runs
+      if (arg === 'browseweb') {
+        const rec = await recordingNow();
+        if (rec) { hideOverlay(); toast('A stream recording is running (' + rec + '). The web browser opens again once it has finished.'); break; }
+      }
       try { await api('jump.' + arg); } catch (_) {}
       setTimeout(hideOverlay, 2500); break;
+    }
     case 'play': playItem(arg); break;
     case 'startover': startOver(arg); break;
     case 'details': openDetails(arg); break;

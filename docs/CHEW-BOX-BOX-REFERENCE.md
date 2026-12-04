@@ -158,6 +158,7 @@ open its wrapper (`modbrowser` waitloop) reacts to some of those keys **whicheve
 | Back (`key.exit`) | Escape | nothing (does not close the app) |
 | Play/Pause (`key.play/pause/playpause`; our driver's Stop in apps sends `key.pause`) | ctrl+p (one toggle) | pause toggle: space (YouTube, Max, Amazon), a click (Netflix, Hulu, Peacock), **nothing for Disney+, Paramount+, Apple TV+, Discovery+ and Plex** (broken `click` / `null` values) |
 | Page Up/Down (`key.pgup/pgdn`) | Prior/Next | **page zoom in/out** (ctrl+plus/minus) |
+| Skip (`key.comskip/comskipback`) | End/Home (in a web player: jump to the end / the start) | - |
 | Guide (`key.guide`) | ctrl+g | (in Chrome: opens the Find bar, which then eats Left/Right) |
 | Favorites (`key.chanfav`) | ctrl+n | (in Chrome: opens a second, normal browser window) |
 | Record (`key.streamrecord`) | ctrl+r | starts the box's record dialogs (section 8) |
@@ -175,8 +176,11 @@ open its wrapper (`modbrowser` waitloop) reacts to some of those keys **whicheve
 - Page zoom: there is no zoom reset through the API (ctrl+0 is not an API key). Whether a zoom sticks to the app's
   profile for its next launch: **box**.
 - While a stream recording runs, the recorded app keeps the keyboard focus (seen), so keys go to it. The 1.4.0
-  driver then does not send Left/Right/Scan/Page/Play/Pause/Stop while an app is open; Up/Down/OK/Back and digits
-  still go (to answer an app's "Are you still watching?").
+  driver then does not send Left/Right/Scan/Page/Play/Pause/Stop/Skip while an app is open, nor a bound key or
+  Run Action that sends one of them (Page Up/Down, Skip Ahead/Back, Play/Pause; by default Ch ± and
+  Yellow/Blue are bound to Skip or Page). Up/Down/OK/Back and digits still go (to answer an app's "Are you still
+  watching?"). This needs the 1.4.0 helper: without it nothing is held back or refused, because the status line's
+  `App Recording:` stays after a recording ended (section 8).
 - `keydn.*`/`keyup.*` (arrows, digits, page keys) give real press-and-hold with X auto-repeat; the box's side effect
   then runs once per hold.
 - `mfe:play speed pause` / `mfe:play speed normal` are a **discrete** pause/resume for MythTV playback.
@@ -294,9 +298,16 @@ Whether it ends a real Mpv playback cleanly: **box** (runbook stage 11).
 - **A lone Mpv playback may read `Playback is stopped`** (seen with a stand-in player): playback-stat.sh:54-58 puts
   every `/usr/bin/mpv` that is not an encoder on an "omit" list, then leaves those out. Two mpv processes (e.g. a
   spoken prompt and the video) read `active (Mpv)`. It depends on whether the box's `Mpv` wrapper (not in our copy)
-  runs as `/usr/bin/mpv`: **box**. If it does, the UI's playlist ends after 90 s if it never saw the item playing.
-  The driver's room-on (default) would send Home and stop the video, so 1.4.0 asks the helper first: its `rec`
-  answer has `altplay=1` while a library video plays in Mpv (the same test as `stop`), and then no Home is sent.
+  runs as `/usr/bin/mpv`: **box**. If it does, a playlist would move on (or end after 90 s) and the driver's
+  room-on (default) would send Home and stop the video. So 1.4.0 asks the helper: its `rec` answer has
+  `altplay=1` while a library video plays in Mpv (the same test as `stop`). The UI's playlist then waits for it, and
+  room on sends no Home.
+- **Once MythTV's music player has played, an open app reads as stopped** (code, playback-stat.sh's last step):
+  when the last decoder line in the MythTV log is "Stopping decoder", every `stopped...` line becomes
+  `... is stopped (MFE)`, `stopped (App open: X, App Recording: Y)` included, until music plays again. The 1.4.0
+  helper's `rec` answer has `appopen=1` while an app window (`/tmp/chrome.*`) is open, and the driver then treats
+  the app as open (keys, room on/off, the recording guards). It asks the helper with every poll while an app is or
+  was open, and before every command that waits for a fresh answer.
 
 **Resume points** (code; the arithmetic seen):
 - At the end of a play `bookmark-manage.sh -s` saves the position into table `bookmarkdb` (type `Video`, keyed by
@@ -367,9 +378,11 @@ runs when the launcher itself stops the recording (ctrl+e "stop and exit"; code,
 
 What 1.4.0 does about all this (ours):
 - `chewbox-ctl.sh rec` lists recordings from the process list: `recording=<App>:<n>[,...]` (empty when none) and one
-  `rec=<App>:<n>|<seconds running>|<length>|<file>` line each. The driver and the UI use it, not the status line.
+  `rec=<App>:<n>|<seconds running>|<length>|<file>` line each, plus `altplay=` (a library video in Mpv, section 7)
+  and `appopen=` (an app window is open). The driver and the UI use it, not the status line. Without the 1.4.0
+  helper the driver refuses nothing and holds back no key.
 - While a recording runs, these are refused: opening an app (driver Launch App, UI tiles), the web browser
-  (driver Run Action "Web Browser"), library play (driver Play Library Item; helper `play`, `open`, `startover`)
+  (driver Run Action "Web Browser", the UI's Web button), library play (driver Play Library Item; helper `play`, `open`, `startover`)
   and the driver's Stop Playback. The driver fires
   *Refused While Recording*. Exit App is still sent: a launcher that is still watching keys asks before it stops a
   recording (code). After an interactive start that watcher has exited (seen), so Exit App most likely does
@@ -453,8 +466,8 @@ Everything in this section is our own code (ours), tested in the fake box.
 | Home screen's Chrome profile | `/home/mythtv/.config/braun-kiosk` | Was `/tmp/braun-kiosk`, emptied at boot (**box** to confirm /tmp). The installer and launcher copy an old one once. |
 | Home hook | inside `/opt/System/bin/mainmenu.sh`; the box's copy saved as `/home/mythtv/chewbox/backup/mainmenu.sh.stock-<md5>` | A separate, optional step: `bash ~/chewbox/bin/apply-braun-hook.sh` (`--check` first, `--undo` puts the box's copy back). A vendor update can bring back a stock copy: once the hook was applied, the keep-alive loop adds it again if it recognises the new copy (checked every 10 minutes). |
 | Upscaler | MythTV `displayprofiles` | Every MythTV start rebuilds the profiles as `bilinear`. The loop (every 2 minutes) and the helper's `status` put a saved "on" back, never while the box is rebuilding them. |
-| Home screen in front | - | The MythTV window appears late at boot and after every MythTV restart. The launcher keeps the home screen on top for ~30 s after its window appears; the loop brings it back once when a new MythTV window covers it and nothing plays (it watches for ~80 s). |
-| Home screen running | - | Closed by Home without the hook, by a box tool that closes every Chrome (`chrome -k`, `modbrowser stop`, Record "OK"), or by a crash. The loop starts it again when nothing plays and MythTV is at its main menu: at most once in 5 minutes, only after it has run once, never while `~/.chewbox/kiosk-off` exists (touch that file to keep it closed on purpose, remove it to go back). |
+| Home screen in front | - | The MythTV window appears late at boot and after every MythTV restart. The launcher keeps the home screen on top for ~30 s after its window appears; the loop brings it back once when a new MythTV window covers it, nothing plays and MythTV is at its main menu (it watches for ~80 s). Neither pulls it in front while the box says MythTV's own player or its music plays. |
+| Home screen running | - | Closed by Home without the hook, by a box tool that closes every Chrome (`chrome -k`, `modbrowser stop`, Record "OK"), or by a crash. The loop starts it again when nothing plays and MythTV is at its main menu (where Home leaves it; not over one of its screens in use): at most once in 5 minutes, only after it has run once, never while `~/.chewbox/kiosk-off` exists (touch that file to keep it closed on purpose, remove it to go back). |
 | Screen-mode lock | `/tmp/.xrandrlock.<display>` | The loop (every minute), `status` and `boot` remove a lock older than a minute when no recorder runs (the launcher's own rule). |
 | Previous version | `/home/mythtv/braun.prev-<date>` | Old UI files, old scripts, old autostart entry, `old-bin/`. Never overwritten. |
 

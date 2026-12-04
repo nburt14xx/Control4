@@ -194,7 +194,8 @@ remote or Control4, on room on, on room off with an app open, and on Stop
 Playback. Stock, it closes every Chrome window, the home screen included.
 The hook keeps the home screen running and brings it to the front; apps and
 the web browser close as before. Without it the keep-alive loop starts the home screen again about
-half a minute after each Home (at most once in 5 minutes).
+half a minute after each Home (at most once in 5 minutes, and only while MythTV is at its main menu,
+where Home leaves it).
 
 1. Ask first (changes nothing):
    ```bash
@@ -260,7 +261,8 @@ after the hook was added here once; `--undo` turns it off.
    skip this one.
 2. Home screen restart: `pkill -f 'user-data-dir=.*braun-kiosk'`. The TV
    shows the MythTV menu; within about half a minute the home screen starts
-   again by itself.
+   again by itself. (It waits while MythTV is in one of its own screens, not
+   its main menu: leave MythTV at the main menu for this check.)
 3. Keep it closed on purpose: `touch ~/.chewbox/kiosk-off`. Wait 5 minutes
    (the loop restarts the home screen at most once in 5 minutes), run the
    `pkill` line again and wait 1 minute: it stays closed. Then
@@ -416,13 +418,15 @@ again once nothing plays.
 - Run Action "Web Browser": refused the same way
   (`not opening the web browser - recording Netflix`).
 - If the home screen is in front: an app tile shows "A stream recording is
-  running (Netflix). Apps open again once it has finished."; Continue or Play
-  shows "A stream recording is running. This can start once it has
+  running (Netflix). Apps open again once it has finished."; the Web button
+  says "... The web browser opens again once it has finished."; Continue or
+  Play shows "A stream recording is running. This can start once it has
   finished."
-- Remote: Left, Right, Scan, Page Up/Down, Play, Pause and Stop are not sent
-  to the recording app (Lua: `not sent while the app is recording: LEFT`).
-  Up, Down, OK, Back and digits still go, so an app's "Are you still
-  watching?" can be answered.
+- Remote: Left, Right, Scan, Page Up/Down, Play, Pause, Stop and Skip are not
+  sent to the recording app, nor Ch ± and Yellow/Blue (bound to Skip or Page
+  by default) (Lua: `not sent while the app is recording: LEFT`, or
+  `...: key.comskip` for a bound key). Up, Down, OK, Back and digits still go,
+  so an app's "Are you still watching?" can be answered.
 - Exit App (Red) is still sent. After the box's own Record key the box most
   likely no longer listens for it (its key watcher ends once the recording
   starts), so expect nothing to happen. If it does ask "Warning: This app is
@@ -462,8 +466,9 @@ again once nothing plays.
     helper before it sends Home). Press Stop on the Control4 remote: the
     video stops, then a few seconds later the home screen is in front.
   - Also try room off while it plays: the video stops.
-  - If it played in MythTV's player instead (no mpv line, `(MFE)` in the
-    status), Stop works the usual way; note that.
+  - If it played in the box's main player instead (no mpv line, `(MAV)` in
+    the status; `(MFE)` for a recording filed under a season, which MythTV
+    plays itself), Stop works the usual way; note that.
 - **Fail, send:** `bash ~/chewbox/bin/chewbox-investigate.sh after`.
 
 **Later steps**

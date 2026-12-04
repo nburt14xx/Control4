@@ -4,7 +4,7 @@ const ROOT = process.argv[2], PORT = +process.argv[3] || 8765;
 // Answers are shaped like the real box's (see the simulation notes): manifest
 // around get.movies, "Modulus HTTP server v…" for the version, helper status
 // lines with homehook= and recording=.
-const state = { upscale: 'off', perf: 'off', thumbs: 0, delay: 0, log: [], hash: 'h1', pb: 'Playback is stopped', recording: '' };
+const state = { upscale: 'off', perf: 'off', thumbs: 0, delay: 0, log: [], hash: 'h1', pb: 'Playback is stopped', recording: '', altplay: 0 };
 const items = [];
 let id = 100;
 for (let e = 1; e <= 8; e++) items.push({ intid: String(id), title: 'The Bear', subtitle: e === 3 ? 'Brigade' : 'Episode ' + e, season: 1, episode: e, year: '2023', coverfile: 'bear.jpg', fanart: '', length: 30, resume: e === 3 ? 600 : 0, category: 9, contenttype: 'TELEVISION', hash: 'h' + id++ });
@@ -38,7 +38,7 @@ http.createServer((req, res) => {
       else if (cmd === CTL + ' perf on') { state.perf = 'on'; out = status(); }
       else if (cmd === CTL + ' perf off') { state.perf = 'off'; out = status(); }
       else if (cmd === CTL + ' thumbs') out = 'thumbs_build=started\n' + status();
-      else if (cmd === CTL + ' rec') out = 'recording=' + state.recording + '\n';
+      else if (cmd === CTL + ' rec') out = 'recording=' + state.recording + '\naltplay=' + state.altplay + '\n';
       else if (ctlArg(cmd, 'play')) out = state.recording ? 'play=recording\n' : 'play=' + ctlArg(cmd, 'play') + '\n';
       else if (ctlArg(cmd, 'open')) out = state.recording ? 'open=recording\n' : 'open=' + ctlArg(cmd, 'open') + '\n';
       else if (cmd === CTL + ' front') out = 'front=ok\n';

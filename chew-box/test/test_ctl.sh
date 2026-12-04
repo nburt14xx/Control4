@@ -171,6 +171,12 @@ out=$(bash "$CTL" status);           check "status names recordings" "$(kv "$out
 : >"$T/ps"
 out=$(bash "$CTL" status);           check "status: nothing recording" "$(echo "$out" | grep -c '^recording=$')" 1
 
+# ---- an open app window, which the box's status line stops reporting once its music player has played
+check "rec: no app open" "$(kv "$(bash "$CTL" rec)" appopen)" 0
+touch "$T/playing"
+check "rec: an app open" "$(kv "$(bash "$CTL" rec)" appopen)" 1
+rm -f "$T/playing"
+
 # ---- the box's other player (Mpv): reported by "rec", ended by "stop"
 check "rec: nothing in Mpv" "$(kv "$(bash "$CTL" rec)" altplay)" 0
 cat >"$T/ps" <<'EOF2'
@@ -190,6 +196,11 @@ bash "$CTL" stop >/dev/null; sleep 1.6
 check "home screen not raised while the box's player still exits" "$(cat "$T/wm.log")" ""
 rm -f "$T/mpbusy"; sleep 2
 check "home screen raised once it has" "$(cat "$T/wm.log")" "-F -a Modulus"
+# ...and left alone when the box's player is still busy after the wait
+: >"$T/wm.log"; touch "$T/mpbusy"
+CHEWBOX_STOP_WAIT=2 bash "$CTL" stop >/dev/null; sleep 2.6
+check "home screen left alone when the box's player never finished" "$(cat "$T/wm.log")" ""
+rm -f "$T/mpbusy"
 altcase() {   # label, then process lines
   local label=$1; shift
   printf '%s\n' "$@" >"$T/ps"
@@ -198,6 +209,7 @@ altcase() {   # label, then process lines
 altcase "the box's animation"  "30 bash /opt/System/bin/movie-play -i 77" "28 /usr/bin/mpv --fs --loop /opt/System/animations/disc.mp4"
 altcase "an Mpv encode"        "30 bash /opt/System/bin/movie-play -i 77" "28 /usr/bin/mpv /x.mkv --o=pipe0001.mkv --ovc=h264_qsv"
 altcase "the main player plays" "30 bash /opt/System/bin/movie-play -i 77" "29 /usr/bin/mythavtest /x.mkv" "28 /usr/bin/mpv /tmp/speech.wav"
+altcase "the sound before a spoken title" "30 bash /opt/System/bin/movie-play -i 77" "28 /usr/bin/mpv --really-quiet /opt/System/sounds/silence-prefix.wav"
 altcase "Mpv without movie-play (a trailer)" "28 /usr/bin/mpv --fs https://example.invalid/trailer.mp4"
 altcase "only movie-play -k"   "30 bash /opt/System/bin/movie-play -k" "28 /usr/bin/mpv /x.mkv"
 : >"$T/play.log"
@@ -228,6 +240,8 @@ check "watch re-adds the hook after an update" "$(grep -c 'BRAUN-HOOK v2 begin' 
 rm -f "$T/state/homehook"
 
 # ---- a new MythTV window that covers the home screen (late at boot, MythTV restart)
+printf '#!/bin/bash\ncat "$FAKEDB/pbstat"\n' >"$T/bin/playback-stat.sh"; chmod +x "$T/bin/playback-stat.sh"
+echo "Playback is stopped" >"$T/pbstat"
 printf '0x0a00001  0 box MythTV Frontend\n0x0c00002  0 box Modulus\n' >"$T/wmlist"
 echo "MythTV Frontend" >"$T/active"; touch "$T/kiosk"; : >"$T/wm.log"
 CHEWBOX_MFE_LAST= CHEWBOX_WATCH_SECS=0.1 timeout 0.5 bash "$CTL" watch
@@ -235,7 +249,10 @@ check "new MythTV window: home screen back once" "$(cat "$T/wm.log")" "-F -a Mod
 : >"$T/wm.log"; touch "$T/playing"
 CHEWBOX_MFE_LAST= CHEWBOX_WATCH_SECS=0.1 timeout 0.5 bash "$CTL" watch
 check "not while something plays" "$(cat "$T/wm.log")" ""
-rm -f "$T/playing"
+rm -f "$T/playing"; echo "Video Playback is active (MFE)" >"$T/pbstat"
+CHEWBOX_MFE_LAST= CHEWBOX_WATCH_SECS=0.1 timeout 0.5 bash "$CTL" watch
+check "not while MythTV's own player plays" "$(cat "$T/wm.log")" ""
+echo "Playback is stopped" >"$T/pbstat"
 CHEWBOX_WATCH_SECS=0.1 timeout 0.5 bash "$CTL" watch
 check "a MythTV window there before the loop is left alone" "$(cat "$T/wm.log")" ""
 echo "Netflix0 - Google Chrome" >"$T/active"
@@ -245,7 +262,6 @@ rm -f "$T/kiosk" "$T/wmlist" "$T/active"
 
 # ---- the home screen closed by something: started again once nothing plays
 printf '#!/bin/bash\necho launched >>"$FAKEDB/launch.log"\n' >"$T/launch"; chmod +x "$T/launch"
-printf '#!/bin/bash\ncat "$FAKEDB/pbstat"\n' >"$T/bin/playback-stat.sh"; chmod +x "$T/bin/playback-stat.sh"
 export CHEWBOX_LAUNCH="$T/launch"
 echo "Playback is stopped" >"$T/pbstat"; : >"$T/launch.log"; rm -f "$T/kiosk"
 CHEWBOX_WATCH_SECS=0.1 timeout 0.6 bash "$CTL" watch

@@ -147,11 +147,15 @@ local GAP_AFTER = set({ "key.left", "key.right", "key.backward", "key.forward", 
 -- press into Back/Forward or a zoom step (its own remote sends one per hold).
 local ONCE_IN_APPS = set({ "LEFT", "RIGHT", "SCAN_FWD", "SCAN_REV", "PAGE_UP", "PAGE_DOWN" })
 -- While the app in front is being recorded these would act on the recording:
--- Left/Right/Scan/Page become the box's Back/Forward/zoom there, and Play/Pause/
--- Stop pause the recorded stream. They are not sent then. Up/Down/OK/Back and
--- digits still are (to answer an app's "Are you still watching?", say).
+-- Left/Right/Scan/Page become the box's Back/Forward/zoom there, Play/Pause/
+-- Stop pause the recorded stream, and Skip sends End/Home (a web player's jump
+-- to the end or start). They are not sent then, from a button or from an
+-- action bound to one. Up/Down/OK/Back and digits still are (to answer an
+-- app's "Are you still watching?", say).
 local NOT_WHILE_RECORDING = set({ "LEFT", "RIGHT", "SCAN_FWD", "SCAN_REV", "PAGE_UP", "PAGE_DOWN",
-  "PLAY", "PAUSE", "STOP", "PLAYPAUSE", "PLAY_PAUSE" })
+  "PLAY", "PAUSE", "STOP", "PLAYPAUSE", "PLAY_PAUSE", "SKIP_FWD", "SKIP_REV" })
+local REC_UNSAFE = set({ "key.left", "key.right", "key.forward", "key.backward", "key.pgup", "key.pgdn",
+  "key.play", "key.pause", "key.playpause", "key.comskip", "key.comskipback" })
 
 -- Proxy command -> bindable key label (property "Playing: <label> key" / "Menus: <label> key").
 local BOUND_KEYS = {
@@ -205,6 +209,7 @@ local S = {
   recApp = "",
   recByHelper = false,    -- true once chewbox-ctl.sh reports recordings (it reads the process list)
   altPlay = false,        -- the helper's last "altplay=": a library video plays in the box's Mpv
+  appOpen = false,        -- the helper's last "appopen=": an app window is open
   statusText = "",
   apps = {},
 }
@@ -355,7 +360,7 @@ function CB.Pump()
   local item = table.remove(queue, 1)
   CB.Post(item.req, function(ok, body)
     if item.cb then item.cb(ok, body) end
-    if GAP_AFTER[item.req] and S.engine == "app"
+    if GAP_AFTER[item.req] and CB.InApp()
        and startTimer(KEY_GAP_MS, function() busy = false CB.Pump() end) then
       return
     end
@@ -505,12 +510,15 @@ end
 function CB.ApplyRec(body)
   local alt = (body or ""):match("altplay=(%d)")
   if alt then S.altPlay = alt == "1" end
+  local open = (body or ""):match("appopen=(%d)")
+  if open then S.appOpen = open == "1" end
   local list = (body or ""):match("recording=([^\r\n]*)")
   if not list then return nil end
   list = list:gsub("%s+$", "")
   local first = list:match("^([^,]+)") or ""
   local rec, app = list ~= "", (first:gsub(":%d+$", ""))
-  local quiet = not S.recByHelper and not S.seen
+  -- the first answer replaces what the status line said: no event for that
+  local quiet = not S.recByHelper
   S.recByHelper = true
   if rec ~= S.recording or app ~= S.recApp then
     local changed = rec ~= S.recording
@@ -547,6 +555,21 @@ function CB.InPlaybackMode()
   return S.playback == "playing" or S.playback == "paused" or S.playback == "app"
 end
 
+-- Is an app window in front (and so has the keyboard)? Usually the status line
+-- says so. But once MythTV's music player has played, the box's status script
+-- reports every "stopped" line as "Playback is stopped (MFE)", including the
+-- line of an app that is recording or was recording: then the helper's
+-- "appopen=" (from the process list) tells.
+function CB.InApp()
+  return S.engine == "app" or (S.recByHelper and S.appOpen and S.playback == "stopped")
+end
+
+-- A stream recording runs, as the helper reads it from the process list.
+-- Without the helper only the status line is left, and that keeps reporting
+-- "App Recording" for an app that recorded once: so nothing is refused then.
+local function recConfirmed() return S.recording and S.recByHelper end
+local function recordingInApp() return recConfirmed() and CB.InApp() end
+
 ------------------------------------------------------------------------------
 -- Polling
 ------------------------------------------------------------------------------
@@ -565,6 +588,7 @@ function CB.PollOnce(cb)
   end
   pollInFlight = true
   local seq, idle = keySent, keySent == keySeq
+  local hadApp = S.app ~= "" or S.appOpen
   CB.Post("state.playback", function(ok, body)
     pollInFlight = false
     local function done()
@@ -578,8 +602,16 @@ function CB.PollOnce(cb)
       if idle and seq == keySent then S.expect = nil end
       CB.ApplyStatus(CB.ParsePlayback(body))
       -- recordings only start in an app, and outlive it until their timer ends;
-      -- whoever waits for this poll gets the answer once that is known too
-      if S.recByHelper and (S.app ~= "" or S.recording) then CB.Post("ctl:rec", done) return end
+      -- whoever waits for this poll (a command about to act) gets the helper's
+      -- answer too. A failed answer leaves no stale "a video plays in Mpv".
+      local waited = cb ~= nil or #pollWaiters > 0
+      if S.recByHelper and (waited or hadApp or S.app ~= "" or S.appOpen or S.recording) then
+        CB.Post("ctl:rec", function(okRec)
+          if not okRec then S.altPlay = false end
+          done()
+        end)
+        return
+      end
     end
     done()
   end)
@@ -648,12 +680,14 @@ end
 
 -- Runs go() unless a stream recording runs, asking the helper fresh first
 -- (recordings end on a timer). When refused, the event lets programming tell
--- the room why.
-local function unlessRecording(what, go)
+-- the room why, and refused() (if given) undoes what the caller set up.
+-- Without the helper nothing is refused (see recConfirmed).
+local function unlessRecording(what, go, refused)
   local function check()
-    if S.recording then
+    if recConfirmed() then
       dbg("not " .. what .. " - recording", S.recApp)
       fire("Refused While Recording")
+      if refused then refused() end
       return
     end
     go()
@@ -669,13 +703,17 @@ function CB.LaunchApp(name)
   local launch = CB.LaunchName(name)
   if not launch then dbg("bad app name", name) return false end
   if lastLaunch.name == launch then dbg("already opening", launch) return true end
+  -- a second press while the helper is still asked is the same launch
+  lastLaunch.name = launch
+  lastLaunch.timer = stopTimer(lastLaunch.timer)
+  lastLaunch.timer = startTimer(LAUNCH_REPEAT_MS, function() lastLaunch.name = nil end)
   unlessRecording("opening " .. launch, function()
-    lastLaunch.name = launch
-    lastLaunch.timer = stopTimer(lastLaunch.timer)
-    lastLaunch.timer = startTimer(LAUNCH_REPEAT_MS, function() lastLaunch.name = nil end)
     CB.Send("play.app:" .. launch, function(ok)
       if ok then CB.PollSoon(4000) end   -- the box tells us when the app is really open
     end)
+  end, function()
+    lastLaunch.timer = stopTimer(lastLaunch.timer)
+    lastLaunch.name = nil
   end)
   return true
 end
@@ -694,7 +732,7 @@ end
 -- would go on recording a closed window: so not while a recording runs.
 function CB.PlayItem(id)
   CB.PollOnce(function()
-    if S.recording then
+    if recConfirmed() then
       dbg("not playing item", id, "- recording", S.recApp)
       fire("Refused While Recording")
       return
@@ -710,7 +748,7 @@ end
 -- recording).
 function CB.StopPlayback()
   CB.PollOnce(function()
-    if S.recording then
+    if recConfirmed() then
       dbg("Stop Playback refused: recording", S.recApp)
       fire("Refused While Recording")
       return
@@ -741,7 +779,8 @@ function CB.RunAction(name)
   local req = ACTIONS[name]
   if req == nil then dbg("unknown action", name) return false end
   if req == false then return true end
-  if NOT_IN_APPS[req] and S.engine == "app" then dbg("not sent inside an app:", req) return false end
+  if NOT_IN_APPS[req] and CB.InApp() then dbg("not sent inside an app:", req) return false end
+  if REC_UNSAFE[req] and recordingInApp() then dbg("not sent while the app is recording:", req) return true end
   if req == "key.stop" then return CB.SendStop() end
   if req == "jump.browseweb" then return CB.OpenBrowser() end
   -- MythTV changes screen through its network port without coming forward:
@@ -794,7 +833,7 @@ local function startHold(cmd)
   if not req then return end
   if tap.plain == cmd then tap.plain = nil else CB.Send(req) end
   noteTap("start", cmd)
-  if S.engine == "app" and ONCE_IN_APPS[cmd] then return end
+  if CB.InApp() and ONCE_IN_APPS[cmd] then return end
   local h = { cmd = cmd, req = req, elapsed = 0 }
   hold = h
   h.timer = startTimer(HOLD_FIRST_DELAY_MS, function()
@@ -825,15 +864,13 @@ function CB.PowerOn()
     CB.PollOnce()
   elseif mode ~= "Do nothing" then
     -- Home closes whatever is playing, so ask the box first and only show
-    -- home when it answers that nothing is playing, open or recording.
+    -- home when it answers that nothing is playing, open or recording. With
+    -- the helper that answer includes its own (fresh): the box can report a
+    -- video in its other player (Mpv), or an open app, as stopped.
     CB.PollOnce(function(ok)
       if not (ok and S.power and S.playback == "stopped" and S.app == "" and not S.recording) then return end
-      -- the box can report a video in its other player (Mpv) as stopped: the
-      -- helper knows (Home would end that video)
-      local function home(okRec)
-        if S.power and not (okRec and S.altPlay) and not S.recording then CB.Send("key.home") end
-      end
-      if S.recByHelper then CB.Post("ctl:rec", home) else home(false) end
+      if CB.InApp() or S.altPlay then return end
+      CB.Send("key.home")
     end)
   else
     CB.PollOnce()
@@ -853,7 +890,7 @@ function CB.PowerOff()
       if S.power then return end    -- the room came back on meanwhile
       if S.recording then
         dbg("room off: recording in progress, leaving playback alone")
-      elseif S.engine == "app" then
+      elseif CB.InApp() then
         CB.Send("play.stop")        -- closes the streaming app, back to the menu
       elseif CB.InPlaybackMode() or S.altPlay then
         CB.SendStop()               -- MythTV / video player stop (and Mpv)
@@ -876,7 +913,7 @@ function CB.HandleProxyCommand(cmd, params)
 
   if cmd == "ON" then CB.PowerOn() return true end
   if cmd == "OFF" then CB.PowerOff() return true end
-  if S.recording and S.engine == "app" and NOT_WHILE_RECORDING[cmd:match("^START_(.+)$") or cmd] then
+  if recordingInApp() and NOT_WHILE_RECORDING[cmd:match("^START_(.+)$") or cmd] then
     dbg("not sent while the app is recording:", cmd)
     return true
   end
@@ -885,7 +922,7 @@ function CB.HandleProxyCommand(cmd, params)
   -- Streaming apps have no "stop": the transport's Stop button sends the
   -- play/pause toggle there (the box has one key for Play, Pause and Stop in
   -- apps; a second Stop resumes). MythTV and the video player get a real stop.
-  if cmd == "STOP" and S.engine == "app" then return CB.Send("key.pause") end
+  if cmd == "STOP" and CB.InApp() then return CB.Send("key.pause") end
 
   local base = cmd:match("^START_(.+)$")
   if base and HOLDABLE[base] then startHold(base) return true end

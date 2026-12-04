@@ -22,7 +22,8 @@
 #   chewbox-ctl.sh front                   bring the Chew Box home screen in front of the MythTV menu
 #   chewbox-ctl.sh mythtv                  bring MythTV's own window to the front (MythTV screens from Control4)
 #   chewbox-ctl.sh rec                     stream recordings running now (recording= and rec= lines),
-#                                          and altplay= (a library video playing in the box's Mpv)
+#                                          altplay= (a library video playing in the box's Mpv) and
+#                                          appopen= (an app window is open)
 #   chewbox-ctl.sh stop                    end a library video playing in the box's Mpv (the box's
 #                                          key.stop doesn't); does nothing otherwise
 #   chewbox-ctl.sh boot                    re-apply saved settings, then build thumbnails
@@ -280,6 +281,10 @@ mythtv_front() {
 # recording whose app window was closed), so the process list is the answer.
 #   recording=<App>:<n>[,<App>:<n>...]   empty when nothing records
 #   rec=<App>:<n>|<seconds running>|<length>|<file name without .mkv>   one per recording
+#   appopen=1   an app window (or the web browser) is open. The box's status line
+#               says so too, until MythTV's music player has played: from then on
+#               it reports every "stopped" line as "Playback is stopped (MFE)",
+#               an app that is open (and recording) included.
 rec_lines() {
   local et a1 dur prog rest name app idx file list=""
   while read -r et a1 dur prog rest; do
@@ -297,6 +302,7 @@ rec_lines() {
   done < <(ps -ww -eo etimes=,args= 2>/dev/null)
   echo "recording=$list"
   if altplay_now; then echo "altplay=1"; else echo "altplay=0"; fi
+  if pgrep -f '/tmp/chrome\.' >/dev/null 2>&1; then echo "appopen=1"; else echo "appopen=0"; fi
 }
 
 # ------------------------------------------------- the box's other player
@@ -307,13 +313,15 @@ rec_lines() {
 # ends MythTV and mythavtest. "movie-play -k" is the box's own stop for both.
 #   altplay=1   (in "rec") a library video plays in Mpv now, movie-play waiting on it
 # Left out: the box's animations and an Mpv encoding in the background (h264_qsv),
-# as the box's own status script does, and Mpv not started by movie-play (trailers).
+# as the box's own status script does, the short sound Mpv plays before the box
+# speaks a title (movie-play does that before its main player starts), and Mpv
+# not started by movie-play (trailers).
 altplay_now() {
   local et a1 a2 rest mp=0 mpv=0 mav=0
   while read -r et a1 a2 rest; do
     case "$a1" in
       */mythavtest|mythavtest) mav=1 ;;
-      */mpv|mpv) case "$a2 $rest" in */opt/System/animations*|*h264_qsv*) ;; *) mpv=1 ;; esac ;;
+      */mpv|mpv) case "$a2 $rest" in */opt/System/animations*|*/opt/System/sounds/*|*h264_qsv*) ;; *) mpv=1 ;; esac ;;
       */movie-play|movie-play) case "$a2" in -k|stop|0) ;; *) mp=1 ;; esac ;;
       *bash|*/sh|sh) case "$a2" in */movie-play|movie-play) case "${rest%% *}" in -k|stop|0) ;; *) mp=1 ;; esac ;; esac ;;
     esac
@@ -325,7 +333,8 @@ altplay_now() {
 # then brings the MythTV menu in front (after switching back to 1080p, in the
 # background); the box's status line never showed this video playing, so
 # nothing would notice it ended: once movie-play and that switch are done, the
-# home screen comes back in front, as after any other video.
+# home screen comes back in front, as after any other video. If they are still
+# running after the wait, it is left alone (something else is going on).
 STOP_WAIT=${CHEWBOX_STOP_WAIT:-30}    # half-seconds
 stop_alt() {
   if altplay_now; then
@@ -336,7 +345,7 @@ stop_alt() {
         sleep 0.5; i=$((i + 1))
       done
       sleep 1
-      front ) >/dev/null 2>&1 &
+      pgrep -f '/movie-play|/xres -lock' >/dev/null 2>&1 || front ) >/dev/null 2>&1 &
     echo "stop=alt"
   else
     echo "stop=none"
@@ -365,11 +374,12 @@ print_status() {
 #    (/.t/htsrv) every time it restarts, which happens outside boot too
 #    (network reconnect, Alt+8, service restarts);
 #  - when a new MythTV window appears (late at boot, or MythTV restarted by
-#    itself or from Control4) and covers the home screen while nothing plays,
-#    brings the home screen back in front, once;
+#    itself or from Control4) and covers the home screen while nothing plays
+#    (see idle: MythTV at its main menu), brings the home screen back in
+#    front, once;
 #  - if the home screen (its Chrome) was closed by something (Home on a box
 #    without the hook, one of the box's tools that closes every Chrome, a
-#    crash) and nothing plays, starts it again: at most once in 5 minutes, not
+#    crash) and nothing plays (idle), starts it again: at most once in 5 minutes, not
 #    before it ever ran (braun-launch.sh starts it at login), and never while
 #    ~/.chewbox/kiosk-off exists (touch that file to keep it closed on purpose);
 #  - every minute, removes a screen-mode lock a finished recording left behind (see xlock_fix);
@@ -394,6 +404,9 @@ mfe_cover_fix() {
   [ "$(xdotool getactivewindow getwindowname 2>/dev/null)" = "MythTV Frontend" ] || return 0
   playing && { MFE_PENDING=0; return 0; }
   pgrep -f 'user-data-dir=.*braun-kiosk' >/dev/null 2>&1 || return 0
+  # not over MythTV's own player, its music, or one of its screens in use
+  # (asked again on the next round while the window is new)
+  idle || return 0
   wmctrl -F -a "Modulus" >/dev/null 2>&1 && MFE_PENDING=0
   return 0
 }

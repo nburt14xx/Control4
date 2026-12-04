@@ -27,7 +27,7 @@ Without it, recordings are read from the box's own status line, which is less re
 <tr><td>Arrows, OK, Back/Cancel, Menu</td><td>Same key on the box (works in the Chew Box UI, streaming apps and MythTV). Holding an arrow on a touchscreen repeats it (not Left/Right inside an app, see below).</td></tr>
 <tr><td>Play, Pause</td><td>Play/pause. In MythTV and the box's video player the driver skips a Play that would pause (the box only has a toggle). In streaming apps Play and Pause are the same toggle.</td></tr>
 <tr><td>Stop</td><td>Stop in MythTV / the video player, and in the box's other player (Mpv), which plays files the first can't index, such as a stream recording that ended on its timer (the helper stops that one). In streaming apps (they have no stop) it sends the same play/pause toggle, so a second Stop resumes.</td></tr>
-<tr><td>Skip Fwd / Rev</td><td>Skip ahead / back (commercial skip in MythTV)</td></tr>
+<tr><td>Skip Fwd / Rev</td><td>Skip ahead / back (commercial skip in MythTV; End / Home in an app)</td></tr>
 <tr><td>Scan Fwd / Rev</td><td>Right / Left</td></tr>
 <tr><td>Page Up / Down, digits</td><td>Same key</td></tr>
 <tr><td>Record, Guide, Info, *, #, Red, Green, Yellow, Blue, Channel Up/Down, DVR</td>
@@ -60,7 +60,8 @@ key</b> properties.</p>
 
 <h2>While a stream recording runs</h2>
 <p>The driver knows a recording runs from the box's process list (through the helper), and shows it in RECORDING
-and RECORDING_APP.</p>
+and RECORDING_APP. Without the Chew Box helper 1.4.0 on the box it shows what the box's status line says, but
+refuses nothing and holds back no key: that line keeps reporting a recording after it has ended.</p>
 <ul>
 <li><b>Launch App</b>, <b>Play Library Item</b> and <b>Stop Playback</b> are refused, and the event
 <i>Refused While Recording</i> fires instead. Each of them closes the open app first, even the one being recorded,
@@ -69,9 +70,10 @@ second app window over the recorded one, and what that does to a recording is no
 <li><b>Exit App</b> is still sent. Where the box still listens for it, it asks "This app is recording - stop and
 exit?" before it stops a recording. After a recording started with the Record key the box most likely no longer
 listens, so Exit App may do nothing (check on the box).</li>
-<li>With an app open, Left, Right, Scan, Page Up/Down, Play, Pause and Stop are not sent: the recorded app keeps the
-keyboard and they would act on the recording. Up, Down, OK, Back and digits still go, so an app's "Are you still
-watching?" can be answered.</li>
+<li>With an app open, Left, Right, Scan, Page Up/Down, Play, Pause, Stop and Skip are not sent, nor a bound key or
+Run Action that sends one of them (by default Ch &plusmn; and Yellow/Blue are bound to Skip or Page): the recorded app
+keeps the keyboard and they would act on the recording. Up, Down, OK, Back and digits still go, so an app's "Are you
+still watching?" can be answered.</li>
 <li>Avoid <b>Go Home</b>: it closes no app during a recording, but the box's Home clicks near the top-left corner of
 the screen, which may land on the recorded app.</li>
 <li>When the recording's time is up only the recorder stops. The app stays open and the room stays silent until the

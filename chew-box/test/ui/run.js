@@ -142,6 +142,14 @@ const CTL = '/home/mythtv/chewbox/bin/chewbox-ctl.sh';
   await key('Enter');                                                        // Play now
   await page.waitForTimeout(200);
   ok((await mock()).log.includes(CTL + ' play 101'), 'Play now starts item 2');
+  await page.evaluate(() => hideOverlay());
+  // item 2 plays in the box's other player (Mpv), which the box's status calls stopped
+  await setMock({ clearlog: 1, pb: 'Playback is stopped', altplay: 1 });
+  await page.waitForTimeout(4500);
+  ok(await page.locator('#upnext').isHidden() && (await mock()).log.includes(CTL + ' rec'), 'no Up next while the helper says a video plays in Mpv');
+  await setMock({ altplay: 0 });
+  await page.waitForSelector('#upnext:not([hidden])', { timeout: 9000 });
+  ok(/S01E03/.test(await page.locator('#untext').textContent()), 'Up next once it has ended');
   await page.evaluate(() => { hideOverlay(); stopPlaylist(true); });
 
   // ---- Search with the on-screen keyboard
@@ -209,12 +217,21 @@ const CTL = '/home/mythtv/chewbox/bin/chewbox-ctl.sh';
   ok(/recording is running \(Netflix\)/.test(await page.locator('#toast').textContent()), 'says why (' + await page.locator('#toast').textContent() + ')');
   await page.evaluate(() => playItem('108')); await page.waitForTimeout(150);
   { const log = (await mock()).log; ok(!log.includes('api://play.movies:108') && log.includes(CTL + ' open 108'), 'library item not played while recording'); }
-  ok(/recording is running/.test(await page.locator('#toast').textContent()) && await page.locator('#launch').isHidden(), 'says why, no spinner left');
+  ok(/This can start once it has finished/.test(await page.locator('#toast').textContent()) && await page.locator('#launch').isHidden(), 'says why, no spinner left');
   // ...and once it has finished, a second OK during the launch does not open the app twice
   await setMock({ clearlog: 1, recording: '' });
   await page.evaluate(() => { LAUNCHING = null; launchApp('Hulu'); return launchApp('Hulu'); }); await page.waitForTimeout(300);
   ok((await mock()).log.filter(c => c === 'api://play.app:Hulu').length === 1, 'two OKs on a tile open the app once');
   await page.evaluate(() => { hideOverlay(); LAUNCHING = null; });
+  // the Web button: the web browser is an app window too
+  await setMock({ clearlog: 1, recording: 'Netflix:0' });
+  await page.evaluate(() => doAction(document.querySelector('[data-action="jump"][data-arg="browseweb"]'))); await page.waitForTimeout(150);
+  ok(!(await mock()).log.includes('api://jump.browseweb'), 'no web browser while recording');
+  ok(/recording is running \(Netflix\)\. The web browser/.test(await page.locator('#toast').textContent()) && await page.locator('#launch').isHidden(), 'says why, no spinner left (' + await page.locator('#toast').textContent() + ')');
+  await setMock({ clearlog: 1, recording: '' });
+  await page.evaluate(() => doAction(document.querySelector('[data-action="jump"][data-arg="browseweb"]'))); await page.waitForTimeout(150);
+  ok((await mock()).log.includes('api://jump.browseweb'), 'web browser opens once the recording has finished');
+  await page.evaluate(() => hideOverlay());
 
   // ---- resume points refresh without a library change (Start over was used above)
   ok(await page.evaluate(() => refreshLibrary(false)), 'library re-read after watching, though the title list is unchanged');
