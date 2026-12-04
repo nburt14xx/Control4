@@ -8,6 +8,20 @@
 export DISPLAY=:0
 line(){ echo; echo "========== $* =========="; }
 
+line "MACHINE (what hardware this really is)"
+echo "model: $(cat /sys/class/dmi/id/sys_vendor 2>/dev/null) $(cat /sys/class/dmi/id/product_name 2>/dev/null) / board $(cat /sys/class/dmi/id/board_name 2>/dev/null)"
+echo "box says: $(hwconfig 2>/dev/null | head -1) / sysmodel $(hwconfig sysmodel 2>/dev/null) / swmodel $(hwconfig swmodel 2>/dev/null)"
+echo "os: $(. /etc/os-release 2>/dev/null; echo "$PRETTY_NAME") / kernel $(uname -r)"
+echo "cpu: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-) / $(nproc) threads / max $(cat /sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq 2>/dev/null) kHz / governor $(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null)"
+free -h 2>/dev/null | sed -n 1,3p
+echo "--- disks (type, size, spinning=1) and free space ---"
+lsblk -d -o NAME,MODEL,SIZE,ROTA,TRAN 2>/dev/null
+df -h / /home/mythtv/storage /home/mythtv/.store 2>/dev/null | sort -u
+echo "--- network link ---"
+for n in /sys/class/net/*; do [ -e "$n/device" ] && echo "$(basename "$n"): $(cat "$n/operstate" 2>/dev/null) $(cat "$n/speed" 2>/dev/null) Mb/s"; done
+echo "--- temperatures ---"
+for z in /sys/class/thermal/thermal_zone*; do [ -r "$z/temp" ] && echo "$(cat "$z/type" 2>/dev/null): $(( $(cat "$z/temp") / 1000 )) C"; done 2>/dev/null | head -8
+
 line "DISPLAY / OUTPUT RESOLUTION"
 xrandr --current 2>/dev/null | grep -E '\bconnected|\*' || echo "(xrandr unavailable)"
 
@@ -19,6 +33,20 @@ if command -v vainfo >/dev/null 2>&1; then
 else echo "(vainfo not installed)"; fi
 echo "--- OpenGL renderer ---"
 command -v glxinfo >/dev/null 2>&1 && glxinfo -B 2>/dev/null | grep -iE 'renderer|OpenGL version' || echo "(glxinfo not installed)"
+
+echo "--- GPU driver in use ---"
+lspci -k 2>/dev/null | grep -iA3 -E 'vga|display|3d' | grep -iE 'vga|display|3d|driver in use'
+echo "--- hardware ENCODE (what recording can use) and DECODE entry points ---"
+command -v vainfo >/dev/null 2>&1 && vainfo 2>/dev/null | grep -E 'VAEntrypoint(EncSlice|EncSliceLP|VLD)' | sort | uniq -c | sort -rn | head -40
+command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv 2>/dev/null
+
+line "WHICH RECORDER THIS BOX USES"
+echo "gpu-screen-recorder: $(command -v gpu-screen-recorder gsr 2>/dev/null | head -1 || true)"
+echo "simplescreenrecorder: $(command -v simplescreenrecorder 2>/dev/null || true)"
+grep -nE '^(vcodec|acodec|cfmt|crange|maxrecnum)=|srecqual' /opt/System/bin/modbrowser 2>/dev/null | head -8
+grep -n 'srecqual' /home/mythtv/.scripts.cfg /etc/scripts.cfg 2>/dev/null
+echo "recording right now: $(pgrep -af 'gsr-record|gpu-screen-recorder|simplescreenrecorder' 2>/dev/null | head -3)"
+echo "(run this script again DURING a recording: the load line below then shows what one recording costs)"
 
 line "CPU / MEMORY / LOAD (UI snappiness context)"
 echo "cores: $(nproc 2>/dev/null)"; free -h 2>/dev/null | head -2; echo "loadavg: $(cat /proc/loadavg 2>/dev/null)"
