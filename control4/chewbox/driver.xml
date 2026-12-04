@@ -1,0 +1,1136 @@
+<devicedata>
+  <copyright>Chew Box driver. Written for the owner's own Modulus M2.</copyright>
+  <creator>Chew Box</creator>
+  <manufacturer>Chew Box</manufacturer>
+  <name>Chew Box</name>
+  <model>Chew Box (Modulus M2)</model>
+  <created>2026-12-04 12:00</created>
+  <modified>2026-12-04 13:18</modified>
+  <version>1</version>
+  <search_type>chewbox:media_player</search_type>
+  <identify_text>Enter the Chew Box IP address in Properties</identify_text>
+  <small image_source="c4z">icons/device_sm.png</small>
+  <large image_source="c4z">icons/device_lg.png</large>
+  <proxies qty="1">
+    <proxy proxybindingid="5002" name="Chew Box" image_source="c4z" small_image="icons/device_sm.png" large_image="icons/device_lg.png">media_player</proxy>
+  </proxies>
+  <driver>DriverWorks</driver>
+  <control>lua_gen</control>
+  <controlmethod>ip</controlmethod>
+  <combo>True</combo>
+  <composer_categories>
+    <category>Audio/Video</category>
+  </composer_categories>
+  <states />
+  <conditionals />
+
+  <events>
+    <event>
+      <id>1</id>
+      <name>Power On</name>
+      <description>When NAME is selected in a room</description>
+    </event>
+    <event>
+      <id>2</id>
+      <name>Power Off</name>
+      <description>When the room using NAME turns off</description>
+    </event>
+    <event>
+      <id>3</id>
+      <name>Playback Started</name>
+      <description>When MythTV playback on NAME starts or resumes</description>
+    </event>
+    <event>
+      <id>4</id>
+      <name>Playback Paused</name>
+      <description>When MythTV playback on NAME is paused</description>
+    </event>
+    <event>
+      <id>5</id>
+      <name>Playback Stopped</name>
+      <description>When playback on NAME stops</description>
+    </event>
+    <event>
+      <id>6</id>
+      <name>App Opened</name>
+      <description>When a streaming app opens on NAME</description>
+    </event>
+    <event>
+      <id>7</id>
+      <name>App Closed</name>
+      <description>When the streaming app on NAME closes</description>
+    </event>
+    <event>
+      <id>8</id>
+      <name>Recording Started</name>
+      <description>When NAME starts a stream recording</description>
+    </event>
+    <event>
+      <id>9</id>
+      <name>Recording Stopped</name>
+      <description>When NAME finishes a stream recording</description>
+    </event>
+    <event>
+      <id>10</id>
+      <name>Chew Box Online</name>
+      <description>When NAME answers again after being unreachable</description>
+    </event>
+    <event>
+      <id>11</id>
+      <name>Chew Box Offline</name>
+      <description>When NAME stops answering</description>
+    </event>
+  </events>
+
+  <config>
+    <script file="driver.lua" jit="1" />
+    <documentation file="www/documentation.html" />
+    <properties>
+      <property>
+        <name>Driver Version</name>
+        <type>STRING</type>
+        <default></default>
+        <readonly>true</readonly>
+      </property>
+      <property>
+        <name>Status</name>
+        <type>STRING</type>
+        <default>Initializing...</default>
+        <readonly>true</readonly>
+      </property>
+      <property>
+        <name>Chew Box API Version</name>
+        <type>STRING</type>
+        <default></default>
+        <readonly>true</readonly>
+      </property>
+      <property>
+        <name>Installed Apps</name>
+        <type>STRING</type>
+        <default></default>
+        <readonly>true</readonly>
+      </property>
+      <property>
+        <name>Debug</name>
+        <type>LIST</type>
+        <items>
+          <item>Off</item>
+          <item>Print</item>
+          <item>Log</item>
+          <item>Print and log</item>
+        </items>
+        <default>Off</default>
+        <readonly>false</readonly>
+      </property>
+      <property>
+        <name>-Connection</name>
+        <type>LABEL</type>
+        <default>Connection</default>
+        <readonly>false</readonly>
+      </property>
+      <property>
+        <name>IP Address</name>
+        <type>STRING</type>
+        <default></default>
+        <readonly>false</readonly>
+      </property>
+      <property>
+        <name>API Port</name>
+        <type>RANGED_INTEGER</type>
+        <default>6555</default>
+        <readonly>false</readonly>
+        <minimum>1</minimum>
+        <maximum>65535</maximum>
+      </property>
+      <property>
+        <name>Status Polling</name>
+        <type>LIST</type>
+        <items>
+          <item>Off</item>
+          <item>Every 2 seconds</item>
+          <item>Every 5 seconds</item>
+          <item>Every 10 seconds</item>
+          <item>Every 30 seconds</item>
+        </items>
+        <default>Every 5 seconds</default>
+        <readonly>false</readonly>
+      </property>
+      <property>
+        <name>-Power</name>
+        <type>LABEL</type>
+        <default>Power</default>
+        <readonly>false</readonly>
+      </property>
+      <property>
+        <name>When Selected</name>
+        <type>LIST</type>
+        <items>
+          <item>Show home screen unless something is playing</item>
+          <item>Always show home screen</item>
+          <item>Do nothing</item>
+        </items>
+        <default>Show home screen unless something is playing</default>
+        <readonly>false</readonly>
+      </property>
+      <property>
+        <name>When Room Turns Off</name>
+        <type>LIST</type>
+        <items>
+          <item>Stop playback (never interrupts a recording)</item>
+          <item>Leave Chew Box as is</item>
+        </items>
+        <default>Stop playback (never interrupts a recording)</default>
+        <readonly>false</readonly>
+      </property>
+      <property>
+        <name>-PlaybackKeys</name>
+        <type>LABEL</type>
+        <default>Key Bindings While Playing (streaming app or video)</default>
+        <readonly>false</readonly>
+      </property>
+      <property>
+        <name>Playing: Record key</name>
+        <type>LIST</type>
+        <items>
+          <item>No action</item>
+          <item>Stream Record</item>
+          <item>Time Save</item>
+          <item>Home</item>
+          <item>Back</item>
+          <item>Menu</item>
+          <item>OK</item>
+          <item>Info</item>
+          <item>Guide</item>
+          <item>Subtitles</item>
+          <item>Page Up</item>
+          <item>Page Down</item>
+          <item>Skip Ahead</item>
+          <item>Skip Back</item>
+          <item>Play/Pause</item>
+          <item>Stop</item>
+          <item>Exit App</item>
+          <item>Web Browser</item>
+          <item>MythTV Search</item>
+          <item>MythTV Recordings</item>
+          <item>Previous Channel</item>
+          <item>Favorites</item>
+          <item>Delete</item>
+          <item>Tab</item>
+        </items>
+        <default>Stream Record</default>
+        <readonly>false</readonly>
+      </property>
+      <property>
+        <name>Playing: Guide key</name>
+        <type>LIST</type>
+        <items>
+          <item>No action</item>
+          <item>Stream Record</item>
+          <item>Time Save</item>
+          <item>Home</item>
+          <item>Back</item>
+          <item>Menu</item>
+          <item>OK</item>
+          <item>Info</item>
+          <item>Guide</item>
+          <item>Subtitles</item>
+          <item>Page Up</item>
+          <item>Page Down</item>
+          <item>Skip Ahead</item>
+          <item>Skip Back</item>
+          <item>Play/Pause</item>
+          <item>Stop</item>
+          <item>Exit App</item>
+          <item>Web Browser</item>
+          <item>MythTV Search</item>
+          <item>MythTV Recordings</item>
+          <item>Previous Channel</item>
+          <item>Favorites</item>
+          <item>Delete</item>
+          <item>Tab</item>
+        </items>
+        <default>Guide</default>
+        <readonly>false</readonly>
+      </property>
+      <property>
+        <name>Playing: Info key</name>
+        <type>LIST</type>
+        <items>
+          <item>No action</item>
+          <item>Stream Record</item>
+          <item>Time Save</item>
+          <item>Home</item>
+          <item>Back</item>
+          <item>Menu</item>
+          <item>OK</item>
+          <item>Info</item>
+          <item>Guide</item>
+          <item>Subtitles</item>
+          <item>Page Up</item>
+          <item>Page Down</item>
+          <item>Skip Ahead</item>
+          <item>Skip Back</item>
+          <item>Play/Pause</item>
+          <item>Stop</item>
+          <item>Exit App</item>
+          <item>Web Browser</item>
+          <item>MythTV Search</item>
+          <item>MythTV Recordings</item>
+          <item>Previous Channel</item>
+          <item>Favorites</item>
+          <item>Delete</item>
+          <item>Tab</item>
+        </items>
+        <default>Info</default>
+        <readonly>false</readonly>
+      </property>
+      <property>
+        <name>Playing: * key</name>
+        <type>LIST</type>
+        <items>
+          <item>No action</item>
+          <item>Stream Record</item>
+          <item>Time Save</item>
+          <item>Home</item>
+          <item>Back</item>
+          <item>Menu</item>
+          <item>OK</item>
+          <item>Info</item>
+          <item>Guide</item>
+          <item>Subtitles</item>
+          <item>Page Up</item>
+          <item>Page Down</item>
+          <item>Skip Ahead</item>
+          <item>Skip Back</item>
+          <item>Play/Pause</item>
+          <item>Stop</item>
+          <item>Exit App</item>
+          <item>Web Browser</item>
+          <item>MythTV Search</item>
+          <item>MythTV Recordings</item>
+          <item>Previous Channel</item>
+          <item>Favorites</item>
+          <item>Delete</item>
+          <item>Tab</item>
+        </items>
+        <default>Subtitles</default>
+        <readonly>false</readonly>
+      </property>
+      <property>
+        <name>Playing: # key</name>
+        <type>LIST</type>
+        <items>
+          <item>No action</item>
+          <item>Stream Record</item>
+          <item>Time Save</item>
+          <item>Home</item>
+          <item>Back</item>
+          <item>Menu</item>
+          <item>OK</item>
+          <item>Info</item>
+          <item>Guide</item>
+          <item>Subtitles</item>
+          <item>Page Up</item>
+          <item>Page Down</item>
+          <item>Skip Ahead</item>
+          <item>Skip Back</item>
+          <item>Play/Pause</item>
+          <item>Stop</item>
+          <item>Exit App</item>
+          <item>Web Browser</item>
+          <item>MythTV Search</item>
+          <item>MythTV Recordings</item>
+          <item>Previous Channel</item>
+          <item>Favorites</item>
+          <item>Delete</item>
+          <item>Tab</item>
+        </items>
+        <default>No action</default>
+        <readonly>false</readonly>
+      </property>
+      <property>
+        <name>Playing: Red key</name>
+        <type>LIST</type>
+        <items>
+          <item>No action</item>
+          <item>Stream Record</item>
+          <item>Time Save</item>
+          <item>Home</item>
+          <item>Back</item>
+          <item>Menu</item>
+          <item>OK</item>
+          <item>Info</item>
+          <item>Guide</item>
+          <item>Subtitles</item>
+          <item>Page Up</item>
+          <item>Page Down</item>
+          <item>Skip Ahead</item>
+          <item>Skip Back</item>
+          <item>Play/Pause</item>
+          <item>Stop</item>
+          <item>Exit App</item>
+          <item>Web Browser</item>
+          <item>MythTV Search</item>
+          <item>MythTV Recordings</item>
+          <item>Previous Channel</item>
+          <item>Favorites</item>
+          <item>Delete</item>
+          <item>Tab</item>
+        </items>
+        <default>Exit App</default>
+        <readonly>false</readonly>
+      </property>
+      <property>
+        <name>Playing: Green key</name>
+        <type>LIST</type>
+        <items>
+          <item>No action</item>
+          <item>Stream Record</item>
+          <item>Time Save</item>
+          <item>Home</item>
+          <item>Back</item>
+          <item>Menu</item>
+          <item>OK</item>
+          <item>Info</item>
+          <item>Guide</item>
+          <item>Subtitles</item>
+          <item>Page Up</item>
+          <item>Page Down</item>
+          <item>Skip Ahead</item>
+          <item>Skip Back</item>
+          <item>Play/Pause</item>
+          <item>Stop</item>
+          <item>Exit App</item>
+          <item>Web Browser</item>
+          <item>MythTV Search</item>
+          <item>MythTV Recordings</item>
+          <item>Previous Channel</item>
+          <item>Favorites</item>
+          <item>Delete</item>
+          <item>Tab</item>
+        </items>
+        <default>Home</default>
+        <readonly>false</readonly>
+      </property>
+      <property>
+        <name>Playing: Yellow key</name>
+        <type>LIST</type>
+        <items>
+          <item>No action</item>
+          <item>Stream Record</item>
+          <item>Time Save</item>
+          <item>Home</item>
+          <item>Back</item>
+          <item>Menu</item>
+          <item>OK</item>
+          <item>Info</item>
+          <item>Guide</item>
+          <item>Subtitles</item>
+          <item>Page Up</item>
+          <item>Page Down</item>
+          <item>Skip Ahead</item>
+          <item>Skip Back</item>
+          <item>Play/Pause</item>
+          <item>Stop</item>
+          <item>Exit App</item>
+          <item>Web Browser</item>
+          <item>MythTV Search</item>
+          <item>MythTV Recordings</item>
+          <item>Previous Channel</item>
+          <item>Favorites</item>
+          <item>Delete</item>
+          <item>Tab</item>
+        </items>
+        <default>Skip Back</default>
+        <readonly>false</readonly>
+      </property>
+      <property>
+        <name>Playing: Blue key</name>
+        <type>LIST</type>
+        <items>
+          <item>No action</item>
+          <item>Stream Record</item>
+          <item>Time Save</item>
+          <item>Home</item>
+          <item>Back</item>
+          <item>Menu</item>
+          <item>OK</item>
+          <item>Info</item>
+          <item>Guide</item>
+          <item>Subtitles</item>
+          <item>Page Up</item>
+          <item>Page Down</item>
+          <item>Skip Ahead</item>
+          <item>Skip Back</item>
+          <item>Play/Pause</item>
+          <item>Stop</item>
+          <item>Exit App</item>
+          <item>Web Browser</item>
+          <item>MythTV Search</item>
+          <item>MythTV Recordings</item>
+          <item>Previous Channel</item>
+          <item>Favorites</item>
+          <item>Delete</item>
+          <item>Tab</item>
+        </items>
+        <default>Skip Ahead</default>
+        <readonly>false</readonly>
+      </property>
+      <property>
+        <name>Playing: Channel Up key</name>
+        <type>LIST</type>
+        <items>
+          <item>No action</item>
+          <item>Stream Record</item>
+          <item>Time Save</item>
+          <item>Home</item>
+          <item>Back</item>
+          <item>Menu</item>
+          <item>OK</item>
+          <item>Info</item>
+          <item>Guide</item>
+          <item>Subtitles</item>
+          <item>Page Up</item>
+          <item>Page Down</item>
+          <item>Skip Ahead</item>
+          <item>Skip Back</item>
+          <item>Play/Pause</item>
+          <item>Stop</item>
+          <item>Exit App</item>
+          <item>Web Browser</item>
+          <item>MythTV Search</item>
+          <item>MythTV Recordings</item>
+          <item>Previous Channel</item>
+          <item>Favorites</item>
+          <item>Delete</item>
+          <item>Tab</item>
+        </items>
+        <default>Skip Ahead</default>
+        <readonly>false</readonly>
+      </property>
+      <property>
+        <name>Playing: Channel Down key</name>
+        <type>LIST</type>
+        <items>
+          <item>No action</item>
+          <item>Stream Record</item>
+          <item>Time Save</item>
+          <item>Home</item>
+          <item>Back</item>
+          <item>Menu</item>
+          <item>OK</item>
+          <item>Info</item>
+          <item>Guide</item>
+          <item>Subtitles</item>
+          <item>Page Up</item>
+          <item>Page Down</item>
+          <item>Skip Ahead</item>
+          <item>Skip Back</item>
+          <item>Play/Pause</item>
+          <item>Stop</item>
+          <item>Exit App</item>
+          <item>Web Browser</item>
+          <item>MythTV Search</item>
+          <item>MythTV Recordings</item>
+          <item>Previous Channel</item>
+          <item>Favorites</item>
+          <item>Delete</item>
+          <item>Tab</item>
+        </items>
+        <default>Skip Back</default>
+        <readonly>false</readonly>
+      </property>
+      <property>
+        <name>Playing: DVR key</name>
+        <type>LIST</type>
+        <items>
+          <item>No action</item>
+          <item>Stream Record</item>
+          <item>Time Save</item>
+          <item>Home</item>
+          <item>Back</item>
+          <item>Menu</item>
+          <item>OK</item>
+          <item>Info</item>
+          <item>Guide</item>
+          <item>Subtitles</item>
+          <item>Page Up</item>
+          <item>Page Down</item>
+          <item>Skip Ahead</item>
+          <item>Skip Back</item>
+          <item>Play/Pause</item>
+          <item>Stop</item>
+          <item>Exit App</item>
+          <item>Web Browser</item>
+          <item>MythTV Search</item>
+          <item>MythTV Recordings</item>
+          <item>Previous Channel</item>
+          <item>Favorites</item>
+          <item>Delete</item>
+          <item>Tab</item>
+        </items>
+        <default>Home</default>
+        <readonly>false</readonly>
+      </property>
+      <property>
+        <name>-MenuKeys</name>
+        <type>LABEL</type>
+        <default>Key Bindings In Menus</default>
+        <readonly>false</readonly>
+      </property>
+      <property>
+        <name>Menus: Record key</name>
+        <type>LIST</type>
+        <items>
+          <item>No action</item>
+          <item>Stream Record</item>
+          <item>Time Save</item>
+          <item>Home</item>
+          <item>Back</item>
+          <item>Menu</item>
+          <item>OK</item>
+          <item>Info</item>
+          <item>Guide</item>
+          <item>Subtitles</item>
+          <item>Page Up</item>
+          <item>Page Down</item>
+          <item>Skip Ahead</item>
+          <item>Skip Back</item>
+          <item>Play/Pause</item>
+          <item>Stop</item>
+          <item>Exit App</item>
+          <item>Web Browser</item>
+          <item>MythTV Search</item>
+          <item>MythTV Recordings</item>
+          <item>Previous Channel</item>
+          <item>Favorites</item>
+          <item>Delete</item>
+          <item>Tab</item>
+        </items>
+        <default>Stream Record</default>
+        <readonly>false</readonly>
+      </property>
+      <property>
+        <name>Menus: Guide key</name>
+        <type>LIST</type>
+        <items>
+          <item>No action</item>
+          <item>Stream Record</item>
+          <item>Time Save</item>
+          <item>Home</item>
+          <item>Back</item>
+          <item>Menu</item>
+          <item>OK</item>
+          <item>Info</item>
+          <item>Guide</item>
+          <item>Subtitles</item>
+          <item>Page Up</item>
+          <item>Page Down</item>
+          <item>Skip Ahead</item>
+          <item>Skip Back</item>
+          <item>Play/Pause</item>
+          <item>Stop</item>
+          <item>Exit App</item>
+          <item>Web Browser</item>
+          <item>MythTV Search</item>
+          <item>MythTV Recordings</item>
+          <item>Previous Channel</item>
+          <item>Favorites</item>
+          <item>Delete</item>
+          <item>Tab</item>
+        </items>
+        <default>Home</default>
+        <readonly>false</readonly>
+      </property>
+      <property>
+        <name>Menus: Info key</name>
+        <type>LIST</type>
+        <items>
+          <item>No action</item>
+          <item>Stream Record</item>
+          <item>Time Save</item>
+          <item>Home</item>
+          <item>Back</item>
+          <item>Menu</item>
+          <item>OK</item>
+          <item>Info</item>
+          <item>Guide</item>
+          <item>Subtitles</item>
+          <item>Page Up</item>
+          <item>Page Down</item>
+          <item>Skip Ahead</item>
+          <item>Skip Back</item>
+          <item>Play/Pause</item>
+          <item>Stop</item>
+          <item>Exit App</item>
+          <item>Web Browser</item>
+          <item>MythTV Search</item>
+          <item>MythTV Recordings</item>
+          <item>Previous Channel</item>
+          <item>Favorites</item>
+          <item>Delete</item>
+          <item>Tab</item>
+        </items>
+        <default>Info</default>
+        <readonly>false</readonly>
+      </property>
+      <property>
+        <name>Menus: * key</name>
+        <type>LIST</type>
+        <items>
+          <item>No action</item>
+          <item>Stream Record</item>
+          <item>Time Save</item>
+          <item>Home</item>
+          <item>Back</item>
+          <item>Menu</item>
+          <item>OK</item>
+          <item>Info</item>
+          <item>Guide</item>
+          <item>Subtitles</item>
+          <item>Page Up</item>
+          <item>Page Down</item>
+          <item>Skip Ahead</item>
+          <item>Skip Back</item>
+          <item>Play/Pause</item>
+          <item>Stop</item>
+          <item>Exit App</item>
+          <item>Web Browser</item>
+          <item>MythTV Search</item>
+          <item>MythTV Recordings</item>
+          <item>Previous Channel</item>
+          <item>Favorites</item>
+          <item>Delete</item>
+          <item>Tab</item>
+        </items>
+        <default>Menu</default>
+        <readonly>false</readonly>
+      </property>
+      <property>
+        <name>Menus: # key</name>
+        <type>LIST</type>
+        <items>
+          <item>No action</item>
+          <item>Stream Record</item>
+          <item>Time Save</item>
+          <item>Home</item>
+          <item>Back</item>
+          <item>Menu</item>
+          <item>OK</item>
+          <item>Info</item>
+          <item>Guide</item>
+          <item>Subtitles</item>
+          <item>Page Up</item>
+          <item>Page Down</item>
+          <item>Skip Ahead</item>
+          <item>Skip Back</item>
+          <item>Play/Pause</item>
+          <item>Stop</item>
+          <item>Exit App</item>
+          <item>Web Browser</item>
+          <item>MythTV Search</item>
+          <item>MythTV Recordings</item>
+          <item>Previous Channel</item>
+          <item>Favorites</item>
+          <item>Delete</item>
+          <item>Tab</item>
+        </items>
+        <default>No action</default>
+        <readonly>false</readonly>
+      </property>
+      <property>
+        <name>Menus: Red key</name>
+        <type>LIST</type>
+        <items>
+          <item>No action</item>
+          <item>Stream Record</item>
+          <item>Time Save</item>
+          <item>Home</item>
+          <item>Back</item>
+          <item>Menu</item>
+          <item>OK</item>
+          <item>Info</item>
+          <item>Guide</item>
+          <item>Subtitles</item>
+          <item>Page Up</item>
+          <item>Page Down</item>
+          <item>Skip Ahead</item>
+          <item>Skip Back</item>
+          <item>Play/Pause</item>
+          <item>Stop</item>
+          <item>Exit App</item>
+          <item>Web Browser</item>
+          <item>MythTV Search</item>
+          <item>MythTV Recordings</item>
+          <item>Previous Channel</item>
+          <item>Favorites</item>
+          <item>Delete</item>
+          <item>Tab</item>
+        </items>
+        <default>Exit App</default>
+        <readonly>false</readonly>
+      </property>
+      <property>
+        <name>Menus: Green key</name>
+        <type>LIST</type>
+        <items>
+          <item>No action</item>
+          <item>Stream Record</item>
+          <item>Time Save</item>
+          <item>Home</item>
+          <item>Back</item>
+          <item>Menu</item>
+          <item>OK</item>
+          <item>Info</item>
+          <item>Guide</item>
+          <item>Subtitles</item>
+          <item>Page Up</item>
+          <item>Page Down</item>
+          <item>Skip Ahead</item>
+          <item>Skip Back</item>
+          <item>Play/Pause</item>
+          <item>Stop</item>
+          <item>Exit App</item>
+          <item>Web Browser</item>
+          <item>MythTV Search</item>
+          <item>MythTV Recordings</item>
+          <item>Previous Channel</item>
+          <item>Favorites</item>
+          <item>Delete</item>
+          <item>Tab</item>
+        </items>
+        <default>Home</default>
+        <readonly>false</readonly>
+      </property>
+      <property>
+        <name>Menus: Yellow key</name>
+        <type>LIST</type>
+        <items>
+          <item>No action</item>
+          <item>Stream Record</item>
+          <item>Time Save</item>
+          <item>Home</item>
+          <item>Back</item>
+          <item>Menu</item>
+          <item>OK</item>
+          <item>Info</item>
+          <item>Guide</item>
+          <item>Subtitles</item>
+          <item>Page Up</item>
+          <item>Page Down</item>
+          <item>Skip Ahead</item>
+          <item>Skip Back</item>
+          <item>Play/Pause</item>
+          <item>Stop</item>
+          <item>Exit App</item>
+          <item>Web Browser</item>
+          <item>MythTV Search</item>
+          <item>MythTV Recordings</item>
+          <item>Previous Channel</item>
+          <item>Favorites</item>
+          <item>Delete</item>
+          <item>Tab</item>
+        </items>
+        <default>Page Up</default>
+        <readonly>false</readonly>
+      </property>
+      <property>
+        <name>Menus: Blue key</name>
+        <type>LIST</type>
+        <items>
+          <item>No action</item>
+          <item>Stream Record</item>
+          <item>Time Save</item>
+          <item>Home</item>
+          <item>Back</item>
+          <item>Menu</item>
+          <item>OK</item>
+          <item>Info</item>
+          <item>Guide</item>
+          <item>Subtitles</item>
+          <item>Page Up</item>
+          <item>Page Down</item>
+          <item>Skip Ahead</item>
+          <item>Skip Back</item>
+          <item>Play/Pause</item>
+          <item>Stop</item>
+          <item>Exit App</item>
+          <item>Web Browser</item>
+          <item>MythTV Search</item>
+          <item>MythTV Recordings</item>
+          <item>Previous Channel</item>
+          <item>Favorites</item>
+          <item>Delete</item>
+          <item>Tab</item>
+        </items>
+        <default>Page Down</default>
+        <readonly>false</readonly>
+      </property>
+      <property>
+        <name>Menus: Channel Up key</name>
+        <type>LIST</type>
+        <items>
+          <item>No action</item>
+          <item>Stream Record</item>
+          <item>Time Save</item>
+          <item>Home</item>
+          <item>Back</item>
+          <item>Menu</item>
+          <item>OK</item>
+          <item>Info</item>
+          <item>Guide</item>
+          <item>Subtitles</item>
+          <item>Page Up</item>
+          <item>Page Down</item>
+          <item>Skip Ahead</item>
+          <item>Skip Back</item>
+          <item>Play/Pause</item>
+          <item>Stop</item>
+          <item>Exit App</item>
+          <item>Web Browser</item>
+          <item>MythTV Search</item>
+          <item>MythTV Recordings</item>
+          <item>Previous Channel</item>
+          <item>Favorites</item>
+          <item>Delete</item>
+          <item>Tab</item>
+        </items>
+        <default>Page Up</default>
+        <readonly>false</readonly>
+      </property>
+      <property>
+        <name>Menus: Channel Down key</name>
+        <type>LIST</type>
+        <items>
+          <item>No action</item>
+          <item>Stream Record</item>
+          <item>Time Save</item>
+          <item>Home</item>
+          <item>Back</item>
+          <item>Menu</item>
+          <item>OK</item>
+          <item>Info</item>
+          <item>Guide</item>
+          <item>Subtitles</item>
+          <item>Page Up</item>
+          <item>Page Down</item>
+          <item>Skip Ahead</item>
+          <item>Skip Back</item>
+          <item>Play/Pause</item>
+          <item>Stop</item>
+          <item>Exit App</item>
+          <item>Web Browser</item>
+          <item>MythTV Search</item>
+          <item>MythTV Recordings</item>
+          <item>Previous Channel</item>
+          <item>Favorites</item>
+          <item>Delete</item>
+          <item>Tab</item>
+        </items>
+        <default>Page Down</default>
+        <readonly>false</readonly>
+      </property>
+      <property>
+        <name>Menus: DVR key</name>
+        <type>LIST</type>
+        <items>
+          <item>No action</item>
+          <item>Stream Record</item>
+          <item>Time Save</item>
+          <item>Home</item>
+          <item>Back</item>
+          <item>Menu</item>
+          <item>OK</item>
+          <item>Info</item>
+          <item>Guide</item>
+          <item>Subtitles</item>
+          <item>Page Up</item>
+          <item>Page Down</item>
+          <item>Skip Ahead</item>
+          <item>Skip Back</item>
+          <item>Play/Pause</item>
+          <item>Stop</item>
+          <item>Exit App</item>
+          <item>Web Browser</item>
+          <item>MythTV Search</item>
+          <item>MythTV Recordings</item>
+          <item>Previous Channel</item>
+          <item>Favorites</item>
+          <item>Delete</item>
+          <item>Tab</item>
+        </items>
+        <default>Home</default>
+        <readonly>false</readonly>
+      </property>
+    </properties>
+    <commands>
+      <command>
+        <name>Launch App</name>
+        <description>Open PARAM1 on NAME</description>
+        <params>
+          <param>
+            <name>App</name>
+            <type>DYNAMIC_LIST</type>
+          </param>
+        </params>
+      </command>
+      <command>
+        <name>Play Library Item</name>
+        <description>Play library item PARAM1 on NAME</description>
+        <params>
+          <param>
+            <name>Item ID</name>
+            <type>STRING</type>
+          </param>
+        </params>
+      </command>
+      <command>
+        <name>Run Action</name>
+        <description>Do PARAM1 on NAME</description>
+        <params>
+          <param>
+            <name>Action</name>
+            <type>LIST</type>
+            <items>
+              <item>Stream Record</item>
+              <item>Time Save</item>
+              <item>Home</item>
+              <item>Back</item>
+              <item>Menu</item>
+              <item>OK</item>
+              <item>Info</item>
+              <item>Guide</item>
+              <item>Subtitles</item>
+              <item>Page Up</item>
+              <item>Page Down</item>
+              <item>Skip Ahead</item>
+              <item>Skip Back</item>
+              <item>Play/Pause</item>
+              <item>Stop</item>
+              <item>Exit App</item>
+              <item>Web Browser</item>
+              <item>MythTV Search</item>
+              <item>MythTV Recordings</item>
+              <item>Previous Channel</item>
+              <item>Favorites</item>
+              <item>Delete</item>
+              <item>Tab</item>
+            </items>
+          </param>
+        </params>
+      </command>
+      <command>
+        <name>Go Home</name>
+        <description>Show the NAME home screen</description>
+      </command>
+      <command>
+        <name>Stop Playback</name>
+        <description>Stop playback and close the app on NAME</description>
+      </command>
+      <command>
+        <name>Stream Record</name>
+        <description>Start or stop a stream recording on NAME</description>
+      </command>
+      <command>
+        <name>Restart MythTV Frontend</name>
+        <description>Restart the MythTV frontend on NAME</description>
+      </command>
+    </commands>
+    <actions>
+      <action>
+        <name>Test Connection</name>
+        <command>TEST_CONNECTION</command>
+      </action>
+      <action>
+        <name>Refresh App List</name>
+        <command>REFRESH_APPS</command>
+      </action>
+      <action>
+        <name>Print Status</name>
+        <command>PRINT_STATUS</command>
+      </action>
+    </actions>
+  </config>
+
+  <capabilities>
+    <navigator_display_option proxybindingid="5002">
+      <display_icons>
+        <Icon width="70" height="70">controller://driver/chewbox/icons/device_70.png</Icon>
+        <Icon width="90" height="90">controller://driver/chewbox/icons/device_90.png</Icon>
+        <Icon width="300" height="300">controller://driver/chewbox/icons/device_300.png</Icon>
+        <Icon width="512" height="512">controller://driver/chewbox/icons/device_512.png</Icon>
+      </display_icons>
+    </navigator_display_option>
+    <can_switch>True</can_switch>
+    <has_menu>True</has_menu>
+    <has_search>False</has_search>
+    <has_scan_fwd>True</has_scan_fwd>
+    <has_scan_rev>True</has_scan_rev>
+    <has_skip_fwd>True</has_skip_fwd>
+    <has_skip_rev>True</has_skip_rev>
+    <has_pause>True</has_pause>
+  </capabilities>
+
+  <connections>
+    <connection>
+      <id>5002</id>
+      <type>2</type>
+      <facing>6</facing>
+      <connectionname>OSD Interface</connectionname>
+      <consumer>False</consumer>
+      <linelevel>False</linelevel>
+      <audiosource>False</audiosource>
+      <videosource>False</videosource>
+      <classes>
+        <class><classname>MEDIA_PLAYER</classname></class>
+      </classes>
+    </connection>
+    <connection proxybindingid="5002">
+      <id>2000</id>
+      <type>5</type>
+      <connectionname>Video - HDMI Out</connectionname>
+      <consumer>False</consumer>
+      <linelevel>True</linelevel>
+      <audiosource>False</audiosource>
+      <videosource>True</videosource>
+      <classes>
+        <class><classname>HDMI</classname></class>
+      </classes>
+    </connection>
+    <connection proxybindingid="5002">
+      <id>4000</id>
+      <type>6</type>
+      <connectionname>Audio - HDMI Out</connectionname>
+      <consumer>False</consumer>
+      <linelevel>True</linelevel>
+      <audiosource>True</audiosource>
+      <videosource>False</videosource>
+      <classes>
+        <class><classname>HDMI</classname></class>
+        <class><classname>DIGITAL_OPTICAL</classname></class>
+      </classes>
+    </connection>
+    <connection>
+      <id>6001</id>
+      <type>4</type>
+      <facing>6</facing>
+      <connectionname>Chew Box Network</connectionname>
+      <consumer>True</consumer>
+      <linelevel>True</linelevel>
+      <classes>
+        <class>
+          <classname>TCP</classname>
+          <ports>
+            <port>
+              <number>6555</number>
+              <auto_connect>False</auto_connect>
+              <monitor_connection>False</monitor_connection>
+              <keep_connection>False</keep_connection>
+              <suppress_connection_events>True</suppress_connection_events>
+            </port>
+          </ports>
+        </class>
+      </classes>
+    </connection>
+  </connections>
+</devicedata>

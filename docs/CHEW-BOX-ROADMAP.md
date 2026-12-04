@@ -38,6 +38,7 @@ We made Braun the real home screen (autostart on boot + Home button → Braun, b
    ```
    Reload the kiosk (Ctrl+R in it, or relaunch) to pick up the redesign, then take a look on the TV.
 6. **Run the quality diagnostics** (read-only) — `chew-box/scripts/diagnostics.sh`; paste the output back so we confirm capture resolution/audio and tune anything recoverable.
+7. **Install the Chew Box Control4 driver** — `dist/chewbox.c4z` (built by CI too). In Composer Pro: Driver → Add or Update Driver → pick the file, add **Chew Box** to the room, connect **Video - HDMI Out** / **Audio - HDMI Out** to the TV/AVR inputs, type `192.168.1.72` in **IP Address**, then Actions → **Test Connection** (should print OK + version) and **Refresh App List**. Then try on the real remote/touchscreen: arrows, OK, Back, Menu, Play/Pause, Record, colored buttons, and select/turn off the room. Note anything that does nothing — the hardware-check list is in section 4.
 
 **Rollback (if ever needed):**
 ```
@@ -52,7 +53,7 @@ sudo cp /home/mythtv/braun/mainmenu.sh.stock.bak /opt/System/bin/mainmenu.sh
 *"The entire reason Modulus is $8,000 is because you can record streaming services."*
 
 - [ ] **One/two-click record from the Control4 UI** (and on-screen UI): press Record → popup **"From now" / "From the beginning" / "Cancel"** → records seamlessly.
-  - Note: Record currently maps to `ctrl+r`, which inside our kiosk Chrome would reload the page — needs intercepting/remapping.
+  - Note: the box's Stream Record key is `ctrl+r`. Braun now swallows ctrl/⌘ shortcuts (no more reload/print from Record/Play on the home screen). In the C4 driver the Record key is a property (`Playing: Record key` / `Menus: Record key`, default *Stream Record*) — point it at the new one-button flow when it exists.
 - [ ] **New recordings file correctly** into the Recordings section **with correct cover art** (we proved the TMDB art pipeline works via `fixart.sh` / `fixart-batch.sh`).
 - [ ] **Recording detail flow:** select a show/movie → menu to **pick an episode** *or* **"Continue where I left off."** (Episode browser already drafted in Braun; needs resume-position support.)
 - [ ] Make the whole record→file→watch loop simple and repeatable.
@@ -88,9 +89,23 @@ Design direction (approved from mockup): **dark cinematic theme, true-sunset her
 
 ## 4. CONTROL4 DRIVER — new Chew Box driver
 
-Build a **new Control4 driver from scratch.** The existing `control4/roku_bridge` and `control4/shield_bridge` drivers are **buggy** — treat them (and a **Kaleidescape** driver) as **references only, not a base to copy or fork.** Study what worked / what broke, then build clean against the Chew Box `:6555` API.
+Built **from scratch**, with the **Kaleidescape driver as the only reference** (its design, not its code — its Lua is encrypted anyway). The `roku_bridge` / `shield_bridge` drivers are **not** used, even as references.
 
-> **Need from user:** a Kaleidescape Control4 driver to study (`.c4z` — it's just a zip). It's not in the repo and isn't publicly downloadable, so drop the file somewhere I can read it (or on the box). I'll extract and review its nav/search/now-playing patterns as a reference.
+**✅ v1.0.0 built — `control4/chewbox/` → `dist/chewbox.c4z` (36 tests in `control4/test/chewbox/`, run in CI):**
+- [x] One `media_player` proxy ("Chew Box"), HDMI video/audio outputs, IP property (port 6555).
+- [x] **D-pad from the remote and the touchscreen** → box keystrokes (works in Braun, streaming apps and MythTV). Touchscreen hold = repeat, capped, never piles up.
+- [x] Transport: Play/Pause (won't toggle MythTV the wrong way), Stop, Skip, Scan, Page, digits.
+- [x] **Kaleidescape-style key bindings**: Record, Guide, Info, *, #, Red/Green/Yellow/Blue, Ch ±, DVR each have a "while playing" and an "in menus" property. **Record = Stream Record for now — change the property when one-button record lands.**
+- [x] Room select → shows Chew Box home (unless something's playing). Room off → closes the app / stops MythTV, **never during a recording**.
+- [x] Programming: Launch App (list read from the box), Play Library Item, Run Action, Go Home, Stop Playback, Stream Record, Restart MythTV Frontend.
+- [x] Events + variables for lighting/automation: Power, Playback Started/Paused/Stopped, App Opened/Closed, Recording Started/Stopped, Online/Offline.
+- [x] Safety: the `:6555` API runs its arguments through a shell, so the driver only sends a fixed whitelist of requests with checked arguments (tests try injection strings).
+
+**To check on real hardware (couldn't be tested off-box):**
+- [ ] Which proxy command names the remote's colored, channel and DVR buttons actually send (driver logs ignored ones with Debug = Print).
+- [ ] That the touchscreen shows the d-pad remote for this proxy; whether holding arrows on the SR-260/Halo sends START_/STOP_.
+- [ ] Stop inside a streaming app (box's Stop key targets MythTV; may want Stop = close app).
+- [ ] C4:urlPost callback vs ReceivedAsync on this controller's OS (both are handled).
 
 **Architecture lesson from the Kaleidescape driver (reviewed):** its `driver.xml` uses Control4's built-in **`media_player` proxy** (declares `has_search`/`has_menu`/`has_scan`/`has_skip`/`has_pause`) over a **persistent TCP socket (port 10000)**. Crucially, **Kaleidescape does NOT re-render its cover-art UI inside the Control4 app** — the remote's d-pad/OK/transport/"Filter List" drive the device's **own on-TV OSD**. That's *why* it's reliable where Roku/Shield (which tried to rebuild the media UI inside C4 and fought the d-pad limit) were buggy.
 → **Chew Box blueprint:** expose a `media_player`-style proxy; map the C4 remote's d-pad/OK/menu/search to the `:6555` API so the remote drives **Braun on the TV** (the rich UI). That's the rock-solid baseline. In-app touchscreen browsing (search results / episode lists on a touchscreen) is the *enhancement* layer — exactly where the web-view-with-local-d-pad idea fits.
@@ -116,7 +131,7 @@ Goals:
 - [x] Bounded-concurrency episode fetch + progress ("Loading episodes… 7/41") + per-session cache.
 - [x] Debounced search (120 ms) so typing doesn't rebuild the wall every keystroke.
 - [ ] Deploy to the box and confirm the feel.
-- [ ] Bigger win to evaluate: `:6555` server is **confirmed single-threaded** (plain `HTTPServer`) so requests serialize. Either make it threaded (core edit + restart — riskier) and/or get season/episode into the single `get.movies` list query so the episode browser needs **zero** extra calls.
+- [ ] Bigger win to evaluate: get season/episode into the single `get.movies` list query so the episode browser needs **zero** extra calls. *(Correction: I earlier wrote the `:6555` server was single-threaded. It isn't — it runs 20 listener threads on one socket, so requests already run in parallel. The cost per request is the shell script it starts, which is why fewer calls is still the win.)*
 
 **Recording fidelity — findings are in; honest verdict: this box is a 1080p H.264 machine.**
 Evidence from the box's own code: recording = **SimpleScreenRecorder** OpenGL-capturing the Chrome window, preset *"Modulus HQ H.264 MKV 1080p30 **Surround**"*, audio via PulseAudio; and a code comment: *"Mx1 GPU lacks support for: HEVC VP9 AV1; only a problem for 4K/UHD."*
@@ -147,5 +162,5 @@ Evidence from the box's own code: recording = **SimpleScreenRecorder** OpenGL-ca
 1. **Finish the home-screen boot fix** (resume point above) — small, closes out last session.
 2. **Recording end-to-end** — the marquee feature; also unblocks the Recordings UI (episodes + continue-watching).
 3. **UI polish pass** on Home/Search/Recordings/Settings (so the app can mirror it).
-4. **Control4 driver** — stand it up against the `:6555` API, tackle D-pad via the web-view approach early as a spike.
+4. **Control4 driver** — v1 built (remote/d-pad/transport/events). Next: touchscreen browsing (search, recently played, favorites, cover art) and now-playing art — the web-view idea is still the candidate for touchscreen browsing.
 5. **Quality** — responsiveness tuning throughout; 4K/audio as a research spike in parallel.

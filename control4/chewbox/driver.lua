@@ -1,0 +1,728 @@
+--[[
+  Chew Box — Control4 driver for the Chew Box (a Modulus M2 running the Chew Box UI).
+
+  Design (after Kaleidescape's player driver): one media_player proxy, the box
+  draws its own on-screen UI, and Control4 sends it remote keys. The remote's
+  d-pad and the touchscreen's d-pad both arrive here as proxy commands and go
+  to the box as keystrokes, so navigation works in the Chew Box UI, streaming
+  apps and MythTV alike.
+
+  Transport: HTTP POST to the box's API on port 6555, body cmd=api://<request>.
+  That API passes its arguments to a shell, so this driver only ever sends
+  requests on the whitelist in Allowed() below, with every argument checked.
+
+  Extra keys (Record, Guide, *, #, colors, channel, DVR) are bound to actions
+  through properties, separately for "while playing" and "in menus". The Record
+  key is the one that will change when one-button recording is finished: edit
+  its property, or ACTIONS["Stream Record"] here.
+]]
+
+DRIVER_VERSION = "1.0.0"
+
+local PROXY_BINDING = 5002
+local NET_BINDING = 6001
+local REQUEST_TIMEOUT_MS = 6000
+local MAX_QUEUE = 16
+local OFFLINE_AFTER_FAILURES = 3
+local HOLD_REPEAT_MS = 220
+local HOLD_FIRST_DELAY_MS = 450
+local HOLD_MAX_MS = 8000
+local DEBUG_AUTO_OFF_MS = 2 * 60 * 60 * 1000
+
+CB = CB or {}   -- driver internals, global so the test harness can reach them
+
+------------------------------------------------------------------------------
+-- Logging
+------------------------------------------------------------------------------
+local function dbg(...)
+  local mode = (Properties and Properties["Debug"]) or "Off"
+  if mode == "Off" then return end
+  local parts = {}
+  for i = 1, select("#", ...) do parts[#parts + 1] = tostring(select(i, ...)) end
+  local line = "[Chew Box] " .. table.concat(parts, " ")
+  if mode == "Print" or mode == "Print and log" then print(line) end
+  if (mode == "Log" or mode == "Print and log") and C4.ErrorLog then C4:ErrorLog(line) end
+end
+CB.dbg = dbg
+
+------------------------------------------------------------------------------
+-- What the box accepts. Keep this list exact: anything else is refused.
+------------------------------------------------------------------------------
+local function set(list)
+  local t = {}
+  for _, v in ipairs(list) do t[v] = true end
+  return t
+end
+
+-- api://key.<name> names, as the box's API defines them.
+local KEYS = set({
+  "left", "right", "up", "down", "menu", "enter", "exit", "home", "info", "guide",
+  "play", "pause", "playpause", "stop", "forward", "backward", "comskip", "comskipback",
+  "pgup", "pgdn", "subtitles", "streamrecord", "timesave", "appexit", "tab", "delete",
+  "chanprev", "chanfav", "chan+", "chan-", "mute", "vol+", "vol-",
+  "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+})
+
+-- Requests with no argument.
+local FIXED = set({
+  "state.playback", "get.apps:video", "sys.svrversion",
+  "jump.browseweb", "jump.dvr.recorded", "search.global.UI",
+  "play.stop", "sys.restart.MFE",
+})
+
+local function Allowed(req)
+  if type(req) ~= "string" or #req > 80 then return false end
+  if FIXED[req] then return true end
+  local k = req:match("^key%.(.+)$")
+  if k then return KEYS[k] == true end
+  local app = req:match("^play%.app:(.+)$")
+  if app then return app:match("^%w+$") ~= nil and #app <= 40 and app ~= "stop" end
+  local id = req:match("^play%.movies:(.+)$")
+  if id then return id:match("^%d+$") ~= nil and #id <= 9 end
+  return false
+end
+CB.Allowed = Allowed
+
+------------------------------------------------------------------------------
+-- Action catalog for bindable keys and the "Run Action" command.
+-- Names must match the LIST items in driver.xml (tools/gen_chewbox_xml.py).
+------------------------------------------------------------------------------
+local ACTIONS = {
+  ["No action"]         = false,
+  ["Stream Record"]     = "key.streamrecord",   -- TODO(record): one-button Record lands here
+  ["Time Save"]         = "key.timesave",
+  ["Home"]              = "key.home",
+  ["Back"]              = "key.exit",
+  ["Menu"]              = "key.menu",
+  ["OK"]                = "key.enter",
+  ["Info"]              = "key.info",
+  ["Guide"]             = "key.guide",
+  ["Subtitles"]         = "key.subtitles",
+  ["Page Up"]           = "key.pgup",
+  ["Page Down"]         = "key.pgdn",
+  ["Skip Ahead"]        = "key.comskip",
+  ["Skip Back"]         = "key.comskipback",
+  ["Play/Pause"]        = "key.playpause",
+  ["Stop"]              = "key.stop",
+  ["Exit App"]          = "key.appexit",
+  ["Web Browser"]       = "jump.browseweb",
+  ["MythTV Search"]     = "search.global.UI",
+  ["MythTV Recordings"] = "jump.dvr.recorded",
+  ["Previous Channel"]  = "key.chanprev",
+  ["Favorites"]         = "key.chanfav",
+  ["Delete"]            = "key.delete",
+  ["Tab"]               = "key.tab",
+}
+CB.ACTIONS = ACTIONS
+
+-- Proxy command -> bindable key label (property "Playing: <label> key" / "Menus: <label> key").
+local BOUND_KEYS = {
+  RECORD = "Record",
+  GUIDE = "Guide",
+  INFO = "Info",
+  STAR = "*",
+  POUND = "#",
+  PROGRAM_A = "Red",
+  PROGRAM_B = "Green",
+  PROGRAM_C = "Yellow",
+  PROGRAM_D = "Blue",
+  PULSE_CH_UP = "Channel Up",
+  CH_UP = "Channel Up",
+  PULSE_CH_DOWN = "Channel Down",
+  CH_DOWN = "Channel Down",
+  DVR = "DVR",
+}
+CB.BOUND_KEYS = BOUND_KEYS
+
+-- Proxy commands with a fixed meaning.
+local FIXED_KEYS = {
+  UP = "key.up", DOWN = "key.down", LEFT = "key.left", RIGHT = "key.right",
+  ENTER = "key.enter", OK = "key.enter", SELECT = "key.enter",
+  CANCEL = "key.exit", BACK = "key.exit", EXIT = "key.exit",
+  MENU = "key.menu",
+  STOP = "key.stop",
+  PLAYPAUSE = "key.playpause", PLAY_PAUSE = "key.playpause",
+  SKIP_FWD = "key.comskip", SKIP_REV = "key.comskipback",
+  SCAN_FWD = "key.forward", SCAN_REV = "key.backward",
+  PAGE_UP = "key.pgup", PAGE_DOWN = "key.pgdn",
+}
+for i = 0, 9 do FIXED_KEYS["NUMBER_" .. i] = "key." .. i end
+CB.FIXED_KEYS = FIXED_KEYS
+
+-- Keys that repeat while a touchscreen button is held (START_x ... STOP_x).
+local HOLDABLE = set({ "UP", "DOWN", "LEFT", "RIGHT", "SCAN_FWD", "SCAN_REV", "PAGE_UP", "PAGE_DOWN" })
+
+------------------------------------------------------------------------------
+-- State
+------------------------------------------------------------------------------
+local S = {
+  power = false,
+  online = nil,           -- nil until the first answer or failure streak
+  failures = 0,
+  playback = "unknown",   -- playing | paused | stopped | app | unknown
+  engine = "",            -- MFE | MAV | Mpv | music | app | ""
+  app = "",
+  recording = false,
+  recApp = "",
+  statusText = "",
+  apps = {},
+}
+CB.S = S
+
+local queue, busy = {}, false
+local pending = {}        -- ticket -> finish fn (for ReceivedAsync delivery)
+local pollTimer, pollInFlight = nil, false
+local hold = nil          -- { cmd=, req=, timer=, started= }
+local debugTimer = nil
+
+------------------------------------------------------------------------------
+-- Timers (C4:SetTimer on OS 3; wrapped so tests can drive them)
+------------------------------------------------------------------------------
+local function startTimer(ms, fn, rpt)
+  if C4.SetTimer then return C4:SetTimer(ms, fn, rpt or false) end
+  return nil
+end
+local function stopTimer(t)
+  if t and t.Cancel then t:Cancel() end
+  return nil
+end
+
+------------------------------------------------------------------------------
+-- Address
+------------------------------------------------------------------------------
+local function ValidHost(h)
+  if type(h) ~= "string" or h == "" or #h > 253 then return false end
+  return h:match("^[%w%.%-]+$") ~= nil
+end
+CB.ValidHost = ValidHost
+
+function CB.Host()
+  local ip = Properties and Properties["IP Address"] or ""
+  ip = (ip or ""):gsub("^%s+", ""):gsub("%s+$", "")
+  if ValidHost(ip) then return ip end
+  if C4.GetBindingAddress then
+    local b = C4:GetBindingAddress(NET_BINDING)
+    if ValidHost(b) then return b end
+  end
+  return nil
+end
+
+function CB.BaseURL()
+  local host = CB.Host()
+  if not host then return nil end
+  local port = tonumber(Properties and Properties["API Port"]) or 6555
+  if port < 1 or port > 65535 then port = 6555 end
+  return "http://" .. host .. ":" .. math.floor(port) .. "/"
+end
+
+------------------------------------------------------------------------------
+-- HTTP
+------------------------------------------------------------------------------
+local function urlencode(s)
+  return (s:gsub("[^%w%-%._~]", function(c) return string.format("%%%02X", c:byte()) end))
+end
+CB.urlencode = urlencode
+
+-- Post one whitelisted request; cb(ok, body) runs exactly once.
+function CB.Post(req, cb)
+  cb = cb or function() end
+  if not Allowed(req) then
+    dbg("refused request", req)
+    cb(false, "refused")
+    return false
+  end
+  local url = CB.BaseURL()
+  if not url then
+    CB.SetStatus("Set the IP Address property")
+    cb(false, "no address")
+    return false
+  end
+
+  local done, watchdog, ticket = false, nil, nil
+  local function finish(ok, body)
+    if done then return end
+    done = true
+    watchdog = stopTimer(watchdog)
+    if ticket then pending[ticket] = nil end
+    CB.NoteResult(ok)
+    cb(ok, body or "")
+  end
+
+  watchdog = startTimer(REQUEST_TIMEOUT_MS, function() dbg("timeout", req) finish(false, "timeout") end)
+  dbg("->", req)
+  local body = "cmd=" .. urlencode("api://" .. req)
+  local headers = { ["Content-Type"] = "application/x-www-form-urlencoded" }
+  local ok, ret = pcall(function()
+    return C4:urlPost(url, body, headers, true, function(_ticket, data, code, _hdrs, err)
+      finish(code == 200 and (err == nil or err == ""), data)
+    end)
+  end)
+  if not ok then
+    dbg("urlPost error", ret)
+    finish(false, "error")
+    return false
+  end
+  if type(ret) == "number" and not done then
+    ticket = ret
+    pending[ticket] = function(data, code, err) finish(code == 200 and (err == nil or err == ""), data) end
+  end
+  return true
+end
+
+-- Older OS versions deliver async answers here instead of to the callback.
+function ReceivedAsync(ticketId, strData, responseCode, tHeaders, strError)
+  local f = pending[ticketId]
+  if f then f(strData, responseCode, strError) end
+end
+
+-- Ordered send for keys and actions: one in flight at a time so a fast run
+-- of d-pad presses reaches the box in the order it was pressed.
+function CB.Send(req, cb)
+  if not Allowed(req) then
+    dbg("refused request", req)
+    return false
+  end
+  if #queue >= MAX_QUEUE then table.remove(queue, 1) end
+  queue[#queue + 1] = { req = req, cb = cb }
+  CB.Pump()
+  return true
+end
+
+function CB.Pump()
+  if busy or #queue == 0 then return end
+  busy = true
+  local item = table.remove(queue, 1)
+  CB.Post(item.req, function(ok, body)
+    busy = false
+    if item.cb then item.cb(ok, body) end
+    CB.Pump()
+  end)
+end
+
+function CB.QueueLength() return #queue + (busy and 1 or 0) end
+
+------------------------------------------------------------------------------
+-- Status, variables, events
+------------------------------------------------------------------------------
+local function setVar(name, value)
+  if C4.SetVariable then C4:SetVariable(name, value) end
+end
+local function fire(name)
+  dbg("event", name)
+  if C4.FireEvent then C4:FireEvent(name) end
+end
+CB.Fire = fire
+
+function CB.SetStatus(text)
+  if S.statusText == text then return end
+  S.statusText = text
+  if C4.UpdateProperty then C4:UpdateProperty("Status", text) end
+end
+
+function CB.NoteResult(ok)
+  if ok then
+    S.failures = 0
+    if S.online ~= true then
+      local was = S.online
+      S.online = true
+      setVar("ONLINE", "1")
+      if was == false then fire("Chew Box Online") end
+      CB.RefreshStatusText()
+    end
+  else
+    S.failures = S.failures + 1
+    if S.failures >= OFFLINE_AFTER_FAILURES and S.online ~= false then
+      local was = S.online
+      S.online = false
+      setVar("ONLINE", "0")
+      if was == true then fire("Chew Box Offline") end
+      CB.SetStatus("Offline: not answering at " .. (CB.BaseURL() or "no address"))
+    end
+  end
+end
+
+function CB.RefreshStatusText()
+  if S.online == false then return end
+  local t = "Online"
+  if S.app ~= "" then t = t .. ", " .. S.app .. " open"
+  elseif S.playback == "playing" then t = t .. ", playing"
+  elseif S.playback == "paused" then t = t .. ", paused" end
+  if S.recording then t = t .. ", recording" .. (S.recApp ~= "" and (" " .. S.recApp) or "") end
+  CB.SetStatus(t)
+end
+
+------------------------------------------------------------------------------
+-- Playback status. The box answers state.playback with one line, e.g.
+--   "Video Playback is active (MFE)"            "Video Playback is paused (MFE)"
+--   "Video Playback is active (App open: Netflix)"
+--   "Video Playback is stopped (App open: Hulu, App Recording: Hulu)"
+--   "Music Playback is active (playing: Album/Song.mp3)"
+--   "Playback is stopped"
+------------------------------------------------------------------------------
+function CB.ParsePlayback(txt)
+  txt = (txt or ""):gsub("^%s+", ""):gsub("%s+$", "")
+  local r = { playback = "unknown", engine = "", app = "", recording = false, recApp = "" }
+  local word = txt:match(" is (%a+)")
+  if word == "active" then r.playback = "playing"
+  elseif word == "paused" then r.playback = "paused"
+  elseif word == "stopped" then r.playback = "stopped" end
+
+  local app = txt:match("App open: ([^,%)]+)")
+  local rec = txt:match("App Recording: ([^,%)]+)")
+  if app then r.app = (app:gsub("%s+$", "")) end
+  if rec then r.recording = true; r.recApp = (rec:gsub("%s+$", "")) end
+
+  if txt:find("(MFE)", 1, true) then r.engine = "MFE"
+  elseif txt:find("(MAV)", 1, true) then r.engine = "MAV"
+  elseif txt:find("(Mpv)", 1, true) then r.engine = "Mpv"
+  elseif txt:find("playing: ", 1, true) then r.engine = "music"
+  elseif r.app ~= "" then r.engine = "app" end
+
+  if r.app ~= "" then r.playback = "app" end
+  return r
+end
+
+function CB.ApplyStatus(r)
+  local prev = { playback = S.playback, app = S.app, recording = S.recording }
+  S.playback, S.engine, S.app, S.recording, S.recApp = r.playback, r.engine, r.app, r.recording, r.recApp
+
+  if prev.playback ~= S.playback then
+    setVar("PLAYBACK_STATE", S.playback)
+    if prev.playback ~= "unknown" then
+      if S.playback == "playing" then fire("Playback Started")
+      elseif S.playback == "paused" then fire("Playback Paused")
+      elseif S.playback == "stopped" and (prev.playback == "playing" or prev.playback == "paused") then
+        fire("Playback Stopped")
+      end
+    end
+  end
+  if prev.app ~= S.app then
+    setVar("CURRENT_APP", S.app)
+    if prev.playback ~= "unknown" then
+      if S.app ~= "" then fire("App Opened") else fire("App Closed") end
+    end
+  end
+  if prev.recording ~= S.recording then
+    setVar("RECORDING", S.recording and "1" or "0")
+    setVar("RECORDING_APP", S.recApp)
+    if S.recording then fire("Recording Started") else fire("Recording Stopped") end
+  end
+  CB.RefreshStatusText()
+end
+
+function CB.InPlaybackMode()
+  return S.playback == "playing" or S.playback == "paused" or S.playback == "app"
+end
+
+------------------------------------------------------------------------------
+-- Polling
+------------------------------------------------------------------------------
+local POLL_MS = {
+  ["Off"] = 0,
+  ["Every 2 seconds"] = 2000,
+  ["Every 5 seconds"] = 5000,
+  ["Every 10 seconds"] = 10000,
+  ["Every 30 seconds"] = 30000,
+}
+
+function CB.PollOnce()
+  if pollInFlight then return end
+  pollInFlight = true
+  CB.Post("state.playback", function(ok, body)
+    pollInFlight = false
+    if ok then CB.ApplyStatus(CB.ParsePlayback(body)) end
+  end)
+end
+
+function CB.StartPolling()
+  pollTimer = stopTimer(pollTimer)
+  local ms = POLL_MS[Properties["Status Polling"] or ""] or 5000
+  if ms == 0 then return end
+  if not S.power and ms < 30000 then ms = 30000 end   -- idle rooms poll slowly
+  pollTimer = startTimer(ms, function() CB.PollOnce() end, true)
+end
+
+------------------------------------------------------------------------------
+-- Apps
+------------------------------------------------------------------------------
+-- get.apps:video answers with JSON objects like {"type":"video","name":"Netflix","logofile":"..."}.
+function CB.ParseApps(body)
+  local names, seen = {}, {}
+  for name in (body or ""):gmatch('"name"%s*:%s*"([^"]*)"') do
+    if name:match("^%w+$") and not seen[name] then
+      seen[name] = true
+      names[#names + 1] = name
+    end
+  end
+  table.sort(names, function(a, b) return a:lower() < b:lower() end)
+  return names
+end
+
+function CB.RefreshApps(cb)
+  CB.Post("get.apps:video", function(ok, body)
+    if ok then
+      local list = CB.ParseApps(body)
+      if #list > 0 then
+        S.apps = list
+        if C4.UpdateProperty then C4:UpdateProperty("Installed Apps", table.concat(list, ", ")) end
+      end
+    end
+    if cb then cb(ok) end
+  end)
+end
+
+function CB.LaunchApp(name)
+  name = (name or ""):gsub("%s+", "")
+  if not name:match("^%w+$") then dbg("bad app name", name) return false end
+  return CB.Send("play.app:" .. name, function(ok)
+    if ok then S.app = name; S.playback = "app"; CB.RefreshStatusText() end
+  end)
+end
+
+------------------------------------------------------------------------------
+-- Keys
+------------------------------------------------------------------------------
+function CB.BindingFor(label)
+  local mode = CB.InPlaybackMode() and "Playing" or "Menus"
+  return Properties[mode .. ": " .. label .. " key"] or "No action"
+end
+
+function CB.RunAction(name)
+  local req = ACTIONS[name]
+  if req == nil then dbg("unknown action", name) return false end
+  if req == false then return true end
+  return CB.Send(req)
+end
+
+-- PLAY and PAUSE both send the box's play/pause toggle. When the box says
+-- MythTV is already in the asked-for state, don't toggle it back out.
+function CB.Play()
+  if S.engine ~= "app" and S.engine ~= "" and S.playback == "playing" then return true end
+  if S.playback == "paused" then S.playback = "playing" end
+  return CB.Send("key.play")
+end
+
+function CB.Pause()
+  if S.engine ~= "app" and S.engine ~= "" and S.playback == "paused" then return true end
+  if S.playback == "playing" then S.playback = "paused" end
+  return CB.Send("key.pause")
+end
+
+local function stopHold()
+  if hold then hold.timer = stopTimer(hold.timer) end
+  hold = nil
+end
+
+local function startHold(cmd)
+  stopHold()
+  local req = FIXED_KEYS[cmd]
+  if not req then return end
+  CB.Send(req)
+  local h = { cmd = cmd, req = req, elapsed = 0 }
+  hold = h
+  h.timer = startTimer(HOLD_FIRST_DELAY_MS, function()
+    if hold ~= h then return end
+    h.timer = startTimer(HOLD_REPEAT_MS, function()
+      if hold ~= h then return end
+      h.elapsed = h.elapsed + HOLD_REPEAT_MS
+      if h.elapsed >= HOLD_MAX_MS then stopHold() return end   -- lost STOP_x
+      if CB.QueueLength() == 0 then CB.Send(h.req) end          -- never pile up
+    end, true)
+  end)
+end
+CB.StopHold = stopHold
+function CB.Holding() return hold and hold.cmd or nil end
+
+------------------------------------------------------------------------------
+-- Power
+------------------------------------------------------------------------------
+function CB.PowerOn()
+  local wasOn = S.power
+  S.power = true
+  setVar("POWER_STATE", "1")
+  if not wasOn then fire("Power On") end
+  local mode = Properties["When Selected"] or ""
+  if mode == "Always show home screen" then
+    CB.Send("key.home")
+  elseif mode ~= "Do nothing" then
+    -- Show home unless something is playing (or the box hasn't told us yet).
+    if not CB.InPlaybackMode() then CB.Send("key.home") end
+  end
+  CB.StartPolling()
+  CB.PollOnce()
+end
+
+function CB.PowerOff()
+  local wasOn = S.power
+  S.power = false
+  setVar("POWER_STATE", "0")
+  stopHold()
+  if wasOn then fire("Power Off") end
+  local mode = Properties["When Room Turns Off"] or ""
+  if mode ~= "Leave Chew Box as is" then
+    if S.recording then
+      dbg("room off: recording in progress, leaving playback alone")
+    elseif S.engine == "app" then
+      CB.Send("play.stop")          -- closes the streaming app, back to the menu
+    elseif CB.InPlaybackMode() then
+      CB.Send("key.stop")           -- MythTV / video player stop
+    end
+  end
+  CB.StartPolling()
+end
+
+------------------------------------------------------------------------------
+-- Proxy commands (remote, touchscreen d-pad, transport)
+------------------------------------------------------------------------------
+function CB.HandleProxyCommand(cmd, params)
+  params = params or {}
+  if cmd == "PASSTHROUGH" then cmd = params.PASSTHROUGH_COMMAND or "" end
+  dbg("proxy", cmd)
+
+  if cmd == "ON" then CB.PowerOn() return true end
+  if cmd == "OFF" then CB.PowerOff() return true end
+  if cmd == "PLAY" then return CB.Play() end
+  if cmd == "PAUSE" then return CB.Pause() end
+
+  local base = cmd:match("^START_(.+)$")
+  if base and HOLDABLE[base] then startHold(base) return true end
+  local stopped = cmd:match("^STOP_(.+)$")
+  if stopped and HOLDABLE[stopped] then
+    if hold and hold.cmd == stopped then stopHold() end
+    return true
+  end
+  if base or stopped then
+    -- Ramp start/stop for a key that doesn't repeat: the plain command
+    -- (e.g. RECORD) also arrives, so acting here would press it twice.
+    dbg("ignored ramp", cmd)
+    return false
+  end
+
+  if FIXED_KEYS[cmd] then return CB.Send(FIXED_KEYS[cmd]) end
+  local label = BOUND_KEYS[cmd]
+  if label then return CB.RunAction(CB.BindingFor(label)) end
+
+  dbg("ignored proxy command", cmd)
+  return false
+end
+
+function ReceivedFromProxy(idBinding, strCommand, tParams)
+  if idBinding ~= PROXY_BINDING then return end
+  CB.HandleProxyCommand(strCommand or "", tParams)
+end
+
+------------------------------------------------------------------------------
+-- Composer programming commands and actions
+------------------------------------------------------------------------------
+function CB.HandleCommand(cmd, params)
+  params = params or {}
+  if cmd == "LUA_ACTION" then
+    local a = params.ACTION
+    if a == "TEST_CONNECTION" then
+      CB.Post("sys.svrversion", function(ok, body)
+        local v = (body or ""):gsub("%s+$", "")
+        if ok and C4.UpdateProperty then C4:UpdateProperty("Chew Box API Version", v) end
+        print("[Chew Box] test connection: " .. (ok and ("OK " .. v) or ("FAILED (" .. v .. ")")))
+      end)
+    elseif a == "REFRESH_APPS" then
+      CB.RefreshApps(function(ok) print("[Chew Box] apps: " .. (ok and table.concat(S.apps, ", ") or "refresh failed")) end)
+    elseif a == "PRINT_STATUS" then
+      print(string.format("[Chew Box] url=%s online=%s power=%s playback=%s engine=%s app=%s recording=%s queue=%d",
+        tostring(CB.BaseURL()), tostring(S.online), tostring(S.power), S.playback, S.engine, S.app,
+        tostring(S.recording), CB.QueueLength()))
+    end
+    return true
+  end
+  if cmd == "Launch App" then return CB.LaunchApp(params["App"]) end
+  if cmd == "Play Library Item" then
+    local id = tostring(params["Item ID"] or ""):gsub("%s+", "")
+    if not id:match("^%d+$") then dbg("bad item id", id) return false end
+    return CB.Send("play.movies:" .. id)
+  end
+  if cmd == "Run Action" then return CB.RunAction(params["Action"]) end
+  if cmd == "Go Home" then return CB.Send("key.home") end
+  if cmd == "Stop Playback" then return CB.Send("play.stop") end
+  if cmd == "Stream Record" then return CB.RunAction("Stream Record") end
+  if cmd == "Restart MythTV Frontend" then return CB.Send("sys.restart.MFE") end
+  dbg("unknown command", cmd)
+  return false
+end
+
+function ExecuteCommand(strCommand, tParams)
+  CB.HandleCommand(strCommand, tParams)
+end
+
+function GetCommandParamList(commandName, paramName)
+  if commandName == "Launch App" and paramName == "App" then
+    if #S.apps == 0 then CB.RefreshApps() end
+    return S.apps
+  end
+  return {}
+end
+
+------------------------------------------------------------------------------
+-- Properties and lifecycle
+------------------------------------------------------------------------------
+function OnPropertyChanged(strProperty)
+  local v = Properties[strProperty]
+  if strProperty == "Debug" then
+    debugTimer = stopTimer(debugTimer)
+    if v ~= "Off" then
+      debugTimer = startTimer(DEBUG_AUTO_OFF_MS, function()
+        if C4.UpdateProperty then C4:UpdateProperty("Debug", "Off") end
+        Properties["Debug"] = "Off"
+      end)
+    end
+  elseif strProperty == "IP Address" or strProperty == "API Port" then
+    S.online, S.failures = nil, 0
+    if CB.BaseURL() then
+      CB.SetStatus("Connecting to " .. CB.BaseURL())
+      CB.PollOnce()
+      CB.RefreshApps()
+    else
+      CB.SetStatus("Set the IP Address property")
+    end
+  elseif strProperty == "Status Polling" then
+    CB.StartPolling()
+  end
+end
+
+function OnNetworkBindingChanged(idBinding, bIsBound)
+  if idBinding == NET_BINDING then OnPropertyChanged("IP Address") end
+end
+
+function OnDriverInit()
+  if C4.AddVariable then
+    C4:AddVariable("POWER_STATE", "0", "BOOL")
+    C4:AddVariable("ONLINE", "0", "BOOL")
+    C4:AddVariable("PLAYBACK_STATE", "unknown", "STRING")
+    C4:AddVariable("CURRENT_APP", "", "STRING")
+    C4:AddVariable("RECORDING", "0", "BOOL")
+    C4:AddVariable("RECORDING_APP", "", "STRING")
+  end
+end
+
+function OnDriverLateInit()
+  if C4.UpdateProperty then C4:UpdateProperty("Driver Version", DRIVER_VERSION) end
+  for name in pairs(Properties) do
+    if name == "Debug" or name == "Status Polling" then OnPropertyChanged(name) end
+  end
+  if CB.BaseURL() then
+    CB.SetStatus("Connecting to " .. CB.BaseURL())
+    CB.Post("sys.svrversion", function(ok, body)
+      local v = (body or ""):gsub("%s+$", "")
+      if ok and C4.UpdateProperty then C4:UpdateProperty("Chew Box API Version", v) end
+    end)
+    CB.PollOnce()
+    CB.RefreshApps()
+  else
+    CB.SetStatus("Set the IP Address property")
+  end
+  CB.StartPolling()
+end
+
+function OnDriverDestroyed()
+  pollTimer = stopTimer(pollTimer)
+  debugTimer = stopTimer(debugTimer)
+  stopHold()
+end

@@ -53,8 +53,8 @@ elif command -v wpctl >/dev/null 2>&1; then wpctl status 2>/dev/null | head -30
 else echo "(no pactl/wpctl)"; fi
 
 line ":6555 API SERVER — threading + how it's launched"
-grep -nE 'ThreadingHTTPServer|HTTPServer\(' /opt/System/bin/SimpleHTTPServerMMS.py 2>/dev/null | head
-echo "(plain HTTPServer = single-threaded -> requests serialize)"
+grep -nE 'ThreadingHTTPServer|HTTPServer\(|Thread\(|range\(' /opt/System/bin/SimpleHTTPServerMMS.py 2>/dev/null | head
+echo "(expect 20 listener threads sharing one socket = requests run in parallel)"
 
 line "EPISODE-BROWSER SPEEDUP CHECK: can the list query return season/episode?"
 grep -nE 'season|episode|subtitle|fieldlist|SELECT|select ' /opt/System/bin/vm-export-json.sh 2>/dev/null | grep -iE 'season|episode|subtitle|fieldlist' | head

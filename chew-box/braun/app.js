@@ -63,7 +63,7 @@ function tickClock() {
 
 /* ---------- small util helpers ---------- */
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
-// bounded-concurrency map (the :6555 server is single-threaded)
+// bounded-concurrency map (the :6555 server has 20 worker threads; don't flood it)
 function mapPool(items, worker, concurrency = 6) {
   return new Promise((resolve) => {
     const results = new Array(items.length);
@@ -454,6 +454,11 @@ function move(dir) {
 function activate() { const el = FOCUSABLES[curIdx]; if (el) doAction(el); }
 
 document.addEventListener('keydown', (e) => {
+  // The box turns remote buttons into Chrome shortcuts (Play = ctrl+p, Record =
+  // ctrl+r, Guide = ctrl+g ...). On this page they would print, reload, etc.
+  if ((e.ctrlKey || e.metaKey) && !['c','v','x','z'].includes(e.key.toLowerCase())) {
+    e.preventDefault(); return;
+  }
   if (document.activeElement && document.activeElement.tagName === 'INPUT') {
     if (e.key === 'Escape') { document.activeElement.blur(); e.preventDefault(); }
     return;
@@ -469,6 +474,11 @@ document.addEventListener('keydown', (e) => {
     case 'ArrowUp':    move('up');    e.preventDefault(); break;
     case 'ArrowDown':  move('down');  e.preventDefault(); break;
     case 'Enter': case ' ': activate(); e.preventDefault(); break;
+    case 'm': case 'M': {   // remote Menu key: jump to the sidebar
+      const el = document.querySelector('.mi.on') || document.querySelector('.mi');
+      const i = FOCUSABLES.indexOf(el); if (i >= 0) { curIdx = i; paintFocus(); }
+      e.preventDefault(); break;
+    }
     case 'Escape': case 'Backspace':
       if (ARRANGE) { toggleArrange(false); }
       else if (!document.getElementById('epover').hidden) { closeEpisodes(); }

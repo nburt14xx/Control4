@@ -36,5 +36,6 @@ Then reload the kiosk (or `wmctrl -a "Modulus"`). The UI is served at
   PulseAudio.
 - GPU ("Mx1") has **no hardware HEVC/VP9/AV1 decode** — the box is a 1080p
   H.264 machine; true 4K is out of scope for this hardware.
-- `:6555` server (`SimpleHTTPServerMMS.py`) is **single-threaded** — requests
-  serialize; keep client request counts low.
+- `:6555` server (`SimpleHTTPServerMMS.py`) runs **20 worker threads** on one
+  socket, so requests run in parallel; most cost is the shell script each
+  request starts, so still keep client request counts low.

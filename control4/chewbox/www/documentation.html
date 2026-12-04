@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Chew Box</title>
+<style>
+body{font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#222;max-width:820px;margin:16px}
+h1{font-size:20px;margin:0 0 4px}h2{font-size:15px;margin:18px 0 6px;border-bottom:1px solid #ddd}
+table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:3px 8px;text-align:left;vertical-align:top}
+code{background:#f3f3f3;padding:0 3px}
+</style></head><body>
+<h1>Chew Box</h1>
+<p>Control4 driver for the Chew Box (a Modulus M2 running the Chew Box on-screen UI). The box draws its own
+menus on the TV; this driver sends it remote keys and reports what it is doing.</p>
+
+<h2>Setup</h2>
+<ol>
+<li>Add the driver, then connect <b>Video - HDMI Out</b> and <b>Audio - HDMI Out</b> to the TV/receiver inputs the box uses.</li>
+<li>Type the box's IP address in <b>IP Address</b> (give the box a DHCP reservation). Leave <b>API Port</b> at 6555.</li>
+<li>Actions tab: <b>Test Connection</b> should print <code>OK</code> and fill <b>Chew Box API Version</b>.</li>
+<li>Actions tab: <b>Refresh App List</b> fills <b>Installed Apps</b> and the app list for the <b>Launch App</b> command.</li>
+</ol>
+
+<h2>Remote and touchscreen</h2>
+<table>
+<tr><th>Button</th><th>Sends</th></tr>
+<tr><td>Arrows, OK, Back/Cancel, Menu</td><td>Same key on the box (works in the Chew Box UI, streaming apps and MythTV). Holding an arrow on a touchscreen repeats it.</td></tr>
+<tr><td>Play, Pause</td><td>Play/pause. In MythTV the driver skips a Play that would pause (the box only has a toggle).</td></tr>
+<tr><td>Stop</td><td>Stop (MythTV / video player)</td></tr>
+<tr><td>Skip Fwd / Rev</td><td>Skip ahead / back (commercial skip in MythTV)</td></tr>
+<tr><td>Scan Fwd / Rev</td><td>Right / Left (seek in streaming apps)</td></tr>
+<tr><td>Page Up / Down, digits</td><td>Same key</td></tr>
+<tr><td>Record, Guide, Info, *, #, Red, Green, Yellow, Blue, Channel Up/Down, DVR</td>
+<td>Whatever its <b>Playing: … key</b> or <b>Menus: … key</b> property says. "Playing" applies while a streaming app is open or a video plays; "Menus" otherwise.</td></tr>
+</table>
+<p><b>Record</b> defaults to <i>Stream Record</i> (starts or stops recording what's on screen). Change it in the
+<b>Playing: Record key</b> / <b>Menus: Record key</b> properties.</p>
+
+<h2>Power</h2>
+<p><b>When Selected</b>: what happens when the room selects Chew Box. Default shows the Chew Box home screen
+unless something is already playing.<br>
+<b>When Room Turns Off</b>: default closes the streaming app (or stops MythTV playback). It never stops
+anything while a stream recording is running.</p>
+
+<h2>Programming</h2>
+<p><b>Commands</b>: Launch App, Play Library Item (by library id), Run Action (any key action), Go Home,
+Stop Playback, Stream Record, Restart MythTV Frontend.</p>
+<p><b>Events</b>: Power On/Off, Playback Started/Paused/Stopped, App Opened/Closed, Recording Started/Stopped,
+Chew Box Online/Offline. Good for lighting scenes, e.g. dim on <i>App Opened</i>.</p>
+<p><b>Variables</b>: POWER_STATE, ONLINE, PLAYBACK_STATE (playing, paused, stopped, app, unknown),
+CURRENT_APP, RECORDING, RECORDING_APP.</p>
+
+<h2>Status polling</h2>
+<p>The driver asks the box what it's doing every 5 seconds by default (every 30 seconds while the room is off).
+Set <b>Status Polling</b> to Off to stop; events and variables then stop updating.</p>
+
+<h2>Not yet in this version</h2>
+<ul>
+<li>Browsing, search, recently played and cover art on touchscreens (the TV UI has these).</li>
+<li>One-button Record from Control4 (Record currently sends the box's Stream Record key).</li>
+<li>Now-playing thumbnail.</li>
+</ul>
+
+<p>Driver version 1.0.0</p>
+</body></html>
