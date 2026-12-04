@@ -170,6 +170,9 @@ check "rec details" "$(echo "$out" | grep '^rec=' | tr '\n' ';')" "rec=Netflix:0
 out=$(bash "$CTL" status);           check "status names recordings" "$(kv "$out" recording)" "Netflix:0,Hulu:1"
 : >"$T/ps"
 out=$(bash "$CTL" status);           check "status: nothing recording" "$(echo "$out" | grep -c '^recording=$')" 1
+# the investigation asks "rec" read-only: no settings folder is made
+out=$(CHEWBOX_READONLY=1 CHEWBOX_STATE="$T/nostate" bash "$CTL" rec)
+check "read-only rec makes nothing" "$(kv "$out" recording)|$([ -e "$T/nostate" ] && echo made)" "|"
 
 # ---- an open app window, which the box's status line stops reporting once its music player has played
 check "rec: no app open" "$(kv "$(bash "$CTL" rec)" appopen)" 0

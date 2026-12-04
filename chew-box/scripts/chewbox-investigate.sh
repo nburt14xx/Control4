@@ -9,9 +9,11 @@
 #
 #   bash chewbox-investigate.sh            # box idle (do this first)
 #   bash chewbox-investigate.sh movie      # while a library movie is playing
+#   bash chewbox-investigate.sh browser    # while the box's web browser is open
 #   bash chewbox-investigate.sh app        # while Netflix (or any app) is open and playing
 #   bash chewbox-investigate.sh recording  # while a stream recording is running
 #   bash chewbox-investigate.sh after      # a minute after that recording has ended
+#   bash chewbox-investigate.sh mpv        # while that new recording plays from the library
 #   bash chewbox-investigate.sh tvoff      # TV and receiver switched off for a minute
 # Any other lowercase word works as a label; each label writes its own file.
 #
@@ -29,6 +31,8 @@ sql(){ timeout 25 Mysql -f -to 15 -N "$1" 2>&1 | head -"${2:-12}"; }
 light(){ timeout 20 nice ionice -c3 "$@"; }   # disk reads that must not disturb a running recording
 # the helper: version 1.4.0 and later live in ~/chewbox/bin, older ones in ~/bin
 CTLX=""; for c in /home/mythtv/chewbox/bin/chewbox-ctl.sh /home/mythtv/bin/chewbox-ctl.sh; do [ -f "$c" ] && { CTLX=$c; break; }; done
+# the helper that came with this script (in the unpacked bundle): asked read-only what it sees
+CTLNEW="$HERE/chewbox-ctl.sh"
 
 {
 echo "Chew Box investigation: $LABEL   $(date)"
@@ -43,6 +47,16 @@ echo "--- window in front ---"
 xdotool getactivewindow getwindowname 2>/dev/null
 echo "--- players and recorders running ---"
 ps -eo user:10,pid,etimes,args 2>/dev/null | grep -E 'mythfrontend|mythavtest|[m]pv |gsr-record|gpu-screen-recorder|gsr-monitor|simplescreenrecorder|modbrowser|chrome.*user-data-dir|mkvfix|mkvmerge|mkclean|mkvpropedit' | grep -v -e grep -e 'type=' | cut -c1-420
+echo "--- app windows by process name (count, name; 1.4.0 counts any process naming /tmp/chrome.* as an open app) ---"
+ps -eo args= 2>/dev/null | grep -o '/tmp/chrome\.[^ ]*' | sort | uniq -c
+echo "--- library playback: movie-play, the box's players, the spoken title (1.4.0's Stop reads these) ---"
+ps -eo etimes=,user:10,args= 2>/dev/null | grep -E 'movie-play|/usr/bin/mpv|mythavtest|/xres |speakit|mkvfix' | grep -v -e grep -e 'type=' | cut -c1-260 | head -12
+echo "--- what the 1.4.0 helper reads from these (its 'rec' answer; it only reads the process list) ---"
+[ -f "$CTLNEW" ] && CHEWBOX_READONLY=1 timeout 15 bash "$CTLNEW" rec 2>&1 | head -12
+echo "--- MythTV: where it is (1.4.0's keep-alive loop only acts while this says mainmenu) ---"
+echo "location: $(timeout 4 MFElocation 2>/dev/null | tr -d '\n' | cut -c1-80)"
+echo "--- MythTV music: last decoder line in its log (after 'Stopping decoder' the box calls every stopped state '(MFE)', an open app's too) ---"
+light strings /.t/mythfrontend.log 2>/dev/null | grep -E 'decoder handler is ready|DecoderHandler: Stopping decoder' | tail -1 | sed -E 's#(decoding ).*#\1<file>#' | cut -c1-160
 echo "--- recorder state files ---"
 ls -la /tmp/.srecvars.* /tmp/gsr* /tmp/apps 2>/dev/null | head -20
 echo "--- what the recorder wrote about each open app / recording ---"
@@ -166,6 +180,9 @@ systemctl list-timers --no-pager 2>/dev/null | head -8
 crontab -l 2>/dev/null | grep -v '^#' | head -10
 
 line "7. LIBRARY, RESUME POINTS (Continue / Start over)"
+echo "--- the box's other player (movie-play hands it files MythTV can't index, e.g. a recording that ended on its timer) ---"
+echo "Mpv: $(type -P Mpv 2>/dev/null)   mpv: $(type -P mpv 2>/dev/null)   $(grep -hE '^(speech|speechlvl)=' /home/mythtv/.scripts.cfg 2>/dev/null | tr '\n' ' ')"
+MPVW=$(type -P Mpv 2>/dev/null); [ -f "$MPVW" ] && { file "$MPVW" 2>/dev/null | cut -c1-140; grep -nE '/usr/bin/mpv|^ *exec ' "$MPVW" 2>/dev/null | head -6 | cut -c1-200; }
 echo "videos: $(sql 'select count(*) from videometadata' 1)   bookmarkdb rows: $(sql 'select count(*) from bookmarkdb' 1)   filemarkup bookmarks: $(sql "select count(*) from filemarkup where type='2'" 1)"
 echo "--- bookmarkdb columns ---";  sql "show columns from bookmarkdb" 8
 echo "--- filemarkup columns ---";  sql "show columns from filemarkup" 8

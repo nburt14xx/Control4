@@ -9,7 +9,8 @@
 #
 #   chewbox-ctl.sh status                  key=value lines (see print_status); also puts a saved
 #                                          upscaler back and clears a stale screen-mode lock, unless
-#                                          CHEWBOX_READONLY=1 is set (chewbox-investigate.sh does)
+#                                          CHEWBOX_READONLY=1 is set (chewbox-investigate.sh does; it
+#                                          also runs "rec" that way, which only reads the process list)
 #   chewbox-ctl.sh upscale on|off|toggle   MythTV playback upscaler: bicubic (on) / box default (off)
 #   chewbox-ctl.sh perf on|off|toggle      CPU governor: performance (on) / what it was before (off)
 #   chewbox-ctl.sh thumbs                  build small poster copies in the background
@@ -43,7 +44,7 @@ MAINMENU=${CHEWBOX_MAINMENU:-/opt/System/bin/mainmenu.sh}
 XLOCKDIR=${CHEWBOX_XLOCKDIR:-/tmp}
 HERE=$(dirname "$(readlink -f "$0")")
 LAUNCH=${CHEWBOX_LAUNCH:-$HERE/braun-launch.sh}
-mkdir -p "$STATE" 2>/dev/null
+[ -n "${CHEWBOX_READONLY:-}" ] || mkdir -p "$STATE" 2>/dev/null
 
 saved() { cat "$STATE/$1" 2>/dev/null || echo off; }
 save()  { echo "$2" >"$STATE/$1" 2>/dev/null; }
@@ -506,6 +507,6 @@ case "$1 $2" in
     thumbs_start
     print_status ;;
   *)
-    echo "usage: $(basename "$0") status | upscale on|off|toggle | perf on|off|toggle | thumbs | library | startover <id> | play <id> | open <id> | front | mythtv | rec | boot | watch" >&2
+    echo "usage: $(basename "$0") status | upscale on|off|toggle | perf on|off|toggle | thumbs | library | startover <id> | play <id> | open <id> | front | mythtv | rec | stop | boot | watch" >&2
     exit 2 ;;
 esac

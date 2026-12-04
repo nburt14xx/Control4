@@ -34,6 +34,9 @@ mkdir -p ~/chewbox-pkg && tar xzf ~/chewbox-bundle.tgz -C ~/chewbox-pkg
 
 ## Stage 1. Investigate (read-only)
 
+The same steps as a paste sheet, PC and box commands in order:
+[`CHEW-BOX-INVESTIGATE-TONIGHT.md`](CHEW-BOX-INVESTIGATE-TONIGHT.md).
+
 The script only reads (files, process and window lists, database look-ups,
 the status request). It writes one text file per run in the home folder.
 
@@ -45,11 +48,17 @@ the status request). It writes one text file per run in the home folder.
    ```bash
    bash ~/chewbox-pkg/bin/chewbox-investigate.sh movie
    ```
-3. Stop it. Open Netflix, play something for 30 s:
+3. Stop it. Open the box's web browser (the home screen's Web button, or
+   the box's own menu), wait 10 s:
+   ```bash
+   bash ~/chewbox-pkg/bin/chewbox-investigate.sh browser
+   ```
+   Press Home to close it.
+4. Open Netflix, play something for 30 s:
    ```bash
    bash ~/chewbox-pkg/bin/chewbox-investigate.sh app
    ```
-4. With that still playing (with sound, TV on), press Record on the box's
+5. With that still playing (with sound, TV on), press Record on the box's
    remote. The box starts listening for Record only 8-10 s after an app
    opens, and ignores it while the app makes no sound. Then answer the box's prompts:
    - "Click OK to start recording Netflix": press **Edit**, never OK. OK
@@ -74,14 +83,20 @@ the status request). It writes one text file per run in the home folder.
    bash ~/chewbox-pkg/bin/chewbox-investigate.sh after
    ```
    (a new label, so the first idle file is kept for comparison.)
-5. Close the app (Home): the room's sound comes back. Turn the TV and receiver off
-   with their own remotes, wait 1 minute, then:
+6. Close the app (Home): the room's sound comes back. Play the recording you
+   just made (home screen library, or the box's own video list) and let it
+   play 30 s:
+   ```bash
+   bash ~/chewbox-pkg/bin/chewbox-investigate.sh mpv
+   ```
+   Then stop it with the box's own remote and note whether it stops.
+7. Turn the TV and receiver off with their own remotes, wait 1 minute, then:
    ```bash
    bash ~/chewbox-pkg/bin/chewbox-investigate.sh tvoff
    ```
    Turn them back on.
 
-Send back the six `~/chewbox-investigation-*.txt` files (from the PC:
+Send back the eight `~/chewbox-investigation-*.txt` files (from the PC:
 `pscp mythtv@192.168.1.72:chewbox-investigation-*.txt .`).
 
 **What these answer**
@@ -92,6 +107,10 @@ Send back the six `~/chewbox-investigation-*.txt` files (from the PC:
 | Which recorder the box uses, its quality setting, what a finished recording contains | 5 |
 | What one recording costs in load (sets how many can run at once) | 1, `recording` run |
 | Exact status lines while idle / movie / app / recording, and the recorder's process line (the driver and helper read these) | 1 |
+| App windows by process name, and what the 1.4.0 helper sees (`rec`: `recording=`, `altplay=`, `appopen=`) | 1, every run |
+| The web browser: its window, status line and process name | 1, `browser` run |
+| Which player plays a recording that ended on its timer, the status line then, the box's Mpv wrapper | 1, 7, `mpv` run |
+| Where MythTV is (`mainmenu` when idle?) and whether its music player has changed the status lines | 1 |
 | Is the Home-button hook in place, what it changed, can a box update bring the stock file back | 2 |
 | Old copies of our scripts in `~/bin`, keep-alive loop, home screen profile | 3 |
 | Do the app tile names find their launchers (Disney+, Paramount+ ...) | 4 |
@@ -110,7 +129,7 @@ the real box. Treat the current bundle and driver as a first draft: the
 investigation results will almost certainly mean edits, and the build
 installed in stage 2 is the revised one, not today's.
 
-1. I go through the six files against the list below and say what matched
+1. I go through the eight files against the list below and say what matched
    and what didn't.
 2. Code is corrected, tests updated, a new bundle and driver are built.
 3. Anything new the results turn up (things worth adding, not just fixing)
@@ -124,6 +143,9 @@ installed in stage 2 is the revised one, not today's.
 |---|---|
 | Status lines look like "Video Playback is active (App open: Netflix:0)" and "Video Playback is stopped (App open: Netflix:0, App Recording: Netflix:0)" | Different wording in the movie / app / recording runs |
 | A running recording shows as a process `timeout 5m /tmp/gsr-record.Netflix0 ... -o <file>` | Section 1 "players and recorders running" in the `recording` run |
+| An open app (and the web browser) runs as `/tmp/chrome.<App><n>` processes | Section 1 "app windows by process name" in the `browser` and `app` runs |
+| A recording that ended on its timer plays in Mpv (`/usr/bin/mpv`, started by `movie-play`), the box may call that stopped, and the helper answers `altplay=1` | Section 1 in the `mpv` run (status line, process lines, the helper's answer) |
+| MythTV answers `mainmenu` when nothing is open (the keep-alive loop waits for it) | Section 1 "location" in the idle run |
 | App tiles launch by file-name stem (Disney, Paramount ...) | Section 4 shows a name finding no launcher, or the wrong one |
 | Resume points: `bookmarkdb` + `filemarkup`, frame count / frame rate, the box resumes 240 frames early | Section 7 shows other columns, units or file-name forms |
 | `~/bin` is a link to the box's `/opt/System/bin` | Section 3 |
