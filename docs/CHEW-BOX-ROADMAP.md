@@ -75,7 +75,11 @@ Braun is a good beta but needs real polish. Keep the Dieter Rams look (neutral p
 
 ## 4. CONTROL4 DRIVER — new Chew Box driver
 
-Build a **new Control4 driver** modeled on `shield-bridge` (and the existing `control4/roku_bridge` driver as the C4 template — it already has d-pad/apps/continue/search nav icons). Goals:
+Build a **new Control4 driver from scratch.** The existing `control4/roku_bridge` and `control4/shield_bridge` drivers are **buggy** — treat them (and a **Kaleidescape** driver) as **references only, not a base to copy or fork.** Study what worked / what broke, then build clean against the Chew Box `:6555` API.
+
+> **Need from user:** a Kaleidescape Control4 driver to study (`.c4z` — it's just a zip). It's not in the repo and isn't publicly downloadable, so drop the file somewhere I can read it (or on the box). I'll extract and review its nav/search/now-playing patterns as a reference.
+
+Goals:
 
 - [ ] **Search** shows/movies/anything and **launch** it — from the Control4 UI *or* the on-screen UI.
 - [ ] **Live thumbnail** of what's currently playing, shown in Control4 (shield-bridge has `NowPlaying.kt` / `ArtCache.kt` as reference for this pattern).
