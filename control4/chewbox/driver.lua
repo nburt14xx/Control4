@@ -17,7 +17,7 @@
   its property, or ACTIONS["Stream Record"] here.
 ]]
 
-DRIVER_VERSION = "1.1.0"
+DRIVER_VERSION = "1.2.0"
 
 local PROXY_BINDING = 5002
 local NET_BINDING = 6001
@@ -613,6 +613,9 @@ function CB.HandleProxyCommand(cmd, params)
   if cmd == "OFF" then CB.PowerOff() return true end
   if cmd == "PLAY" then return CB.Play() end
   if cmd == "PAUSE" then return CB.Pause() end
+  -- Streaming apps have no "stop": the transport's Stop button pauses there.
+  -- (MythTV and the video player still get a real stop.)
+  if cmd == "STOP" and S.engine == "app" then return CB.Send("key.pause") end
 
   local base = cmd:match("^START_(.+)$")
   if base and HOLDABLE[base] then startHold(base) return true end

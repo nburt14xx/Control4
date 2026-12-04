@@ -15,13 +15,29 @@ Custom experience for the Modulus M2 media server ("Chew Box"). See
     MythFrontend, and runs `chewbox-ctl.sh boot`.
   - `chewbox-ctl.sh` — settings helper used by the UI's Settings tab and the
     Control4 driver: upscaler on/off, performance mode on/off, poster
-    thumbnails, one-call library export. Every change is reversible.
+    thumbnails, one-call library export (with resume points from the box's
+    bookmarks), and "start over" (clears an item's bookmark, then plays it).
+    Every setting change is reversible.
   - `install.sh` — installs the UI and scripts (touches only `~/braun`,
     `~/bin` and the `/.t/htsrv/braun` link; keeps `~/braun.prev`).
   - `diagnostics.sh` — read-only; gathers display/GPU/codec/recording/audio/
     server facts. Run on the box, paste output back.
 - `build-bundle.sh` — builds `dist/chewbox-bundle.tgz` (UI + scripts + installer).
 - `test/test_ctl.sh` — tests `chewbox-ctl.sh` against a fake database.
+- `test/ui/` — `mock.js` (fake box API) and `run.js` (Playwright: drives the UI
+  with arrow keys / OK / Back like the remote).
+
+## What the UI does (1.2.0)
+
+- **Home**: apps (arrange with the D-pad), Continue Watching with progress
+  bars, in-progress titles first; OK resumes where you left off.
+- **Movies / Recordings**: poster wall. OK opens a sheet: Continue (from the
+  saved time, or the next episode), Start over, Episodes, Add to playlist.
+- **Playlists**: Recordings → Playlists chip. Presets (Christmas, Halloween…)
+  or a typed name; reorder, remove, rename, delete; Play all with "Up next".
+  Saved in the kiosk's browser profile (`~/.config/braun-kiosk`).
+- **Search**: on-screen keyboard; apps, titles, episode names.
+- **Settings**: upscaler, performance mode, reduce motion, library reload.
 
 ## Install / update on the box
 

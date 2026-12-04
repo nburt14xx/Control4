@@ -25,7 +25,7 @@ echo "--- Chew Box settings helper:"
 "$BIN/chewbox-ctl.sh" thumbs >/dev/null && echo "poster thumbnails: building in the background"
 
 # reload the home screen if it's running
-if pgrep -f "user-data-dir=/tmp/braun-kiosk" >/dev/null; then
+if pgrep -f "user-data-dir=.*braun-kiosk" >/dev/null; then
   DISPLAY=:0 wmctrl -a "Modulus" 2>/dev/null && DISPLAY=:0 xdotool key F5 2>/dev/null || true
 fi
 echo "Installed. Reboot once (sudo reboot) so the new launcher speed flags take effect."

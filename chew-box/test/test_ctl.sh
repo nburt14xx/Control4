@@ -23,7 +23,9 @@ case "$q" in
   *"profileid="*)
     v=$(echo "$q" | sed -n "s/.*set data='\([a-z0-9]*\)'.*/\1/p"); id=${q##*profileid=}
     sed -i "s/^$id [a-z0-9]*$/$id $v/" "$db" ;;
-  *videometadata*) cat "$FAKEDB/vm" ;;
+  *bookmarkdb*) [ -e "$FAKEDB/nobm" ] || cat "$FAKEDB/vm" ;;
+  *"select hash from videometadata where intid="*) echo "abc123hash" ;;
+  *videometadata*) sed 's/\x1f[^\x1f]*$/\x1f/' "$FAKEDB/vm" ;;
 esac
 EOF
 chmod +x "$T/bin/Mysql"
@@ -63,12 +65,27 @@ check "previous governor back" "$(cat "$T/cpu/cpu1/cpufreq/scaling_governor")" s
 rm -rf "$T/cpu"
 out=$(bash "$CTL" status);           check "no cpufreq" "$(kv "$out" perf)" n/a
 
-# ---- library JSON
-printf '12\x1fThe Bear\x1fSystem\x1f1\x1f1\x1f2023\x1fbear.jpg\x1fbearfan.jpg\n' >"$T/vm"
-printf '11\x1fHow High\x1f\x1f0\x1f0\x1f2001\x1fNo Cover\x1f\n' >>"$T/vm"
+# ---- library JSON (10 fields: ..., length, bookmark data "mark@@@...@@@fps")
+printf '12\x1fThe Bear\x1fSystem\x1f1\x1f1\x1f2023\x1fbear.jpg\x1fbearfan.jpg\x1f30\x1f27000@@@a@@@b@@@f.mkv@@@c@@@d@@@29.97\n' >"$T/vm"
+printf '11\x1fHow High\x1f\x1f0\x1f0\x1f2001\x1fNo Cover\x1f\x1f93\x1f\n' >>"$T/vm"
 printf 'garbage line\n' >>"$T/vm"
+pyq='import json,sys; d=json.load(sys.stdin); a,b=d["items"]; print(len(d["items"]), a["season"], a["subtitle"], a["length"], a["resume"], repr(b["coverfile"]), b["resume"], d["full"])'
 out=$(bash "$CTL" library)
-check "library json" "$(echo "$out" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(len(d["items"]), d["items"][0]["season"], d["items"][0]["subtitle"], repr(d["items"][1]["coverfile"]), d["full"])')" "2 1 System '' True"
+check "library json" "$(echo "$out" | python3 -c "$pyq")" "2 1 System 30 900 '' 0 True"
+touch "$T/nobm"
+out=$(bash "$CTL" library)
+check "library without bookmark table" "$(echo "$out" | python3 -c "$pyq")" "2 1 System 30 0 '' 0 True"
+rm -f "$T/nobm"
+
+# ---- start over: clears the bookmark by hash, then plays
+printf '#!/bin/bash\necho "$@" >>"$FAKEDB/bm.log"\n' >"$T/bin/bookmark-manage.sh"
+printf '#!/bin/bash\necho "$@" >>"$FAKEDB/play.log"\n' >"$T/bin/movie-play"
+chmod +x "$T/bin/bookmark-manage.sh" "$T/bin/movie-play"
+out=$(bash "$CTL" startover 1280); sleep 0.3
+check "startover answer" "$out" "startover=1280"
+check "bookmark cleared" "$(cat "$T/bm.log")" "-c abc123hash"
+check "played" "$(cat "$T/play.log")" "-i 1280"
+bash "$CTL" startover "12; reboot" >/dev/null 2>&1; check "startover refuses junk" "$?" 2
 
 # ---- thumbnails (only if ffmpeg exists here)
 if command -v ffmpeg >/dev/null 2>&1; then

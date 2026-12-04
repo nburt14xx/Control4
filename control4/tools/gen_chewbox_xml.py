@@ -16,7 +16,7 @@ from xml.sax.saxutils import escape
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(os.path.dirname(HERE), "chewbox", "driver.xml")
 NAME = "chewbox"            # folder name == .c4z name == controller://driver/<NAME>/
-VERSION = 1
+VERSION = 3   # integer Composer compares on "Update Driver": bump with every release (1.2.0 = 3)
 
 # Everything a configurable key can do. "No action" first.
 ACTIONS = [

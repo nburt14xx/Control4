@@ -36,9 +36,10 @@ We made Braun the real home screen (autostart on boot + Home button → Braun, b
    ```
    It prints the settings status (upscale/perf should read `on`/`off`, not `n/a`) and reloads the home screen. Previous UI is kept in `~/braun.prev`.
 4. `sudo reboot` and confirm the box settles on Braun on its own (this also picks up the new Chrome speed flags).
-5. **Try the new Settings tab** (Menu → Settings): turn **Upscaler** on, play a DVD rip or 720p recording, compare with it off. Try **Performance mode** (if it says it needs permission, tell me — the fix is a one-line sudo rule). About should show *Settings helper 1.1.0* and *Library … box (fast)*.
-6. **Run the quality diagnostics** (read-only) — `chew-box/scripts/diagnostics.sh`; paste the output back so we confirm capture resolution/audio and tune anything recoverable.
-7. **Install the Chew Box Control4 driver** — `dist/chewbox.c4z` (built by CI too). In Composer Pro: Driver → Add or Update Driver → pick the file, add **Chew Box** to the room, connect **Video - HDMI Out** / **Audio - HDMI Out** to the TV/AVR inputs, type `192.168.1.72` in **IP Address**, then Actions → **Test Connection** (should print OK + version) and **Refresh App List**. Then try on the real remote/touchscreen: arrows, OK, Back, Menu, Play/Pause, Record, colored buttons, and select/turn off the room. Note anything that does nothing — the hardware-check list is in section 4.
+5. **Try the new Settings tab** (Menu → Settings): turn **Upscaler** on, play a DVD rip or 720p recording, compare with it off. Try **Performance mode** (if it says it needs permission, tell me — the fix is a one-line sudo rule). About should show *Settings helper 1.2.0* and *Library … box (fast)*.
+6. **Try the 1.2.0 features:** a poster → **Continue from …** (does it resume at that time?) and **Start over**; Menu → **Search** / **Movies**; add a few titles to a **Christmas** playlist and **Play all** (Up next should appear when each ends). The kiosk profile moved from `/tmp` to `~/.config/braun-kiosk` so it survives reboots: if the app order looks reset after the first boot, re-arrange it once (it sticks from then on).
+7. **Run the quality diagnostics** (read-only) — `chew-box/scripts/diagnostics.sh`; paste the output back so we confirm capture resolution/audio and tune anything recoverable.
+8. **Install the Chew Box Control4 driver** — `dist/chewbox.c4z` (built by CI too). In Composer Pro: Driver → Add or Update Driver → pick the file, add **Chew Box** to the room, connect **Video - HDMI Out** / **Audio - HDMI Out** to the TV/AVR inputs, type `192.168.1.72` in **IP Address**, then Actions → **Test Connection** (should print OK + version) and **Refresh App List**. Then try on the real remote/touchscreen: arrows, OK, Back, Menu, Play/Pause, Stop (■ should pause inside Netflix etc.), Record, colored buttons, and select/turn off the room. Note anything that does nothing — the hardware-check list is in section 4.
 
 **Rollback (if ever needed):**
 ```
@@ -52,10 +53,10 @@ sudo cp /home/mythtv/braun/mainmenu.sh.stock.bak /opt/System/bin/mainmenu.sh
 
 *"The entire reason Modulus is $8,000 is because you can record streaming services."*
 
-- [ ] **One/two-click record from the Control4 UI** (and on-screen UI): press Record → popup **"From now" / "From the beginning" / "Cancel"** → records seamlessly.
+- [ ] **One/two-click record from the Control4 UI** (and on-screen UI): press Record → popup **"From now" / "From the beginning" / "Cancel"** → records seamlessly. **Design written:** [`CHEW-BOX-RECORD-DESIGN.md`](CHEW-BOX-RECORD-DESIGN.md) — the box's `srecord.sh` already takes title / episode / length / no-prompt as arguments, so Record → OK is possible; needs a few checks on the box first.
   - Note: the box's Stream Record key is `ctrl+r`. Braun now swallows ctrl/⌘ shortcuts (no more reload/print from Record/Play on the home screen). In the C4 driver the Record key is a property (`Playing: Record key` / `Menus: Record key`, default *Stream Record*) — point it at the new one-button flow when it exists.
 - [ ] **New recordings file correctly** into the Recordings section **with correct cover art** (we proved the TMDB art pipeline works via `fixart.sh` / `fixart-batch.sh`).
-- [ ] **Recording detail flow:** select a show/movie → menu to **pick an episode** *or* **"Continue where I left off."** (Episode browser already drafted in Braun; needs resume-position support.)
+- [x] **Recording detail flow:** OK on a poster → sheet with **Continue from 1:02:05** / **Continue S01E03** (focused), **Start over**, **Episodes**, **Add to playlist**. Resume points come from the box's own bookmarks. *Verify on the box: resume times match, and play resumes there.*
 - [ ] Make the whole record→file→watch loop simple and repeatable.
 
 **Leftover cleanups from last session:**
@@ -78,12 +79,12 @@ Design direction (approved from mockup): **dark cinematic theme, true-sunset her
 - [ ] Deploy to the box and confirm on the TV.
 
 **Still to build:**
-- [ ] **Recordings** — Kaleidescape-style wall is in; add: click a show → **"Select episode"** or **"Continue where I left off"** (needs resume-position tracking); and **Playlists** (e.g. a "Christmas" mix of recorded movies + episodes), very simple to create/modify.
-- [ ] **Search tab** — search everything (recordings, movies, apps) and launch (currently a stub).
+- [x] **Recordings** — details sheet (Continue / Start over / Episodes / Add) and **Playlists**: Add to playlist from any poster or episode (presets Christmas, Halloween, Thanksgiving, Favorites, Movie Night, Kids, or type a name), Playlists chip, reorder ▲▼, remove ✕, rename, delete (press twice), Play all with a 10-second **Up next** between items. Saved in the kiosk profile.
+- [x] **Search tab** — on-screen keyboard (remote number keys type digits); finds apps, titles and episode names; empty = recently added.
 - [ ] **Settings tab** — background/wallpaper picker, app management (the "＋ Add app" flow), display (currently a stub).
-- [ ] **Movies tab** — fold into the unified wall or make its own (currently a stub).
-- [ ] **Add-app flow** — pick/install a streaming app and have it appear as a tile.
-- [ ] Wire **Continue Watching** to true resume state once recording/resume tracking lands.
+- [x] **Movies tab** — the wall filtered to movies.
+- [ ] **Add-app flow** — pick/install a streaming app and have it appear as a tile. Design in [`CHEW-BOX-RECORD-DESIGN.md`](CHEW-BOX-RECORD-DESIGN.md) §4 (on this box a missing app is a *hidden* row in `streamapps`, so "install" = unhide + rebuild menu).
+- [x] **Continue Watching** uses real resume points: in-progress titles first, progress bar, OK resumes straight away (series → the episode you were on).
 
 ---
 
@@ -104,7 +105,7 @@ Built **from scratch**, with the **Kaleidescape driver as the only reference** (
 **To check on real hardware (couldn't be tested off-box):**
 - [ ] Which proxy command names the remote's colored, channel and DVR buttons actually send (driver logs ignored ones with Debug = Print).
 - [ ] That the touchscreen shows the d-pad remote for this proxy; whether holding arrows on the SR-260/Halo sends START_/STOP_.
-- [ ] Stop inside a streaming app (box's Stop key targets MythTV; may want Stop = close app).
+- [x] Stop (■) inside a streaming app **pauses** (apps have no stop); in MythTV it still stops.
 - [ ] C4:urlPost callback vs ReceivedAsync on this controller's OS (both are handled).
 
 **Architecture lesson from the Kaleidescape driver (reviewed):** its `driver.xml` uses Control4's built-in **`media_player` proxy** (declares `has_search`/`has_menu`/`has_scan`/`has_skip`/`has_pause`) over a **persistent TCP socket (port 10000)**. Crucially, **Kaleidescape does NOT re-render its cover-art UI inside the Control4 app** — the remote's d-pad/OK/transport/"Filter List" drive the device's **own on-TV OSD**. That's *why* it's reliable where Roku/Shield (which tried to rebuild the media UI inside C4 and fought the d-pad limit) were buggy.
@@ -117,7 +118,7 @@ Goals:
 - [ ] **Room experience:** walk into a room, select **Chew Box** → room turns on + device opens in Control4.
 - [ ] Inside the driver: **Recently played**, **launch streaming apps**, **search + launch into the right app**.
 - [ ] **Auto-download missing apps:** if the app isn't installed, pop a **confirmation** → on "Yes", auto-install the app and stream the content.
-- [ ] **Episode selection** from search results (not just the show).
+- [x] **Episode selection** from search results (on-screen Search lists matching episodes; Control4-side search still to do).
 - [ ] **Favorite shows** to the app.
 - [ ] **D-Pad navigation inside the driver** — the big one.
   - Known limitation hit with Shield/Roku. **Fallback idea (user's):** Control4 web-view / URL viewer driver → point the "remote" tab at a **local URL running our own custom D-pad navigation** (i.e. serve the Braun UI, which already does spatial arrow-key nav). This would be **touchscreen-only**; transport commands still go over the physical remote. **→ Investigate feasibility; open to other approaches.**

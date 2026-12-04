@@ -10,13 +10,14 @@
 #   chewbox-ctl.sh upscale on|off|toggle   MythTV playback upscaler: bicubic (on) / box default (off)
 #   chewbox-ctl.sh perf on|off|toggle      CPU governor: performance (on) / what it was before (off)
 #   chewbox-ctl.sh thumbs                  build small poster copies in the background
-#   chewbox-ctl.sh library                 whole video library as JSON, season/episode included
+#   chewbox-ctl.sh library                 whole video library as JSON (season/episode, length, resume point)
+#   chewbox-ctl.sh startover <id>          forget the saved position of library item <id>, then play it
 #   chewbox-ctl.sh boot                    re-apply saved settings, then build thumbnails
 #
 # Every set command prints the full status afterwards, so callers need one request.
 
 export PATH=/opt/System/bin:/usr/local/bin:/usr/bin:/bin:$PATH
-VERSION=1.1.0
+VERSION=1.2.0
 STATE=${CHEWBOX_STATE:-/home/mythtv/.chewbox}
 SYSCPU=${CHEWBOX_SYSCPU:-/sys/devices/system/cpu}
 THUMBS=${CHEWBOX_THUMBS:-/home/mythtv/braun/thumbs}
@@ -129,24 +130,54 @@ thumbs_start() {
 
 # ---------------------------------------------------------------- library
 # Same rows the box's get.movies list returns, plus season/episode/subtitle,
-# in one query, so the episode browser needs no per-episode requests.
+# running time and the saved resume point, in one query, so the UI needs no
+# per-episode requests. Resume points live in the box's bookmarkdb table
+# (bookmark-manage.sh), keyed by videometadata.hash; data is '@@@'-separated
+# with the frame mark first and the frame rate seventh.
+LIB_COLS="intid, ifnull(title,''), ifnull(subtitle,''), ifnull(season,0), ifnull(episode,0), ifnull(year,0), ifnull(coverfile,''), ifnull(fanart,''), ifnull(length,0)"
+LIB_FROM="from videometadata where browse in (0,1) order by intid desc limit 3000"
+LIB_BM="ifnull((select data from bookmarkdb b where b.signature=videometadata.hash and b.type='Video' limit 1),'')"
+
 library() {
-  Mysql -N "select concat_ws(char(31), intid, ifnull(title,''), ifnull(subtitle,''), ifnull(season,0), ifnull(episode,0), ifnull(year,0), ifnull(coverfile,''), ifnull(fanart,'')) from videometadata where browse in (0,1) order by intid desc limit 3000" 2>/dev/null |
-  python3 -c '
+  local rows
+  rows=$(Mysql -N "select concat_ws(char(31), $LIB_COLS, $LIB_BM) $LIB_FROM" 2>/dev/null)
+  # no bookmark table yet (or other trouble): same list without resume points
+  [ -n "$rows" ] || rows=$(Mysql -N "select concat_ws(char(31), $LIB_COLS, '') $LIB_FROM" 2>/dev/null)
+  printf '%s\n' "$rows" | python3 -c '
 import json, sys
+def num(v):
+    try:
+        return float(v)
+    except ValueError:
+        return 0.0
+def art(v):
+    return "" if v.lower().startswith("no cover") else v
 items = []
 for line in sys.stdin:
     p = line.rstrip("\n").split("\x1f")
-    if len(p) != 8 or not p[0].isdigit():
+    if len(p) != 10 or not p[0].isdigit():
         continue
-    def art(v):
-        return "" if v.lower().startswith("no cover") else v
+    bm = p[9].split("@@@")
+    resume = 0
+    if len(bm) >= 7 and num(bm[6]) > 0:
+        resume = int(num(bm[0]) / num(bm[6]))
     items.append({"intid": p[0], "title": p[1], "subtitle": p[2],
-                  "season": int(p[3]) if p[3].isdigit() else 0,
-                  "episode": int(p[4]) if p[4].isdigit() else 0,
-                  "year": p[5], "coverfile": art(p[6]), "fanart": art(p[7])})
+                  "season": int(num(p[3])), "episode": int(num(p[4])),
+                  "year": p[5], "coverfile": art(p[6]), "fanart": art(p[7]),
+                  "length": int(num(p[8])), "resume": max(resume, 0)})
 json.dump({"items": items, "full": True}, sys.stdout, separators=(",", ":"))
 '
+}
+
+# Start over: clear the item's saved position with the box's own tool, then
+# play it the way api://play.movies does.
+startover() {
+  local id="$1" hash
+  [[ "$id" =~ ^[0-9]{1,9}$ ]] || { echo "startover=bad-id"; return 2; }
+  hash=$(Mysql -N "select hash from videometadata where intid=$id" 2>/dev/null | head -1 | tr -dc 'A-Za-z0-9')
+  [ -n "$hash" ] && bookmark-manage.sh -c "$hash" >/dev/null 2>&1
+  nohup movie-play -i "$id" >/dev/null 2>&1 &
+  echo "startover=$id"
 }
 
 print_status() {
@@ -167,6 +198,7 @@ case "$1 $2" in
   "thumbs ")         thumbs_start; echo "thumbs_build=started"; print_status ;;
   "thumbs-run ")     thumbs_run ;;
   "library ")        library ;;
+  "startover "*)     startover "$2" ;;
   "boot ")
     [ "$(saved upscale)" = on ] && upscale_set on
     [ "$(saved perf)" = on ] && perf_set on

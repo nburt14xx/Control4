@@ -1,11 +1,11 @@
 // Mock Chew Box: serves the Braun UI and fakes the :6555 POST API + chewbox-ctl.sh.
 const http = require('http'), fs = require('fs'), path = require('path');
 const ROOT = process.argv[2], PORT = +process.argv[3] || 8765;
-const state = { upscale: 'off', perf: 'off', thumbs: 0, delay: 0, log: [], hash: 'h1' };
+const state = { upscale: 'off', perf: 'off', thumbs: 0, delay: 0, log: [], hash: 'h1', pb: 'Playback is stopped' };
 const items = [];
 let id = 100;
-for (let e = 1; e <= 8; e++) items.push({ intid: String(id++), title: 'The Bear', subtitle: 'Episode ' + e, season: 1, episode: e, year: '2023', coverfile: 'bear.jpg', fanart: '' });
-['How High', 'Love Hard', 'Oppenheimer', 'Dune Part Two'].forEach(t => items.push({ intid: String(id++), title: t, subtitle: '', season: 0, episode: 0, year: '2024', coverfile: '', fanart: '' }));
+for (let e = 1; e <= 8; e++) items.push({ intid: String(id++), title: 'The Bear', subtitle: e === 3 ? 'Brigade' : 'Episode ' + e, season: 1, episode: e, year: '2023', coverfile: 'bear.jpg', fanart: '', length: 30, resume: e === 3 ? 600 : 0 });
+['How High', 'Love Hard', 'Oppenheimer', 'Dune Part Two'].forEach(t => items.push({ intid: String(id++), title: t, subtitle: '', season: 0, episode: 0, year: '2024', coverfile: '', fanart: '', length: 100, resume: t === 'Oppenheimer' ? 3725 : 0 }));
 const status = () => `version=1.1.0\nupscale=${state.upscale}\nperf=${state.perf}\nthumbs=${state.thumbs}\n`;
 const CTL = '/home/mythtv/bin/chewbox-ctl.sh';
 
@@ -17,7 +17,8 @@ http.createServer((req, res) => {
       const cmd = decodeURIComponent((body.match(/^cmd=(.*)$/) || [])[1] || '').replace(/\+/g, ' ');
       state.log.push(cmd);
       let out = 'invalid API request\n';
-      if (cmd === 'api://sys.svrversion') out = '7.7.5\n';
+      if (cmd === 'api://state.playback') out = state.pb + '\n';
+      else if (cmd === 'api://sys.svrversion') out = '7.7.5\n';
       else if (cmd === 'api://state.movies') out = 'state.movies=' + state.hash + '\n';
       else if (cmd === 'api://get.movies?limit=500') out = JSON.stringify({ video_items: items.map(({ intid, title, year, coverfile, fanart }) => ({ intid, title, year, coverfile, fanart })) });
       else if (cmd.startsWith('api://get.movies?')) out = JSON.stringify(items.find(i => 'api://get.movies?' + i.intid === cmd) || {});
@@ -29,6 +30,8 @@ http.createServer((req, res) => {
       else if (cmd === CTL + ' perf on') { state.perf = 'on'; out = status(); }
       else if (cmd === CTL + ' perf off') { state.perf = 'off'; out = status(); }
       else if (cmd === CTL + ' thumbs') out = 'thumbs_build=started\n' + status();
+      else if (/^\/home\/mythtv\/bin\/chewbox-ctl\.sh startover \d+$/.test(cmd)) out = 'startover=' + cmd.split(' ').pop() + '\n';
+
       setTimeout(() => { res.writeHead(200, { 'Content-Type': 'text/plain' }); res.end(out); }, state.delay);
     });
     return;

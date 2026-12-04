@@ -6,7 +6,7 @@
 'use strict';
 
 /* ---------- CONFIG ---------- */
-const UI_VERSION = '1.1.0';
+const UI_VERSION = '1.2.0';
 const ROOM = 'LIVING ROOM';
 const RECENT_COUNT = 10;        // cards in Continue Watching
 const API_BASE = '';            // '' = same origin. Remote dev: 'http://192.168.1.72:6555'
@@ -22,6 +22,7 @@ const BOX_CMDS = {
   perfOn: CTL + ' perf on', perfOff: CTL + ' perf off',
   thumbs: CTL + ' thumbs',
   library: CTL + ' library',
+  startover: CTL + ' startover',     // + numeric library id
 };
 
 // Streaming apps. `app` = exact name the launcher expects (api://play.app:<app>).
@@ -61,9 +62,13 @@ async function post(cmdText, timeout) {
   } finally { clearTimeout(t); }
 }
 function api(cmd, { timeout = 6000 } = {}) { return post('api://' + cmd, timeout); }
-function boxcmd(name, { timeout = 15000 } = {}) {
-  const c = BOX_CMDS[name];
+function boxcmd(name, { timeout = 15000, arg } = {}) {
+  let c = BOX_CMDS[name];
   if (!c) return Promise.reject(new Error('unknown box command ' + name));
+  if (arg !== undefined) {
+    if (!/^\d{1,9}$/.test(String(arg))) return Promise.reject(new Error('bad argument'));
+    c += ' ' + arg;
+  }
   return post(c, timeout);
 }
 function parseKV(text) {
@@ -225,7 +230,7 @@ function artImg(file, alt, onFail, eager) {
 /* ---------- LIBRARY (one call, series collapsed, cached) ---------- */
 let LIBRARY_CACHE = null, ENTRY_BY_KEY = new Map(), WALL_FILTER = 'all', EP_CACHE = {};
 let LIB_SOURCE = 'none', LIB_REFRESHING = null, LIB_CHECKED_AT = 0;
-const LIB_KEY = 'braun.lib.v2', EP_KEY = 'braun.ep.v2';
+const LIB_KEY = 'braun.lib.v3', EP_KEY = 'braun.ep.v3';
 function cleanTitle(t) {
   t = (t || '').trim().replace(/^\d{4,}\s+/, '');
   return t.replace(/\s{2,}/g, ' ').trim() || 'Untitled';
@@ -248,9 +253,15 @@ function buildEntries(raw, full) {
       year: g[0].year,
       recency: Math.max(...g.map(x => parseInt(x.id) || 0)),
       sub: isSeries ? (g.length + ' EPISODES') : (g[0].year || ''),
-      members: g.map(x => ({ id: x.id, cover: x.cover, season: x.season || 0, episode: x.episode || 0, subtitle: x.subtitle || '' })),
+      members: g.map(x => ({ id: x.id, cover: x.cover, season: x.season || 0, episode: x.episode || 0,
+                             subtitle: x.subtitle || '', resume: x.resume || 0, length: x.length || 0 })),
       full: !!full,          // members already carry season/episode
     });
+    const e = entries[entries.length - 1];
+    e.resume = isSeries ? 0 : (g[0].resume || 0);
+    e.length = isSeries ? 0 : (g[0].length || 0);
+    // series: the furthest episode that has a saved position is "continue"
+    e.next = isSeries ? sortEpisodes(e.members.filter(m => m.resume > 30).slice()).pop() || null : null;
   }
   entries.sort((a, b) => (b.recency || 0) - (a.recency || 0));
   return entries;
@@ -266,6 +277,7 @@ function mapRaw(list) {
     year: (o.year && o.year !== '0') ? o.year : '',
     cover: o.coverfile || null, fanart: o.fanart || null,
     season: parseInt(o.season) || 0, episode: parseInt(o.episode) || 0, subtitle: o.subtitle || '',
+    resume: parseInt(o.resume) || 0, length: parseInt(o.length) || 0,
   }));
 }
 // Instant start: whatever was saved last time.
@@ -351,16 +363,19 @@ function abstractArt(title) {
 }
 function cwCard(item) {
   const c = document.createElement('div'); c.className = 'card'; c.setAttribute('data-nav', '');
-  if (item.isSeries) { c.dataset.action = 'episodes'; c.dataset.arg = item.key; }
-  else if (item.id != null) { c.dataset.action = 'play'; c.dataset.arg = item.id; }
+  c.dataset.action = 'resume'; c.dataset.arg = item.key;
   const th = document.createElement('div'); th.className = 'thumb';
   const art = item.fanart;   // landscape art only; posters stay 2:3 in the wall
   if (art) th.appendChild(artImg(art, item.title, () => th.appendChild(abstractArt(item.title)), true));
   else th.appendChild(abstractArt(item.title));
   if (item.isSeries) { const bd = document.createElement('span'); bd.className = 'sbadge'; bd.textContent = item.count; th.appendChild(bd); }
+  const pr = item.isSeries ? (item.next && progressEl(item.next.resume, item.next.length)) : progressEl(item.resume, item.length);
+  if (pr) th.appendChild(pr);
   c.appendChild(th);
   const b = document.createElement('b'); b.textContent = item.title || 'Untitled'; c.appendChild(b);
-  if (item.sub) { const s = document.createElement('s'); s.textContent = item.sub; c.appendChild(s); }
+  const subText = item.isSeries && item.next ? epSE(item.next) + (leftText(item.next.resume, item.next.length) ? ' · ' + leftText(item.next.resume, item.next.length) : '')
+                : (!item.isSeries && leftText(item.resume, item.length)) || item.sub;
+  if (subText) { const s = document.createElement('s'); s.textContent = subText; c.appendChild(s); }
   return c;
 }
 async function loadContinue() {
@@ -368,7 +383,11 @@ async function loadContinue() {
   try { items = await getLibraryItems(); } catch (_) {}
   const frag = document.createDocumentFragment();
   if (!items.length) { const d = document.createElement('div'); d.className = 'emptyrow'; d.textContent = ONLINE ? 'No recordings yet.' : ''; frag.appendChild(d); }
-  else items.slice(0, RECENT_COUNT).forEach(it => frag.appendChild(cwCard(it)));
+  else {
+    const started = items.filter(it => it.resume > 30 || it.next);
+    const rest = items.filter(it => !(it.resume > 30 || it.next));
+    started.concat(rest).slice(0, RECENT_COUNT).forEach(it => frag.appendChild(cwCard(it)));
+  }
   row.replaceChildren(frag);
   rebuildFocus();
 }
@@ -377,11 +396,11 @@ async function loadContinue() {
 function posterCard(item, eager) {
   const card = document.createElement('div'); card.className = 'pcard';
   const p = document.createElement('div'); p.className = 'poster'; p.setAttribute('data-nav', '');
-  if (item.isSeries) { p.dataset.action = 'episodes'; p.dataset.arg = item.key; }
-  else if (item.id != null) { p.dataset.action = 'play'; p.dataset.arg = item.id; }
+  p.dataset.action = 'details'; p.dataset.arg = item.key;
   if (item.cover) p.appendChild(artImg(item.cover, item.title, () => addPh(p, item.title), eager));
   else addPh(p, item.title);
   if (item.isSeries) { const bd = document.createElement('span'); bd.className = 'sbadge'; bd.textContent = item.count; p.appendChild(bd); }
+  const pr = item.isSeries ? null : progressEl(item.resume, item.length); if (pr) p.appendChild(pr);
   const b = document.createElement('b'); b.textContent = item.title || 'Untitled';
   card.appendChild(p); card.appendChild(b);
   if (item.sub) { const s = document.createElement('s'); s.textContent = item.sub; card.appendChild(s); }
@@ -403,8 +422,19 @@ function matchFilter(it) {
 }
 function applyWall(q) {
   q = (q || '').trim().toLowerCase();
+  if (WALL_FILTER === 'playlists') { drawPlaylists(q); return; }
   const items = (LIBRARY_CACHE || []).filter(it => matchFilter(it) && (!q || (it.title || '').toLowerCase().includes(q)));
   drawWall(items);
+}
+function drawPlaylists(q) {
+  const wall = document.getElementById('rwall'), count = document.getElementById('rcount');
+  const pls = PLAYLISTS.filter(p => !q || p.name.toLowerCase().includes(q));
+  const frag = document.createDocumentFragment();
+  pls.forEach((pl, i) => frag.appendChild(playlistCard(pl, i < 14)));
+  frag.appendChild(newPlaylistCard());
+  wall.replaceChildren(frag);
+  if (count) count.textContent = pls.length + ' PLAYLIST' + (pls.length === 1 ? '' : 'S');
+  rebuildFocus();
 }
 function filterWall(q) { applyWall(q); }
 function setChip(which) {
@@ -430,7 +460,7 @@ async function openEpisodes(entry) {
   const list = document.getElementById('eplist');
   const inp = document.getElementById('epinput'); if (inp) inp.value = '';
   list.innerHTML = '<div class="emptyrow">Loading episodes…</div>';
-  over.hidden = false; OVERLAY_SCOPE = over; rebuildFocus(); focusFirst();
+  openOverlay('epover');
   const eps = await episodesFor(entry, (d, n) => {
     const row = list.firstChild;
     if (row && row.classList && row.classList.contains('emptyrow')) row.textContent = 'Loading episodes… ' + d + '/' + n;
@@ -444,7 +474,7 @@ function sortEpisodes(eps) {
 // episode once, keep it for this library version, and share in-flight work.
 const EP_INFLIGHT = {};
 function episodesFor(entry, onProgress) {
-  if (entry.full) return Promise.resolve(sortEpisodes(entry.members.map(m => ({ id: m.id, season: m.season, episode: m.episode, subtitle: m.subtitle }))));
+  if (entry.full) return Promise.resolve(sortEpisodes(entry.members.map(m => ({ id: m.id, season: m.season, episode: m.episode, subtitle: m.subtitle, resume: m.resume, length: m.length }))));
   if (EP_CACHE[entry.key]) return Promise.resolve(EP_CACHE[entry.key]);
   if (EP_INFLIGHT[entry.key]) return EP_INFLIGHT[entry.key];
   EP_INFLIGHT[entry.key] = fetchEpisodes(entry, onProgress).then(eps => {
@@ -457,9 +487,9 @@ function episodesFor(entry, onProgress) {
 let PREFETCH_TIMER = null;
 function maybePrefetch(el) {
   clearTimeout(PREFETCH_TIMER);
-  if (!el || el.dataset.action !== 'episodes' || !ONLINE) return;
+  if (!el || !['episodes', 'details'].includes(el.dataset.action) || !ONLINE) return;
   const entry = ENTRY_BY_KEY.get(el.dataset.arg);
-  if (!entry || entry.full || EP_CACHE[entry.key]) return;
+  if (!entry || !entry.isSeries || entry.full || EP_CACHE[entry.key]) return;
   PREFETCH_TIMER = setTimeout(() => { episodesFor(entry); }, 450);
 }
 async function fetchEpisodes(entry, onProgress) {
@@ -483,23 +513,342 @@ function renderEpisodes(eps) {
   if (!eps.length) { list.innerHTML = '<div class="emptyrow">No episodes found.</div>'; rebuildFocus(); return; }
   const frag = document.createDocumentFragment();
   eps.forEach(ep => {
-    const row = document.createElement('button'); row.className = 'eprow'; row.setAttribute('data-nav', '');
-    row.dataset.action = 'play'; row.dataset.arg = ep.id;
-    row.dataset.search = (epSE(ep) + ' ' + (ep.subtitle || '')).toLowerCase();
+    const line = document.createElement('div'); line.className = 'epline';
+    line.dataset.search = (epSE(ep) + ' ' + (ep.subtitle || '')).toLowerCase();
+    const row = mkBtn('eprow', '', 'play', ep.id);
     const se = document.createElement('span'); se.className = 'epse'; se.textContent = epSE(ep);
     const nm = document.createElement('span'); nm.className = 'epname'; nm.textContent = ep.subtitle || '(untitled)';
-    const pl = document.createElement('span'); pl.className = 'epplay'; pl.textContent = '▶';
-    row.appendChild(se); row.appendChild(nm); row.appendChild(pl); frag.appendChild(row);
+    const lt = ep.resume > 30 ? (leftText(ep.resume, ep.length) || 'from ' + fmtTime(ep.resume)) : '';
+    const pl = document.createElement('span'); pl.className = 'epplay'; pl.textContent = lt ? '▶ ' + lt : '▶';
+    row.append(se, nm, pl);
+    line.appendChild(row);
+    if (ep.resume > 30) line.appendChild(mkBtn('epact', '↺', 'startover', ep.id));
+    line.appendChild(mkBtn('epact', '+', 'addpl', 'item:' + ep.id));
+    frag.appendChild(line);
   });
   list.replaceChildren(frag);
   rebuildFocus(); focusFirst();
 }
 function filterEpisodes(q) {
   q = (q || '').trim().toLowerCase();
-  document.querySelectorAll('#eplist .eprow').forEach(r => { r.style.display = (!q || (r.dataset.search || '').includes(q)) ? '' : 'none'; });
+  document.querySelectorAll('#eplist .epline').forEach(r => { r.style.display = (!q || (r.dataset.search || '').includes(q)) ? '' : 'none'; });
   rebuildFocus();
 }
-function closeEpisodes() { document.getElementById('epover').hidden = true; OVERLAY_SCOPE = null; rebuildFocus(); paintFocus(); }
+function closeEpisodes() { if (topOverlayId() === 'epover') closeOverlay(); }
+
+/* ---------- TIME / PROGRESS ---------- */
+function fmtTime(secs) {
+  secs = Math.max(0, Math.floor(secs)); const h = Math.floor(secs / 3600), m = Math.floor(secs / 60) % 60, s2 = secs % 60;
+  return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s2).padStart(2, '0');
+}
+function leftText(resume, lengthMin) {
+  if (!lengthMin || !resume) return '';
+  const left = Math.round(lengthMin - resume / 60);
+  return left > 0 ? left + ' min left' : '';
+}
+function progressEl(resume, lengthMin) {
+  if (!resume || !lengthMin) return null;
+  const pct = Math.min(100, Math.max(3, (resume / (lengthMin * 60)) * 100));
+  const bar = document.createElement('span'); bar.className = 'prog';
+  const fill = document.createElement('i'); fill.style.width = pct.toFixed(1) + '%';
+  bar.appendChild(fill); return bar;
+}
+function mkBtn(cls, label, action, arg) {
+  const b = document.createElement('button'); b.className = cls; b.setAttribute('data-nav', '');
+  b.dataset.action = action; if (arg !== undefined) b.dataset.arg = arg;
+  b.textContent = label; return b;
+}
+
+/* ---------- DETAILS SHEET: continue / start over / episodes / add ---------- */
+function openDetails(key) {
+  const e = ENTRY_BY_KEY.get(key); if (!e) return;
+  document.getElementById('shtitle').textContent = e.title;
+  const sub = [];
+  if (e.isSeries) sub.push(e.count + ' episodes');
+  else { if (e.year) sub.push(e.year); if (e.length) sub.push(e.length + ' min'); }
+  document.getElementById('shsub').textContent = sub.join(' · ');
+  const art = document.getElementById('shart');
+  art.replaceChildren();
+  if (e.cover) art.appendChild(artImg(e.cover, e.title, () => addPh(art, e.title), true)); else addPh(art, e.title);
+  const btns = document.getElementById('shbtns'); const list = [];
+  if (e.isSeries) {
+    if (e.next) {
+      const lt = leftText(e.next.resume, e.next.length);
+      list.push(mkBtn('shbtn main', '▶  Continue ' + epSE(e.next) + (lt ? '  ·  ' + lt : ''), 'play', e.next.id));
+    }
+    list.push(mkBtn('shbtn' + (e.next ? '' : ' main'), '☰  Episodes', 'episodes', key));
+    list.push(mkBtn('shbtn', '+  Add show to playlist', 'addpl', 'show:' + key));
+  } else {
+    if (e.resume > 30) {
+      list.push(mkBtn('shbtn main', '▶  Continue from ' + fmtTime(e.resume), 'play', e.id));
+      list.push(mkBtn('shbtn', '↺  Start over', 'startover', e.id));
+    } else list.push(mkBtn('shbtn main', '▶  Play', 'play', e.id));
+    list.push(mkBtn('shbtn', '+  Add to playlist', 'addpl', 'item:' + e.id));
+  }
+  btns.replaceChildren(...list);
+  openOverlay('sheet');
+}
+// Continue Watching card: straight back in.
+function resumeEntry(key) {
+  const e = ENTRY_BY_KEY.get(key); if (!e) return;
+  if (e.isSeries) { if (e.next) playItem(e.next.id); else openDetails(key); }
+  else playItem(e.id);
+}
+async function playItem(id) {
+  closeAllOverlays();
+  overlay('Starting playback…');
+  try { await api('play.movies:' + id); } catch (_) {}
+  setTimeout(hideOverlay, 4000);
+}
+async function startOver(id) {
+  closeAllOverlays();
+  overlay('Starting from the beginning…');
+  try { await boxcmd('startover', { arg: id }); } catch (_) {}
+  setTimeout(hideOverlay, 4000);
+}
+
+/* ---------- PLAYLISTS (saved in this screen's browser profile) ---------- */
+const PL_KEY = 'braun.playlists.v1';
+const PL_PRESETS = ['Christmas', 'Halloween', 'Thanksgiving', 'Favorites', 'Movie Night', 'Kids'];
+let PLAYLISTS = readStore(PL_KEY) || [];
+let PICK = null;          // { mode: 'add'|'create'|'rename', add: 'item:<id>'|'show:<key>', plid }
+let OPEN_PL = null, DELETE_ARMED = false;
+function savePL() { writeStore(PL_KEY, PLAYLISTS); }
+function findPL(id) { return PLAYLISTS.find(p => p.id === id); }
+function memberById(id) {
+  for (const e of (LIBRARY_CACHE || [])) for (const m of e.members) if (String(m.id) === String(id)) return { e, m };
+  return null;
+}
+function itemLabel(it) { return it.se ? it.title + ' · ' + it.se + (it.sub ? ' ' + it.sub : '') : it.title; }
+async function itemsFor(spec) {
+  if (spec.startsWith('item:')) {
+    const id = spec.slice(5), hit = memberById(id); if (!hit) return [];
+    const se = hit.e.isSeries ? epSE(hit.m) : '';
+    return [{ id, title: hit.e.title, se, sub: hit.e.isSeries ? hit.m.subtitle : '' }];
+  }
+  const e = ENTRY_BY_KEY.get(spec.slice(5)); if (!e) return [];
+  const eps = await episodesFor(e);
+  return eps.map(ep => ({ id: ep.id, title: e.title, se: epSE(ep), sub: ep.subtitle || '' }));
+}
+function openPicker(mode, extra) {
+  PICK = Object.assign({ mode }, extra || {});
+  document.getElementById('pktitle').textContent = mode === 'add' ? 'Add to playlist' : mode === 'rename' ? 'Rename playlist' : 'New playlist';
+  const ex = document.getElementById('pkexisting'), exl = document.getElementById('pkexlbl');
+  ex.replaceChildren(...(mode === 'add' ? PLAYLISTS.map(p => mkBtn('pkbtn', p.name + '  (' + p.items.length + ')', 'pladdto', p.id)) : []));
+  exl.hidden = !(mode === 'add' && PLAYLISTS.length);
+  document.getElementById('pknewlbl').textContent = mode === 'rename' ? 'New name' : 'New playlist';
+  document.getElementById('pkpresets').replaceChildren(...PL_PRESETS.map(n => mkBtn('chip', n, 'plnew', n)));
+  document.getElementById('plname').value = '';
+  openOverlay('pickover');
+}
+async function pickName(name) {
+  name = (name || '').trim().slice(0, 40); if (!name) { toast('Type a name first'); return; }
+  if (PICK.mode === 'rename') {
+    const pl = findPL(PICK.plid); if (pl) { pl.name = name; savePL(); }
+    closeOverlay(); renderPlaylist(); applyWallIfOpen(); toast('Renamed to ' + name); return;
+  }
+  const pl = { id: 'p' + Date.now().toString(36), name, items: [] };
+  PLAYLISTS.push(pl); savePL();
+  if (PICK.mode === 'add') { await addTo(pl.id); return; }
+  closeOverlay(); applyWallIfOpen(); openPlaylist(pl.id);
+}
+async function addTo(plid) {
+  const pl = findPL(plid); if (!pl || !PICK) return;
+  const items = await itemsFor(PICK.add);
+  const have = new Set(pl.items.map(i => String(i.id)));
+  const fresh = items.filter(i => !have.has(String(i.id)));
+  pl.items.push(...fresh); savePL();
+  closeOverlay(); applyWallIfOpen();
+  toast(fresh.length ? 'Added ' + (fresh.length === 1 ? itemLabel(fresh[0]) : fresh.length + ' episodes') + ' to ' + pl.name
+                     : 'Already in ' + pl.name);
+}
+function playlistCard(pl, eager) {
+  const card = document.createElement('div'); card.className = 'pcard';
+  const p = document.createElement('div'); p.className = 'poster plposter'; p.setAttribute('data-nav', '');
+  p.dataset.action = 'plopen'; p.dataset.arg = pl.id;
+  const first = pl.items.length ? memberById(pl.items[0].id) : null;
+  const cover = first && (first.m.cover || first.e.cover);
+  if (cover) p.appendChild(artImg(cover, pl.name, () => addPh(p, pl.name), eager)); else addPh(p, pl.name);
+  const bd = document.createElement('span'); bd.className = 'sbadge'; bd.textContent = pl.items.length; p.appendChild(bd);
+  const b = document.createElement('b'); b.textContent = pl.name;
+  const s2 = document.createElement('s'); s2.textContent = 'PLAYLIST';
+  card.append(p, b, s2); return card;
+}
+function newPlaylistCard() {
+  const card = document.createElement('div'); card.className = 'pcard';
+  const p = document.createElement('div'); p.className = 'poster plnewcard'; p.setAttribute('data-nav', '');
+  p.dataset.action = 'plcreate'; p.innerHTML = '<span>＋</span><em>New playlist</em>';
+  const b = document.createElement('b'); b.textContent = 'New playlist';
+  card.append(p, b); return card;
+}
+function applyWallIfOpen() {
+  if (!document.getElementById('view-recordings').hidden) { const inp = document.getElementById('rinput'); applyWall(inp ? inp.value : ''); }
+}
+function openPlaylist(id) { OPEN_PL = id; DELETE_ARMED = false; renderPlaylist(); openOverlay('plover'); }
+function renderPlaylist(focusSel) {
+  const pl = findPL(OPEN_PL); if (!pl) return;
+  document.getElementById('pltitle').textContent = pl.name + ' · ' + pl.items.length + (pl.items.length === 1 ? ' ITEM' : ' ITEMS');
+  const del = document.getElementById('pldel'); del.textContent = DELETE_ARMED ? 'Press OK again to delete' : '🗑  Delete';
+  del.classList.toggle('armed', DELETE_ARMED);
+  const list = document.getElementById('pllist'); const frag = document.createDocumentFragment();
+  if (!pl.items.length) { const d = document.createElement('div'); d.className = 'emptyrow'; d.textContent = 'Empty. Add titles from any poster: OK → Add to playlist.'; frag.appendChild(d); }
+  pl.items.forEach((it, i) => {
+    const line = document.createElement('div'); line.className = 'plline';
+    const row = mkBtn('eprow plrow', '', 'plplay', pl.id + ':' + i);
+    const n = document.createElement('span'); n.className = 'epse'; n.textContent = String(i + 1);
+    const nm = document.createElement('span'); nm.className = 'epname'; nm.textContent = itemLabel(it);
+    row.append(n, nm);
+    line.append(row, mkBtn('epact', '▲', 'plmove', i + ':-1'), mkBtn('epact', '▼', 'plmove', i + ':1'), mkBtn('epact', '✕', 'plremove', String(i)));
+    frag.appendChild(line);
+  });
+  list.replaceChildren(frag);
+  if (OVERLAY_SCOPE && OVERLAY_SCOPE.id === 'plover') {
+    rebuildFocus();
+    const el = focusSel ? document.querySelector('#plover ' + focusSel) : null;
+    const i = el ? FOCUSABLES.indexOf(el) : -1;
+    if (i >= 0) curIdx = i; else if (curIdx >= FOCUSABLES.length) curIdx = FOCUSABLES.length - 1;
+    paintFocus();
+  }
+}
+function movePlItem(arg) {
+  const pl = findPL(OPEN_PL); if (!pl) return;
+  const [i, d] = arg.split(':').map(Number), j = i + d;
+  if (j < 0 || j >= pl.items.length) return;
+  pl.items.splice(j, 0, pl.items.splice(i, 1)[0]); savePL();
+  renderPlaylist('[data-action="plmove"][data-arg="' + j + ':' + d + '"]');
+}
+function removePlItem(i) {
+  const pl = findPL(OPEN_PL); if (!pl) return;
+  pl.items.splice(Number(i), 1); savePL();
+  const n = Math.min(Number(i), pl.items.length - 1);
+  renderPlaylist(n >= 0 ? '[data-action="plremove"][data-arg="' + n + '"]' : '#plplayall');
+  applyWallIfOpen();
+}
+function deletePlaylist() {
+  if (!DELETE_ARMED) { DELETE_ARMED = true; renderPlaylist('#pldel'); return; }
+  const pl = findPL(OPEN_PL);
+  PLAYLISTS = PLAYLISTS.filter(p => p.id !== OPEN_PL); savePL();
+  closeOverlay(); applyWallIfOpen(); if (pl) toast('Deleted ' + pl.name);
+}
+
+// Playing a playlist: the box plays one title at a time, so this screen
+// watches playback (it keeps running behind the player) and offers the next.
+let PLQ = null, UPNEXT = null;
+function playPlaylist(arg) {
+  const k = arg.lastIndexOf(':'), plid = arg.slice(0, k), idx = Number(arg.slice(k + 1)) || 0;
+  const pl = findPL(plid); if (!pl || !pl.items.length) { toast('This playlist is empty'); return; }
+  const i = Math.max(0, Math.min(idx, pl.items.length - 1));
+  stopPlaylist(true);
+  closeAllOverlays();
+  PLQ = { plid, idx: i, saw: false, startedAt: Date.now(), timer: setInterval(watchPlayback, 4000) };
+  overlay(pl.name + ' · ' + (i + 1) + ' of ' + pl.items.length);
+  api('play.movies:' + pl.items[i].id).catch(() => {});
+  setTimeout(hideOverlay, 4000);
+}
+function stopPlaylist(quiet) {
+  if (PLQ) clearInterval(PLQ.timer);
+  PLQ = null;
+  if (UPNEXT) { clearInterval(UPNEXT.timer); UPNEXT = null; if (topOverlayId() === 'upnext') closeOverlay(); }
+  if (!quiet) toast('Playlist stopped');
+}
+async function watchPlayback() {
+  if (!PLQ || UPNEXT) return;
+  let t = '';
+  try { t = await api('state.playback', { timeout: 5000 }); } catch (_) { return; }
+  if (!PLQ) return;
+  if (/ is (active|paused) \((MFE|MAV|Mpv)\)/.test(t)) { PLQ.saw = true; return; }
+  if (!PLQ.saw) { if (Date.now() - PLQ.startedAt > 90000) stopPlaylist(true); return; }
+  const pl = findPL(PLQ.plid);
+  if (!pl || PLQ.idx + 1 >= pl.items.length) { stopPlaylist(true); toast('Playlist finished'); return; }
+  showUpNext(pl, PLQ.idx + 1);
+}
+function showUpNext(pl, next) {
+  let n = 10;
+  const paint = () => { document.getElementById('untext').textContent = 'Up next in ' + n + ' · ' + itemLabel(pl.items[next]); };
+  UPNEXT = { plid: pl.id, next, timer: setInterval(() => { n--; if (n <= 0) upNow(); else paint(); }, 1000) };
+  paint();
+  openOverlay('upnext');
+}
+function upNow() { if (!UPNEXT) return; const a = UPNEXT.plid + ':' + UPNEXT.next; clearInterval(UPNEXT.timer); UPNEXT = null; playPlaylist(a); }
+function cancelUpNext() { stopPlaylist(false); }
+
+/* ---------- SEARCH (on-screen keyboard; results from the saved library) ---------- */
+const KB_KEYS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890'.split('');
+let SEARCH_Q = '';
+function buildKeyboard() {
+  const kb = document.getElementById('kb'); if (!kb || kb.childNodes.length) return;
+  const frag = document.createDocumentFragment();
+  KB_KEYS.forEach(k => frag.appendChild(mkBtn('key', k, 'kb', k)));
+  frag.appendChild(mkBtn('key wide', 'Space', 'kb', 'SPACE'));
+  frag.appendChild(mkBtn('key wide', '⌫', 'kb', 'DEL'));
+  frag.appendChild(mkBtn('key wide', 'Clear', 'kb', 'CLR'));
+  kb.appendChild(frag);
+}
+function typeKey(k) {
+  if (k === 'SPACE') { if (SEARCH_Q && !SEARCH_Q.endsWith(' ')) SEARCH_Q += ' '; }
+  else if (k === 'DEL') SEARCH_Q = SEARCH_Q.slice(0, -1);
+  else if (k === 'CLR') SEARCH_Q = '';
+  else if (SEARCH_Q.length < 40) SEARCH_Q += k.toLowerCase();
+  document.getElementById('sqtext').textContent = SEARCH_Q;
+  runSearchSoon();
+}
+function normText(s) {
+  return (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+function matchScore(text, q) {
+  const t = normText(text); if (!q || !t) return 0;
+  if (t.startsWith(q)) return 3;
+  const words = t.split(' ');
+  if (q.split(' ').every(w => words.some(tw => tw.startsWith(w)))) return 2;
+  return t.includes(q) ? 1 : 0;
+}
+const runSearchSoon = debounce(() => runSearch(), 60);
+async function runSearch() {
+  const out = document.getElementById('sres'); if (!out) return;
+  const lib = await getLibraryItems();
+  const q = normText(SEARCH_Q);
+  const frag = document.createDocumentFragment();
+  const section = (label) => { const h = document.createElement('div'); h.className = 'seclbl'; h.innerHTML = '<span></span>'; h.firstChild.textContent = label; frag.appendChild(h); };
+  if (!q) {
+    section('Recently added');
+    const g = document.createElement('div'); g.className = 'sgrid';
+    lib.slice(0, 12).forEach((e, i) => g.appendChild(posterCard(e, i < 6)));
+    frag.appendChild(g);
+  } else {
+    const apps = orderedApps().filter(a => matchScore(a.label, q) > 0);
+    const titles = lib.map(e => [e, matchScore(e.title, q)]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 18).map(x => x[0]);
+    const eps = [];
+    lib.forEach(e => { if (e.isSeries) e.members.forEach(m => { const sc = matchScore(m.subtitle, q); if (sc > 0) eps.push([e, m, sc]); }); });
+    eps.sort((a, b) => b[2] - a[2]);
+    if (apps.length) {
+      section('Apps');
+      const g = document.createElement('div'); g.className = 'apps sapps';
+      apps.forEach(a => { const t = mkBtn('tile', '', 'launch', a.app); t.style.background = a.bg; t.innerHTML = a.logo; g.appendChild(t); });
+      frag.appendChild(g);
+    }
+    if (titles.length) {
+      section('Titles');
+      const g = document.createElement('div'); g.className = 'sgrid';
+      titles.forEach((e, i) => g.appendChild(posterCard(e, i < 6)));
+      frag.appendChild(g);
+    }
+    if (eps.length) {
+      section('Episodes');
+      eps.slice(0, 20).forEach(([e, m]) => {
+        const row = mkBtn('eprow', '', 'play', m.id);
+        const se = document.createElement('span'); se.className = 'epse'; se.textContent = epSE(m);
+        const nm = document.createElement('span'); nm.className = 'epname'; nm.textContent = e.title + ' · ' + (m.subtitle || '');
+        row.append(se, nm); frag.appendChild(row);
+      });
+    }
+    if (!apps.length && !titles.length && !eps.length) {
+      const d = document.createElement('div'); d.className = 'emptyrow'; d.textContent = 'Nothing matches “' + SEARCH_Q + '”.'; frag.appendChild(d);
+    }
+  }
+  out.replaceChildren(frag);
+  const keep = FOC_EL; rebuildFocus();
+  const i = keep ? FOCUSABLES.indexOf(keep) : -1; if (i >= 0) curIdx = i;
+}
 
 /* ---------- ACTIONS ---------- */
 async function doAction(el) {
@@ -521,13 +870,28 @@ async function doAction(el) {
       overlay('Opening…');
       try { await api('jump.' + arg); } catch (_) {}
       setTimeout(hideOverlay, 2500); break;
-    case 'play':
-      if (OVERLAY_SCOPE) closeEpisodes();
-      overlay('Starting playback…');
-      try { await api('play.movies:' + arg); } catch (_) {}
-      setTimeout(hideOverlay, 4000); break;
+    case 'play': playItem(arg); break;
+    case 'startover': startOver(arg); break;
+    case 'details': openDetails(arg); break;
+    case 'resume': resumeEntry(arg); break;
     case 'episodes': openEpisodes(ENTRY_BY_KEY.get(arg)); break;
-    case 'epclose': closeEpisodes(); break;
+    case 'epclose': case 'close': closeOverlay(); break;
+    case 'addpl': openPicker('add', { add: arg }); break;
+    case 'pladdto': addTo(arg); break;
+    case 'plnew': pickName(arg); break;
+    case 'plnewcustom': pickName(document.getElementById('plname').value); break;
+    case 'focusplname': document.getElementById('plname').focus(); break;
+    case 'plcreate': openPicker('create'); break;
+    case 'plopen': openPlaylist(arg); break;
+    case 'plplay': playPlaylist(arg); break;
+    case 'plplayall': playPlaylist(OPEN_PL + ':0'); break;
+    case 'plmove': movePlItem(arg); break;
+    case 'plremove': removePlItem(arg); break;
+    case 'plrename': openPicker('rename', { plid: OPEN_PL }); break;
+    case 'pldelete': deletePlaylist(); break;
+    case 'upnow': upNow(); break;
+    case 'upstop': cancelUpNext(); break;
+    case 'kb': typeKey(arg); break;
     case 'focusep': { const ep = document.getElementById('epinput'); if (ep) ep.focus(); break; }
     case 'add': overlay('App picker — coming in Settings'); setTimeout(hideOverlay, 1400); break;
     case 'focussearch': { const inp = document.getElementById('rinput'); if (inp) inp.focus(); break; }
@@ -624,10 +988,19 @@ function labelFor(appName) { const a = APPS.find(x => x.app === appName); return
 /* ---------- VIEWS ---------- */
 function switchView(view) {
   if (ARRANGE) toggleArrange(false);
+  closeAllOverlays();
+  const menuView = view;
+  if (view === 'movies' || view === 'recordings') {
+    WALL_FILTER = view === 'movies' ? 'movies' : 'all';
+    document.querySelectorAll('#rchips .chip').forEach(c => c.classList.toggle('on', c.dataset.arg === WALL_FILTER));
+    document.getElementById('rtitle').textContent = view === 'movies' ? 'Movies' : 'Recordings';
+    view = 'recordings';
+  }
   document.querySelectorAll('.view').forEach(v => v.hidden = true);
   const el = document.getElementById('view-' + view); if (el) el.hidden = false;
-  document.querySelectorAll('.mi').forEach(n => n.classList.toggle('on', n.dataset.view === view));
+  document.querySelectorAll('.mi').forEach(n => n.classList.toggle('on', n.dataset.view === menuView));
   if (view === 'recordings') loadWall();
+  if (view === 'search') { buildKeyboard(); runSearch(); }
   if (view === 'settings') loadSettings();
   // land on the view's first item, not the sidebar's ☰ button
   rebuildFocus();
@@ -644,6 +1017,27 @@ function hideOverlay() { document.getElementById('launch').hidden = true; }
    REMOTE / KEYBOARD SPATIAL NAVIGATION
    ============================================================ */
 let FOCUSABLES = [], curIdx = 0, OVERLAY_SCOPE = null;
+// Overlays stack (episode list, details sheet, playlists, pickers). Focus is
+// confined to the top one; closing it returns focus where it came from.
+const OVERLAY_STACK = [];
+function openOverlay(id) {
+  const el = document.getElementById(id);
+  if (!OVERLAY_STACK.includes(el)) { el._back = FOC_EL; OVERLAY_STACK.push(el); }
+  el.hidden = false; OVERLAY_SCOPE = el;
+  rebuildFocus(); curIdx = 0; paintFocus();
+  return el;
+}
+function closeOverlay() {
+  const el = OVERLAY_STACK.pop(); if (!el) return;
+  el.hidden = true;
+  OVERLAY_SCOPE = OVERLAY_STACK[OVERLAY_STACK.length - 1] || null;
+  rebuildFocus();
+  const i = el._back ? FOCUSABLES.indexOf(el._back) : -1;
+  if (i >= 0) curIdx = i;
+  paintFocus();
+}
+function closeAllOverlays() { while (OVERLAY_STACK.length) closeOverlay(); }
+function topOverlayId() { const t = OVERLAY_STACK[OVERLAY_STACK.length - 1]; return t ? t.id : null; }
 // Held arrow keys auto-repeat faster than the screen redraws; handle at most
 // one repeat per frame so the highlight never lags behind the remote.
 let NAV_PENDING = null;
@@ -712,6 +1106,9 @@ document.addEventListener('keydown', (e) => {
     case 'ArrowUp':    navKey('up', e.repeat);    e.preventDefault(); break;
     case 'ArrowDown':  navKey('down', e.repeat);  e.preventDefault(); break;
     case 'Enter': case ' ': activate(); e.preventDefault(); break;
+    case '0': case '1': case '2': case '3': case '4': case '5': case '6': case '7': case '8': case '9':
+      if (!document.getElementById('view-search').hidden && !OVERLAY_STACK.length) { typeKey(e.key); e.preventDefault(); }
+      break;
     case 'm': case 'M': {   // remote Menu key: jump to the sidebar
       const el = document.querySelector('.mi.on') || document.querySelector('.mi');
       const i = FOCUSABLES.indexOf(el); if (i >= 0) { curIdx = i; paintFocus(); }
@@ -719,7 +1116,8 @@ document.addEventListener('keydown', (e) => {
     }
     case 'Escape': case 'Backspace':
       if (ARRANGE) { toggleArrange(false); }
-      else if (!document.getElementById('epover').hidden) { closeEpisodes(); }
+      else if (UPNEXT) { cancelUpNext(); }
+      else if (OVERLAY_STACK.length) { closeOverlay(); }
       else if (!document.getElementById('launch').hidden) { hideOverlay(); }
       else { switchView('home'); }
       e.preventDefault(); break;

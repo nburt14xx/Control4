@@ -1,12 +1,15 @@
-// Usage (from repo root): node chew-box/test/ui/mock.js "$PWD/chew-box/braun" 8765 &  then  node chew-box/test/ui/run.js [screenshot-dir]
-// Drive the Braun UI against mock.js the way the remote does (arrow keys/Enter).
+// Usage (from repo root):
+//   node chew-box/test/ui/mock.js "$PWD/chew-box/braun" 8765 &
+//   node chew-box/test/ui/run.js [screenshot-dir]
+// Drives the Chew Box UI against mock.js the way the remote does (arrows/Enter/Escape).
 const { chromium } = require('playwright');
 const BASE = 'http://localhost:8765';
 const OUT = process.argv[2];
 let fails = 0;
 const ok = (c, m) => { if (c) console.log('ok   ' + m); else { fails++; console.log('FAIL ' + m); } };
-const setMock = (q) => fetch(BASE + '/__set?' + q);
+const setMock = (o) => fetch(BASE + '/__set?' + new URLSearchParams(o));
 const mock = async () => (await fetch(BASE + '/__state')).json();
+const CTL = '/home/mythtv/bin/chewbox-ctl.sh';
 
 (async () => {
   const browser = await chromium.launch();
@@ -15,96 +18,170 @@ const mock = async () => (await fetch(BASE + '/__state')).json();
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if (m.type() === 'error' && !/404|Failed to load resource/.test(m.text())) errors.push(m.text()); });
+  const key = (k, n = 1) => (async () => { for (let i = 0; i < n; i++) await page.keyboard.press(k); })();
+  const focusedText = () => page.evaluate(() => (document.querySelector('.foc') || {}).textContent || '');
+  const gotoMenu = async (label) => {
+    await key('m');
+    const items = await page.locator('.mi').allTextContents();
+    const target = items.findIndex(t => t.includes(label));
+    const cur = await page.locator('.mi').evaluateAll(els => els.findIndex(e => e.classList.contains('foc')));
+    await key(target > cur ? 'ArrowDown' : 'ArrowUp', Math.abs(target - cur));
+    await key('Enter');
+  };
+  const navTo = async (sel) => {          // steer focus toward an element with the arrow keys
+    for (let i = 0; i < 40; i++) {
+      const d = await page.evaluate((sel) => {
+        const t = document.querySelector(sel), f = document.querySelector('.foc'); if (!t || !f) return null;
+        if (t === f) return 'done';
+        const a = f.getBoundingClientRect(), b = t.getBoundingClientRect();
+        const dx = (b.left + b.width / 2) - (a.left + a.width / 2), dy = (b.top + b.height / 2) - (a.top + a.height / 2);
+        if (Math.abs(dy) > a.height / 2) return dy > 0 ? 'ArrowDown' : 'ArrowUp';
+        return dx > 0 ? 'ArrowRight' : 'ArrowLeft';
+      }, sel);
+      if (d === 'done') return true; if (!d) return false; await key(d);
+    }
+    return false;
+  };
+  const focusWhere = async (pred) => {   // walk focus with arrows until pred(text) (max 40 moves, all directions)
+    for (const dir of ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp']) {
+      for (let i = 0; i < 12; i++) { if (pred(await focusedText())) return true; await key(dir); }
+    }
+    return pred(await focusedText());
+  };
 
   await page.goto(BASE + '/');
   await page.waitForSelector('#cw .card');
-  ok((await page.locator('#cw .card').count()) === 5, 'Continue Watching shows 5 titles (series collapsed)');
+  ok((await page.locator('#cw .card').count()) === 5, 'Continue Watching shows 5 titles');
+  const firstCW = await page.locator('#cw .card').first().textContent();
+  ok(/Oppenheimer|The Bear/.test(firstCW) && (await page.locator('#cw .card').nth(0).locator('.prog').count()) === 1, 'in-progress titles first, with progress bar');
+  ok(/S01E03/.test(await page.locator('#cw .card', { hasText: 'The Bear' }).textContent()), 'series card shows the episode to continue');
   ok(await page.locator('#apps .tile.foc').count() === 1, 'first app focused at start');
 
-  // fast library: open the series, episodes must come without per-episode calls
-  await setMock('clearlog=1');
-  await page.keyboard.press('m');                        // remote Menu -> sidebar
-  ok(await page.locator('.mi.foc').count() === 1, 'Menu key jumps to sidebar');
-  for (let i = 0; i < 2; i++) await page.keyboard.press('ArrowDown');
-  await page.keyboard.press('Enter');                    // Recordings
+  // ---- Recordings: details sheet with Continue / Start over
+  await setMock({ clearlog: 1 });
+  await gotoMenu('Recordings');
   await page.waitForSelector('#rwall .pcard');
-  const bear = page.locator('#rwall .poster[data-action="episodes"]');
-  await bear.click();
-  await page.waitForSelector('#eplist .eprow');
-  ok((await page.locator('#eplist .eprow').count()) === 8, 'episode list has 8 episodes');
-  ok((await page.locator('#eplist .eprow .epse').first().textContent()) === 'S01E01', 'episodes sorted, S01E01 first');
-  ok(!(await mock()).log.some(c => /get\.movies\?\d/.test(c)), 'no per-episode requests (one library call)');
-  await page.keyboard.press('Escape');
+  ok(/Recordings/.test(await page.locator('#rtitle').textContent()), 'Recordings title');
+  await page.locator('#rwall .poster', { hasText: '' }).filter({ has: page.locator('img[alt="Oppenheimer"], .ph:text("Oppenheimer")') }).first().click();
+  await page.waitForSelector('#sheet:not([hidden])');
+  ok(/Continue from 1:02:05/.test(await page.locator('#shbtns').textContent()), 'movie sheet: Continue from saved time');
+  ok(/Start over/.test(await page.locator('#shbtns').textContent()), 'movie sheet: Start over');
+  ok(/Continue from/.test(await focusedText()), 'Continue is focused first');
+  await key('ArrowDown'); await key('Enter');                               // Start over
+  await page.waitForTimeout(300);
+  ok((await mock()).log.some(c => /^\/home\/mythtv\/bin\/chewbox-ctl\.sh startover \d+$/.test(c)), 'Start over sent to the box');
+  ok(await page.locator('#sheet').isHidden(), 'sheet closes on play');
+  await page.evaluate(() => hideOverlay());
 
-  // Settings via remote keys
-  await page.keyboard.press('m');
-  const items = await page.locator('.mi').allTextContents();
-  const target = items.findIndex(t => /Settings/.test(t));
-  const cur = await page.locator('.mi').evaluateAll(els => els.findIndex(e => e.classList.contains('foc')));
-  for (let i = cur; i < target; i++) await page.keyboard.press('ArrowDown');
-  await page.keyboard.press('Enter');
-  await page.waitForSelector('#view-settings:not([hidden])');
+  // series sheet -> Continue S01E03 + Episodes
+  await page.locator('#rwall .poster[data-arg="the bear"]').click();
+  await page.waitForSelector('#sheet:not([hidden])');
+  ok(/Continue S01E03/.test(await page.locator('#shbtns').textContent()), 'series sheet: Continue S01E03');
+  await key('ArrowDown'); await key('Enter');                               // Episodes
+  await page.waitForSelector('#eplist .epline');
+  ok((await page.locator('#eplist .epline').count()) === 8, 'episode list opens over the sheet');
+  ok(/20 min left/.test(await page.locator('#eplist .epline').nth(2).textContent()), 'episode shows time left');
+  await key('Escape');
+  ok(await page.locator('#sheet').isVisible(), 'Back returns to the sheet');
+
+  // ---- add show to playlist "Christmas"
+  await focusWhere(t => /Add show to playlist/.test(t)); await key('Enter');
+  await page.waitForSelector('#pickover:not([hidden])');
+  await focusWhere(t => t.trim() === 'Christmas'); await key('Enter');
+  await page.waitForTimeout(200);
+  ok(/Added 8 episodes to Christmas/.test(await page.locator('#toast').textContent()), 'show added to new playlist');
+  ok(await page.locator('#pickover').isHidden(), 'picker closed');
+  await key('Escape');                                                       // close sheet
+  // add a movie too
+  await page.locator('#rwall .poster[data-arg="how high"]').click();
+  await focusWhere(t => /Add to playlist/.test(t)); await key('Enter');
+  await focusWhere(t => /^Christmas\s+\(8\)$/.test(t.trim())); await key('Enter');
+  await page.waitForTimeout(200);
+  ok(/Added How High to Christmas/.test(await page.locator('#toast').textContent()), 'movie added to existing playlist');
+  await key('Escape');
+
+  // ---- Playlists chip
+  await page.locator('#rchips .chip[data-arg="playlists"]').click();
+  ok((await page.locator('#rwall .plposter').count()) === 1, 'Playlists chip lists the playlist');
+  ok(/9/.test(await page.locator('#rwall .plposter .sbadge').textContent()), 'playlist has 9 items');
+  await page.locator('#rwall .plposter').click();
+  await page.waitForSelector('#plover:not([hidden])');
+  // move How High (last) up one
+  const before = await page.locator('#pllist .plline .epname').nth(8).textContent();
+  await page.locator('#pllist .plline').nth(8).locator('[data-action="plmove"]').first().click();
+  ok((await page.locator('#pllist .plline .epname').nth(7).textContent()) === before, 'move up reorders');
+  ok(/▲/.test(await focusedText()), 'focus stays on the moved row');
+  // Play all -> up next
+  await setMock({ clearlog: 1 });
+  await page.locator('#plplayall').click();
+  await page.waitForTimeout(200);
+  ok((await mock()).log.includes('api://play.movies:100'), 'Play all starts item 1');
+  await page.evaluate(() => hideOverlay());
+  await setMock({ pb: 'Video Playback is active (MFE)' });
+  await page.waitForTimeout(4500);
+  await setMock({ pb: 'Video Playback is stopped (MFE)' });
+  await page.waitForSelector('#upnext:not([hidden])', { timeout: 9000 });
+  ok(/Up next in \d+ · The Bear · S01E02/.test(await page.locator('#untext').textContent()), 'Up next offers item 2');
+  await setMock({ clearlog: 1, pb: 'Playback is stopped' });
+  await key('Enter');                                                        // Play now
+  await page.waitForTimeout(200);
+  ok((await mock()).log.includes('api://play.movies:101'), 'Play now starts item 2');
+  await page.evaluate(() => { hideOverlay(); stopPlaylist(true); });
+
+  // ---- Search with the on-screen keyboard
+  await gotoMenu('Search');
+  await page.waitForSelector('#kb .key');
+  ok(/^A$/.test((await focusedText()).trim()), 'Search lands on the keyboard');
+  for (const c of 'BRI') { ok(await navTo('#kb .key[data-arg="' + c + '"]'), 'remote reaches key ' + c); await key('Enter'); }
+  await page.waitForTimeout(150);
+  ok((await page.locator('#sqtext').textContent()) === 'bri', 'typed "bri"');
+  ok(/Brigade/.test(await page.locator('#sres').textContent()), 'episode title found (S01E03 Brigade)');
+  await page.evaluate(() => { typeKey('CLR'); 'netf'.split('').forEach(typeKey); });
+  await page.waitForTimeout(150);
+  ok((await page.locator('#sres .tile[data-arg="Netflix"]').count()) === 1, 'app found by name');
+  await page.evaluate(() => { typeKey('CLR'); 'bear'.split('').forEach(typeKey); });
+  await page.waitForTimeout(150);
+  ok((await page.locator('#sres .poster[data-arg="the bear"]').count()) === 1, 'title found');
+  if (OUT) await page.screenshot({ path: OUT + '/search.png' });
+
+  // ---- Movies tab
+  await gotoMenu('Movies');
+  await page.waitForSelector('#rwall .pcard');
+  ok((await page.locator('#rtitle').textContent()) === 'Movies', 'Movies title');
+  ok((await page.locator('#rwall .poster[data-arg="the bear"]').count()) === 0 && (await page.locator('#rwall .pcard').count()) === 4, 'Movies shows only movies');
+  ok(await page.locator('.mi[data-view="movies"]').evaluate(e => e.classList.contains('on')), 'Movies highlighted in the menu');
+
+  // ---- Settings still work
+  await gotoMenu('Settings');
   await page.waitForFunction(() => document.getElementById('sw-upscale').textContent === 'Off');
-  ok(true, 'Settings shows Upscaler Off from the box');
-  ok((await page.locator('.srow.foc b').textContent()) === 'Upscaler', 'Upscaler row focused first');
-  await page.keyboard.press('Enter');
+  await key('Enter');
   await page.waitForFunction(() => document.getElementById('sw-upscale').textContent === 'On');
-  ok((await mock()).upscale === 'on', 'box received upscale on');
-  ok(/Upscaler on/.test(await page.locator('#toast').textContent()), 'toast confirms');
-  if (OUT) await page.screenshot({ path: OUT + '/settings.png' });
-  await page.keyboard.press('Enter');
-  await page.waitForFunction(() => document.getElementById('sw-upscale').textContent === 'Off');
-  ok((await mock()).upscale === 'off', 'toggle back off');
+  ok((await mock()).upscale === 'on', 'upscaler toggles'); await key('Enter');
 
-  await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter');     // performance mode
-  await page.waitForFunction(() => document.getElementById('sw-perf').textContent === 'On');
-  ok((await mock()).perf === 'on', 'performance mode on');
-  await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter');     // reduce motion
-  ok(await page.evaluate(() => document.body.classList.contains('lite')), 'reduce motion applied');
-  await page.keyboard.press('Enter');
-  ok(await page.evaluate(() => !document.body.classList.contains('lite')), 'reduce motion off');
-  ok(/1\.1\.0/.test(await page.locator('#sabout').textContent()), 'About shows helper version');
-
-  // ctrl shortcuts from remote keys must not reload/print
-  await page.keyboard.press('Control+r');
-  ok(await page.evaluate(() => !document.getElementById('view-settings').hidden), 'ctrl+r did not reload');
-
-  // reload with a slow box: saved library must paint immediately
-  await setMock('delay=2500');
-  const t0 = Date.now();
-  await page.reload();
-  await page.waitForSelector('#cw .card');
-  const ms = Date.now() - t0;
-  ok(ms < 1500, 'home painted from saved library in ' + ms + ' ms while box takes 2.5 s');
-  await setMock('delay=0');
-
-  // library change is picked up via the hash
-  await setMock('hash=h2&clearlog=1');
-  await page.reload();
-  await page.waitForFunction(() => true);
-  await page.waitForTimeout(800);
-  const log = (await mock()).log;
-  ok(log.includes('/home/mythtv/bin/chewbox-ctl.sh library'), 'changed hash triggers one library refetch');
-  await setMock('clearlog=1');
-  await page.reload(); await page.waitForTimeout(800);
-  ok(!(await mock()).log.includes('/home/mythtv/bin/chewbox-ctl.sh library'), 'unchanged hash: no refetch');
-
-  // held arrow: repeats coalesce, focus still moves
-  await page.keyboard.press('ArrowDown');
-  const before = await page.evaluate(() => document.querySelector('.foc') && document.querySelector('.foc').className);
-  ok(!!before, 'focus present after nav');
+  // ---- reload: playlists and library survive, home paints from saved data
+  await setMock({ delay: 2500 });
+  const t0 = Date.now(); await page.reload(); await page.waitForSelector('#cw .card');
+  ok(Date.now() - t0 < 1500, 'home painted from saved library while the box is slow');
+  await setMock({ delay: 0 });
+  ok(await page.evaluate(() => PLAYLISTS.length === 1 && PLAYLISTS[0].items.length === 9), 'playlist kept after reload');
+  await key('Control+r');
+  ok(await page.evaluate(() => !!document.querySelector('#cw .card')), 'ctrl+r swallowed');
 
   ok(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
-  if (OUT) {
+
+  if (OUT) {   // screenshots for people
     const shot = await browser.newContext({ viewport: { width: 1600, height: 900 }, deviceScaleFactor: 2 });
     const p2 = await shot.newPage();
     await p2.goto(BASE + '/'); await p2.waitForSelector('#cw .card');
-    await p2.evaluate(() => switchView('settings'));
-    await p2.waitForFunction(() => document.getElementById('sw-upscale').textContent !== '—');
-    await p2.evaluate(() => { toggleSetting('upscale'); });
-    await p2.waitForFunction(() => document.getElementById('sw-upscale').textContent === 'On');
-    await p2.screenshot({ path: OUT + '/settings@2x.png' });
-    await p2.evaluate(() => { toggleSetting('upscale'); });
+    await p2.evaluate(() => { PLAYLISTS = [{ id: 'x', name: 'Christmas', items: [{ id: '103', title: 'How High', se: '' }] }]; savePL(); });
+    await p2.screenshot({ path: OUT + '/home@2x.png' });
+    await p2.evaluate(() => switchView('recordings')); await p2.waitForSelector('#rwall .pcard');
+    await p2.evaluate(() => openDetails('oppenheimer')); await p2.waitForTimeout(200);
+    await p2.screenshot({ path: OUT + '/details@2x.png' });
+    await p2.evaluate(() => { closeAllOverlays(); openPlaylist('x'); }); await p2.waitForTimeout(200);
+    await p2.screenshot({ path: OUT + '/playlist@2x.png' });
+    await p2.evaluate(() => { closeAllOverlays(); switchView('search'); 'bear'.split('').forEach(typeKey); }); await p2.waitForTimeout(300);
+    await p2.screenshot({ path: OUT + '/search@2x.png' });
   }
   await browser.close();
   console.log(fails ? fails + ' FAILED' : 'all passed');

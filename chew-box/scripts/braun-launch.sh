@@ -4,9 +4,16 @@
 ## ~/.config/autostart/braun-home.desktop. Reversible (see roadmap).
 export DISPLAY=:0
 URL="http://localhost:6555/braun/"
+# Chrome profile for the home screen. It holds app order, playlists and
+# screen settings, so it lives in the home folder: /tmp is emptied at boot.
+PROFILE=/home/mythtv/.config/braun-kiosk
+if [ ! -d "$PROFILE" ] && [ -d /tmp/braun-kiosk ]; then
+  mkdir -p "$(dirname "$PROFILE")" && cp -a /tmp/braun-kiosk "$PROFILE" 2>/dev/null
+fi
+mkdir -p "$PROFILE"
 
 # already running? just make sure it's on top.
-if pgrep -f "user-data-dir=/tmp/braun-kiosk" >/dev/null; then
+if pgrep -f "user-data-dir=.*braun-kiosk" >/dev/null; then
   for i in $(seq 1 20); do wmctrl -a "Modulus" 2>/dev/null; sleep 1; done
   exit 0
 fi
@@ -25,7 +32,7 @@ for i in $(seq 1 30); do curl -s -o /dev/null --max-time 2 "$URL" && break; slee
 # Speed flags: keep the home screen awake while an app covers it (so Home is
 # instant instead of a cold repaint) and rasterize on the GPU.
 /usr/bin/google-chrome-stable --new-window --kiosk --app="$URL" \
-  --user-data-dir=/tmp/braun-kiosk --no-first-run --disable-translate \
+  --user-data-dir="$PROFILE" --no-first-run --disable-translate \
   --password-store=basic --overscroll-history-navigation=0 \
   --disable-background-timer-throttling --disable-renderer-backgrounding \
   --disable-backgrounding-occluded-windows --enable-gpu-rasterization \

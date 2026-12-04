@@ -76,15 +76,10 @@
       </div>
     </section>
 
-    <!-- MOVIES (stub) -->
-    <section class="view soon" id="view-movies" hidden>
-      <div class="soonbox"><h2>Movies</h2><p>The searchable cover-art wall lands here.</p></div>
-    </section>
-
     <!-- RECORDINGS -->
     <section class="view" id="view-recordings" hidden>
       <div class="vhead">
-        <div class="vtitle">Recordings</div>
+        <div class="vtitle" id="rtitle">Recordings</div>
         <div class="libhead">
           <label class="search" data-nav data-action="focussearch">
             <span class="ic">⌕</span>
@@ -95,15 +90,24 @@
           <button class="chip on" data-nav data-action="chip" data-arg="all">All</button>
           <button class="chip" data-nav data-action="chip" data-arg="movies">Movies</button>
           <button class="chip" data-nav data-action="chip" data-arg="shows">Shows</button>
+          <button class="chip" data-nav data-action="chip" data-arg="playlists">Playlists</button>
           <span class="count" id="rcount"></span>
         </div>
       </div>
       <div class="rgrid" id="rwall"></div>
     </section>
 
-    <!-- SEARCH (stub) -->
-    <section class="view soon" id="view-search" hidden>
-      <div class="soonbox"><h2>Search</h2><p>Search everything — recordings, movies, and streaming apps.</p></div>
+    <!-- SEARCH -->
+    <section class="view" id="view-search" hidden>
+      <div class="vhead"><div class="vtitle">Search</div></div>
+      <div class="srch">
+        <div class="kbcol">
+          <div class="sq"><span class="ic">⌕</span><span id="sqtext"></span><i class="caret"></i></div>
+          <div class="kb" id="kb"></div>
+          <div class="kbhint">The remote's number keys type digits.</div>
+        </div>
+        <div class="sres" id="sres"></div>
+      </div>
     </section>
 
     <!-- SETTINGS -->
@@ -161,6 +165,66 @@
       <input id="epinput" type="text" placeholder="Search episodes…" autocomplete="off" spellcheck="false">
     </label>
     <div class="eplist" id="eplist"></div>
+  </div>
+</div>
+
+<!-- details sheet: continue / start over / episodes / add to playlist -->
+<div id="sheet" class="ovl" hidden>
+  <div class="sheetpanel">
+    <div class="sheetart poster" id="shart"></div>
+    <div class="sheetbody">
+      <div class="shtitle" id="shtitle"></div>
+      <div class="shsub" id="shsub"></div>
+      <div class="shbtns" id="shbtns"></div>
+    </div>
+  </div>
+</div>
+
+<!-- playlist picker: add to / new / rename -->
+<div id="pickover" class="ovl" hidden>
+  <div class="eppanel pkpanel">
+    <div class="ephead">
+      <div class="eptitle" id="pktitle">Add to playlist</div>
+      <button class="epclose" data-nav data-action="close">✕&nbsp;Close</button>
+    </div>
+    <div class="pklbl" id="pkexlbl">Your playlists</div>
+    <div class="pkexisting" id="pkexisting"></div>
+    <div class="pklbl" id="pknewlbl">New playlist</div>
+    <div class="chips pkpresets" id="pkpresets"></div>
+    <div class="pkcustom">
+      <label class="search" data-nav data-action="focusplname">
+        <span class="ic">✎</span>
+        <input id="plname" type="text" placeholder="Or type a name (keyboard)…" autocomplete="off" spellcheck="false" maxlength="40">
+      </label>
+      <button class="pkbtn" data-nav data-action="plnewcustom">Create</button>
+    </div>
+  </div>
+</div>
+
+<!-- one playlist -->
+<div id="plover" class="ovl" hidden>
+  <div class="eppanel">
+    <div class="ephead">
+      <div class="eptitle" id="pltitle">Playlist</div>
+      <button class="epclose" data-nav data-action="close">✕&nbsp;Close</button>
+    </div>
+    <div class="plbar">
+      <button class="pkbtn main" id="plplayall" data-nav data-action="plplayall">▶&nbsp;&nbsp;Play all</button>
+      <button class="pkbtn" data-nav data-action="plrename">✎&nbsp;&nbsp;Rename</button>
+      <button class="pkbtn" id="pldel" data-nav data-action="pldelete">🗑&nbsp;&nbsp;Delete</button>
+    </div>
+    <div class="eplist" id="pllist"></div>
+  </div>
+</div>
+
+<!-- playlist: up next -->
+<div id="upnext" class="ovl upnext" hidden>
+  <div class="unpanel">
+    <div class="untext" id="untext">Up next</div>
+    <div class="plbar">
+      <button class="pkbtn main" data-nav data-action="upnow">▶&nbsp;&nbsp;Play now</button>
+      <button class="pkbtn" data-nav data-action="upstop">Stop playlist</button>
+    </div>
   </div>
 </div>
 
