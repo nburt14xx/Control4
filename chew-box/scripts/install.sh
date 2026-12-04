@@ -15,7 +15,7 @@ if [ -f "$UI/index.html" ]; then
   cp -p "$UI"/index.html "$UI"/app.css "$UI"/app.js "$UI.prev"/ 2>/dev/null || true
 fi
 cp "$SRC"/braun/index.html "$SRC"/braun/app.css "$SRC"/braun/app.js "$UI"/
-for f in chewbox-ctl.sh braun-launch.sh diagnostics.sh; do
+for f in chewbox-ctl.sh braun-launch.sh diagnostics.sh chewbox-investigate.sh; do
   cp "$SRC/bin/$f" "$BIN/$f" && chmod +x "$BIN/$f"
 done
 ln -sfn "$UI" "$HTSRV/braun" 2>/dev/null || true

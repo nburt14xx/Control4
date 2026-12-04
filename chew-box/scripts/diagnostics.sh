@@ -10,7 +10,7 @@ line(){ echo; echo "========== $* =========="; }
 
 line "MACHINE (what hardware this really is)"
 echo "model: $(cat /sys/class/dmi/id/sys_vendor 2>/dev/null) $(cat /sys/class/dmi/id/product_name 2>/dev/null) / board $(cat /sys/class/dmi/id/board_name 2>/dev/null)"
-echo "box says: $(hwconfig 2>/dev/null | head -1) / sysmodel $(hwconfig sysmodel 2>/dev/null) / swmodel $(hwconfig swmodel 2>/dev/null)"
+echo "box config says: $(grep -hE '^(sysmodel|swmodel)=' /home/mythtv/.scripts.cfg /etc/scripts.cfg 2>/dev/null | tr '\n' ' ')"   # read from the config: the box's hwconfig tool can write files
 echo "os: $(. /etc/os-release 2>/dev/null; echo "$PRETTY_NAME") / kernel $(uname -r)"
 echo "cpu: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-) / $(nproc) threads / max $(cat /sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq 2>/dev/null) kHz / governor $(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null)"
 free -h 2>/dev/null | sed -n 1,3p
