@@ -49,6 +49,15 @@ sudo cp /home/mythtv/braun/mainmenu.sh.stock.bak /opt/System/bin/mainmenu.sh
 
 ---
 
+## 1b. AFTER THE INVESTIGATION RUN
+
+The at-home order is in [`CHEW-BOX-HOME-RUNBOOK.md`](CHEW-BOX-HOME-RUNBOOK.md): investigate first (read-only), **then revise the code from the results, then install** one stage at a time. The current bundle and driver are a first draft written without the real box; expect edits before anything is installed.
+
+**Found during investigation** (fill in from the result files; decide per item: fix now / add now / later):
+- [ ] *(nothing yet)*
+
+---
+
 ## 2. RECORDING — the headline feature (highest priority)
 
 *"The entire reason Modulus is $8,000 is because you can record streaming services."*

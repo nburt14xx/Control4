@@ -59,9 +59,38 @@ Send back the four `~/chewbox-investigation-*.txt` files (from the PC:
 | Can performance mode work (permissions) | 8 |
 | Display/sleep behaviour for overnight recording; is `/tmp` wiped at boot | 3, 6 |
 
-**Stop here.** I read the files and adjust anything that doesn't match before
-we install. Manual recording working in step 4 is also the gate for all
-recording work later.
+**Stop here. Nothing gets installed on the box yet.**
+
+## Stage 1b. Revise the code from what we learned (expected, not optional)
+
+Everything built so far was written without seeing the real box. Treat the
+current bundle and driver as a first draft: the investigation results will
+almost certainly mean edits, and the build installed in stage 2 is the
+revised one, not today's.
+
+1. I go through the four files against the list below and say what matched
+   and what didn't.
+2. Code is corrected, tests updated, a new bundle and driver are built.
+3. Anything new the results turn up (things worth adding, not just fixing)
+   goes on the "Found during investigation" list in the roadmap, and we
+   decide together which of those go in now and which later.
+4. Only then stage 2, with the new files.
+
+**Assumptions most likely to need changing**
+
+| Assumption in the code today | Result that would change it |
+|---|---|
+| Status lines look like "Video Playback is active (MFE)", "(App open: Netflix:0)" | Different wording in the movie / app / recording runs |
+| App tiles launch by file-name stem (Disney, Paramount ...) | Section 4 shows a name finding no launcher, or the wrong one |
+| Resume points: `bookmarkdb` + `filemarkup`, frame count / frame rate | Section 7 shows other columns, units or file-name forms |
+| The Home-button edit is in place and keeps the home screen alive | Section 2 shows stock, or an edit that does something else |
+| Home screen window is titled "Modulus" | Window list in section 1 |
+| Recorder is the newer one, HEVC, 30 fps, up to 3 windows | Section 5 and the recording run |
+| The box is limited to 1080p and has no heavy upscaling headroom | Section 9 (graphics chip, encode/decode list, load) |
+| Performance mode can be switched (permissions) | Section 8 |
+| The old profile in `/tmp` is wiped at boot | Section 3 |
+
+Manual recording working in step 4 is also the gate for all recording work later.
 
 ---
 
