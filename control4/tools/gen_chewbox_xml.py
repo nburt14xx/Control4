@@ -56,7 +56,7 @@ EVENTS = [
     ("Chew Box Online", "When NAME answers again after being unreachable"),
     ("Chew Box Offline", "When NAME stops answering"),
     # new events go at the end: Composer programming refers to events by number
-    ("Refused While Recording", "When NAME did not open an app, play a library item or stop playback, because a stream recording is running"),
+    ("Refused While Recording", "When NAME did not open an app or the web browser, play a library item or stop playback, because a stream recording is running"),
 ]
 
 

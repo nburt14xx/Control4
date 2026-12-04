@@ -17,48 +17,98 @@ menus on the TV; this driver sends it remote keys and reports what it is doing.<
 <li>Actions tab: <b>Test Connection</b> should print <code>OK</code> and fill <b>Chew Box API Version</b>.</li>
 <li>Actions tab: <b>Refresh App List</b> fills <b>Installed Apps</b> and the app list for the <b>Launch App</b> command.</li>
 </ol>
+<p>The box needs the Chew Box bundle 1.4.0 or later. Its helper, <code>chewbox-ctl.sh</code>, lives in
+<code>/home/mythtv/chewbox/bin</code>; the driver uses it to see stream recordings and to switch the upscaler.
+Without it, recordings are read from the box's own status line, which is less reliable.</p>
 
 <h2>Remote and touchscreen</h2>
 <table>
 <tr><th>Button</th><th>Sends</th></tr>
-<tr><td>Arrows, OK, Back/Cancel, Menu</td><td>Same key on the box (works in the Chew Box UI, streaming apps and MythTV). Holding an arrow on a touchscreen repeats it.</td></tr>
-<tr><td>Play, Pause</td><td>Play/pause. In MythTV the driver skips a Play that would pause (the box only has a toggle).</td></tr>
-<tr><td>Stop</td><td>Stop in MythTV / the video player; <b>pause</b> in streaming apps (they have no stop). In apps Pause is a toggle, so a second Stop resumes.</td></tr>
+<tr><td>Arrows, OK, Back/Cancel, Menu</td><td>Same key on the box (works in the Chew Box UI, streaming apps and MythTV). Holding an arrow on a touchscreen repeats it (not Left/Right inside an app, see below).</td></tr>
+<tr><td>Play, Pause</td><td>Play/pause. In MythTV and the box's video player the driver skips a Play that would pause (the box only has a toggle). In streaming apps Play and Pause are the same toggle.</td></tr>
+<tr><td>Stop</td><td>Stop in MythTV / the video player, and in the box's other player (Mpv), which plays files the first can't index, such as a stream recording that ended on its timer (the helper stops that one). In streaming apps (they have no stop) it sends the same play/pause toggle, so a second Stop resumes.</td></tr>
 <tr><td>Skip Fwd / Rev</td><td>Skip ahead / back (commercial skip in MythTV)</td></tr>
 <tr><td>Scan Fwd / Rev</td><td>Right / Left</td></tr>
 <tr><td>Page Up / Down, digits</td><td>Same key</td></tr>
 <tr><td>Record, Guide, Info, *, #, Red, Green, Yellow, Blue, Channel Up/Down, DVR</td>
 <td>Whatever its <b>Playing: … key</b> or <b>Menus: … key</b> property says. "Playing" applies while a streaming app is open or a video plays; "Menus" otherwise.</td></tr>
 </table>
-<p><b>Inside streaming apps</b> the box itself adds to some keys: Left/Right (and Scan) also act as the
-browser's Back/Forward for most apps (a click on the app's own back button for Hulu, Disney+, Paramount+,
-Apple TV+, Discovery+), Page Up/Down zoom the page, and the box brings the app window to the front. After
-Left/Right and Page Up/Down the driver waits a quarter second before the next key, so that key does not
-arrive with the box's Alt still held (Alt+6 restarts the box). Guide and Favorites are not sent into an app
-(in Chrome they open the find bar and a second window).</p>
-<p><b>Record</b> defaults to <i>Stream Record</i> (starts or stops recording what's on screen). Change it in the
-<b>Playing: Record key</b> / <b>Menus: Record key</b> properties.</p>
+
+<p><b>Inside streaming apps</b> the box itself adds an action to some keys, and brings the app window to the front:</p>
+<ul>
+<li><b>Left/Right (and Scan)</b> also do the box's Back/Forward. YouTube, Max, Peacock, STARZ and the web browser:
+browser history back/forward (Left may leave the video). Hulu, Disney+, Paramount+, Apple TV+, CBS, Discovery+,
+Spectrum, AT&amp;T: a click on the app's own seek button plus a double click where the pointer is. Netflix, Amazon,
+NFL, Plex: only the arrow (the pointer jumps to the top-left corner).</li>
+<li><b>Page Up/Down</b> zoom the page in and out. There is no zoom reset from Control4: page the other way. The zoom
+may stay for the next time the app opens (check on the box).</li>
+<li>So in apps these keys go <b>once per press</b>, even when held, and the next key waits half a second after
+Left, Right, Scan, Page Up and Page Down. A key sent sooner can arrive while the box still holds its own Alt (or
+Ctrl) key, and Alt+6 restarts the box.</li>
+<li><b>Guide</b> and <b>Favorites</b> (as bound keys or Run Action) are not sent into an app: in Chrome they would
+open the find bar (which then swallows the arrows) and a second browser window.</li>
+<li>Play, Pause and Stop probably do nothing on Disney+, Paramount+, Apple TV+, Discovery+ and Plex (the box's
+pause click for those apps is broken; check on the box).</li>
+<li><b>Exit App</b> (default: Red) is ignored by the box for about 8 seconds after an app opens.</li>
+</ul>
+
+<p><b>Record</b> defaults to <i>Stream Record</i>: the box's own Record key, which opens the box's record prompts on
+the TV. On the first prompt ("Click OK to start recording …") press <b>Edit</b>, not OK: OK fails for Netflix, Hulu
+and Tubi and closes every app window and the Chew Box home screen (the home screen comes back by itself once nothing
+plays). For the length, "1" means one hour. Change the key in the <b>Playing: Record key</b> / <b>Menus: Record
+key</b> properties.</p>
+
+<h2>While a stream recording runs</h2>
+<p>The driver knows a recording runs from the box's process list (through the helper), and shows it in RECORDING
+and RECORDING_APP.</p>
+<ul>
+<li><b>Launch App</b>, <b>Play Library Item</b> and <b>Stop Playback</b> are refused, and the event
+<i>Refused While Recording</i> fires instead. Each of them closes the open app first, even the one being recorded,
+and the recorder would go on recording a closed window. Run Action <b>Web Browser</b> is refused too: it opens a
+second app window over the recorded one, and what that does to a recording is not known.</li>
+<li><b>Exit App</b> is still sent. Where the box still listens for it, it asks "This app is recording - stop and
+exit?" before it stops a recording. After a recording started with the Record key the box most likely no longer
+listens, so Exit App may do nothing (check on the box).</li>
+<li>With an app open, Left, Right, Scan, Page Up/Down, Play, Pause and Stop are not sent: the recorded app keeps the
+keyboard and they would act on the recording. Up, Down, OK, Back and digits still go, so an app's "Are you still
+watching?" can be answered.</li>
+<li>Avoid <b>Go Home</b>: it closes no app during a recording, but the box's Home clicks near the top-left corner of
+the screen, which may land on the recorded app.</li>
+<li>When the recording's time is up only the recorder stops. The app stays open and the room stays silent until the
+app is closed (Go Home, Stop Playback or room off; Exit App may do nothing, see above).</li>
+</ul>
 
 <h2>Power</h2>
 <p><b>When Selected</b>: what happens when the room selects Chew Box. Default shows the Chew Box home screen
-unless something is already playing.<br>
-<b>When Room Turns Off</b>: default closes the streaming app (or stops MythTV playback). It never stops
-anything while a stream recording is running: it asks the box first (from the running processes, which is
-more reliable than the box's status line).</p>
+unless something is already playing (the helper is asked too: the box's status line can call a video in its other
+player, Mpv, stopped).<br>
+<b>When Room Turns Off</b>: default closes the streaming app (or stops MythTV or library playback). It asks the box first
+(from the running processes, which is more reliable than the box's status line) and never stops anything while a
+stream recording is running. An app whose recording has ended is closed, so the sound comes back.</p>
 
 <h2>Programming</h2>
 <p><b>Commands</b>: Launch App, Play Library Item (by library id), Run Action (any key action), Go Home,
 Stop Playback, Stream Record, Set Upscaler, Restart MythTV Frontend.</p>
-<p><b>Launch App</b> does nothing while a stream recording runs (opening an app closes the open one, even the
-one being recorded) and fires <i>App Launch Refused</i> instead.</p>
+<ul>
+<li><b>Launch App</b>: names come from the box's list (Refresh App List). Opening an app closes the open one. The
+same app asked for twice within 5 seconds opens once.</li>
+<li><b>Play Library Item</b> plays the box's usual way: a series episode rolls on through the rest of its season.
+Stop ends that reliably; Back may not. Library ids can change if the box's library is reset.</li>
+<li><b>Run Action</b> "Web Browser" opens the box's web browser (not while a stream recording runs). Control4
+cannot type into it or move a pointer; Go Home, Exit App or Stop Playback close it. "MythTV Recordings" brings MythTV's own window to the front.</li>
+</ul>
 <p><b>Events</b>: Power On/Off, Playback Started/Paused/Stopped, App Opened/Closed, Recording Started/Stopped,
-Chew Box Online/Offline, App Launch Refused. Good for lighting scenes, e.g. dim on <i>App Opened</i>.</p>
+Chew Box Online/Offline, Refused While Recording. Good for lighting scenes, e.g. dim on <i>App Opened</i>;
+use <i>Refused While Recording</i> to tell the room why nothing happened.</p>
 <p><b>Variables</b>: POWER_STATE, ONLINE, PLAYBACK_STATE (playing, paused, stopped, app, unknown),
-CURRENT_APP, RECORDING, RECORDING_APP, UPSCALER.</p>
+CURRENT_APP, RECORDING, RECORDING_APP, UPSCALER. CURRENT_APP and RECORDING_APP hold the box's own name for the app,
+e.g. Netflix, Hulu, Disneyplus, Paramountplus, YouTubeTV, VoiceWebSearch (the web browser). Apps never report
+paused: PLAYBACK_STATE stays <i>app</i>.</p>
 
 <h2>Upscaler</h2>
-<p>The box can switch its video player to sharper (bicubic) upscaling for recordings, movies and discs.
-Turn it on or off from the Chew Box Settings screen on the TV, the <b>Set Upscaler</b> command (On, Off, Toggle),
+<p>The box can switch its video player to sharper (bicubic) upscaling. It helps DVDs, lower-resolution files and
+1080p movies the box shows at 4K; it makes no difference to 1080p stream recordings. Turn it on or off from the
+Chew Box Settings screen on the TV, the <b>Set Upscaler</b> command (On, Off, Toggle),
 or bind <b>Toggle Upscaler</b> to a spare key (for example <b>Menus: Blue key</b>). The <b>Upscaler</b> property and
 the UPSCALER variable show the current state. It applies to the next video started; streaming apps are
 upscaled by the TV. The box resets its player settings every time MythTV starts; the box side puts "On"
@@ -67,6 +117,7 @@ back by itself within two minutes. Needs <code>chewbox-ctl.sh</code> 1.4.0 or la
 
 <h2>Status polling</h2>
 <p>The driver asks the box what it's doing every 5 seconds by default (every 30 seconds while the room is off).
+While an app is open or a recording runs, each poll also asks the helper about recordings.
 Set <b>Status Polling</b> to Off to stop; events and variables then stop updating.</p>
 
 <h2>Not yet in this version</h2>

@@ -835,5 +835,98 @@ test("every action in driver.xml is known to the driver, and back", function()
   end
 end)
 
+------------------------------------------------------------------------------
+-- The box's other video player (Mpv): key.stop doesn't end it, and the box's
+-- status line can call it stopped. The helper sees it and ends it.
+------------------------------------------------------------------------------
+local function withHelper() CB.Post("ctl:status"); answer(CTL .. "status", "upscale=off\nrecording=\n") end
+
+test("Stop also has the helper end a video in the box's Mpv", function()
+  withHelper()
+  CB.ApplyStatus(CB.ParsePlayback("Video Playback is active (MFE)"))
+  ReceivedFromProxy(5002, "STOP", {})
+  local u = unanswered()
+  assert(has(u, CTL .. "stop") and has(u, "key.stop"), table.concat(u, ","))
+  drain("stop=none")
+  eq(fake.props["Upscaler"], "Off", "the stop answer is not read as the status list")
+  -- the same from a button bound to the Stop action, even when the box says stopped
+  CB.ApplyStatus(CB.ParsePlayback("Video Playback is stopped (MFE)"))
+  CB.RunAction("Stop")
+  u = unanswered()
+  assert(has(u, CTL .. "stop") and has(u, "key.stop"), table.concat(u, ","))
+  drain()
+  -- in an app Stop stays the play/pause toggle, and nothing else is asked
+  CB.ApplyStatus(CB.ParsePlayback("Video Playback is active (App open: Netflix:0)"))
+  ReceivedFromProxy(5002, "STOP", {}); answer("key.pause")
+  eq(#unanswered(), 0)
+end)
+
+test("without the helper Stop is the box's key alone", function()
+  CB.ApplyStatus(CB.ParsePlayback("Video Playback is active (MFE)"))
+  ReceivedFromProxy(5002, "STOP", {}); answer("key.stop")
+  eq(#unanswered(), 0)
+end)
+
+test("room off stops a video in Mpv the box calls stopped", function()
+  ReceivedFromProxy(5002, "ON", {}); drain("Playback is stopped")
+  withHelper()
+  CB.ApplyStatus(CB.ParsePlayback("Video Playback is stopped (MFE)"))
+  ReceivedFromProxy(5002, "OFF", {})
+  answer(CTL .. "rec", "recording=\naltplay=1\n")
+  local u = unanswered()
+  assert(has(u, CTL .. "stop") and has(u, "key.stop"), table.concat(u, ","))
+  drain()
+  -- nothing in Mpv, nothing playing: nothing sent
+  reset()
+  ReceivedFromProxy(5002, "ON", {}); drain("Playback is stopped")
+  withHelper()
+  CB.ApplyStatus(CB.ParsePlayback("Playback is stopped"))
+  ReceivedFromProxy(5002, "OFF", {})
+  answer(CTL .. "rec", "recording=\naltplay=0\n")
+  eq(#unanswered(), 0)
+end)
+
+test("room on sends no Home over a video in Mpv", function()
+  withHelper()
+  ReceivedFromProxy(5002, "ON", {})
+  answer("state.playback", "Playback is stopped"); answer(CTL .. "status", "upscale=off\nrecording=\n")
+  assert(not has(sent(), "key.home"), "asks the helper first")
+  answer(CTL .. "rec", "recording=\naltplay=1\n")
+  drain()
+  assert(not has(sent(), "key.home"))
+  -- once it has ended, Home again
+  reset()
+  withHelper()
+  ReceivedFromProxy(5002, "ON", {})
+  answer("state.playback", "Playback is stopped"); answer(CTL .. "status", "upscale=off\nrecording=\n")
+  answer(CTL .. "rec", "recording=\naltplay=0\n")
+  assert(has(unanswered(), "key.home"))
+  -- the helper did not answer: as before, Home
+  reset()
+  withHelper()
+  ReceivedFromProxy(5002, "ON", {})
+  answer("state.playback", "Playback is stopped"); answer(CTL .. "status", "upscale=off\nrecording=\n")
+  answer(CTL .. "rec", "", 500)
+  assert(has(unanswered(), "key.home"))
+  -- a recording the helper sees: no Home
+  reset()
+  withHelper()
+  ReceivedFromProxy(5002, "ON", {})
+  answer("state.playback", "Playback is stopped"); answer(CTL .. "status", "upscale=off\nrecording=\n")
+  answer(CTL .. "rec", "recording=Netflix:0\naltplay=0\n")
+  assert(not has(sent(), "key.home"))
+end)
+
+test("the web browser is not opened while a stream recording runs", function()
+  CB.Post("ctl:status"); answer(CTL .. "status", "recording=Netflix:0\n")
+  ExecuteCommand("Run Action", { Action = "Web Browser" })
+  answer(CTL .. "rec", "recording=Netflix:0\n")                    -- asks fresh first
+  eq(#unanswered(), 0, "jump.browseweb not sent")
+  eq(fake.events[#fake.events], "Refused While Recording")
+  ExecuteCommand("Run Action", { Action = "Web Browser" })
+  answer(CTL .. "rec", "recording=\n")                             -- ended meanwhile
+  answer("jump.browseweb")
+end)
+
 print(("chewbox: %d passed, %d failed"):format(passed, failed))
 if failed > 0 then os.exit(1) end

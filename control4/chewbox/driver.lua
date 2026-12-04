@@ -88,9 +88,9 @@ local FIXED = set({
 -- It lives in our own folder: /home/mythtv/bin is the box's /opt/System/bin.
 local CTL_PATH = "/home/mythtv/chewbox/bin/chewbox-ctl.sh"
 local CTL = set({ "ctl:status", "ctl:upscale on", "ctl:upscale off", "ctl:upscale toggle", "ctl:front", "ctl:rec",
-  "ctl:mythtv" })
+  "ctl:mythtv", "ctl:stop" })
 -- helper commands whose answer is not the status list
-local CTL_NO_STATUS = set({ "ctl:front", "ctl:mythtv" })
+local CTL_NO_STATUS = set({ "ctl:front", "ctl:mythtv", "ctl:stop" })
 
 local function Allowed(req)
   if type(req) ~= "string" or #req > 80 then return false end
@@ -204,6 +204,7 @@ local S = {
   recording = false,
   recApp = "",
   recByHelper = false,    -- true once chewbox-ctl.sh reports recordings (it reads the process list)
+  altPlay = false,        -- the helper's last "altplay=": a library video plays in the box's Mpv
   statusText = "",
   apps = {},
 }
@@ -499,7 +500,11 @@ end
 -- status line can't be trusted for this: it keeps "App Recording" after a
 -- recording ended, names one app only, and loses a recording whose app window
 -- was closed. Returns nil when the answer has no such line (older helper).
+-- The same answer has "altplay=1" while a library video plays in the box's
+-- other player (Mpv), which the box's status line can report as stopped.
 function CB.ApplyRec(body)
+  local alt = (body or ""):match("altplay=(%d)")
+  if alt then S.altPlay = alt == "1" end
   local list = (body or ""):match("recording=([^\r\n]*)")
   if not list then return nil end
   list = list:gsub("%s+$", "")
@@ -641,28 +646,45 @@ function CB.LaunchName(name)
   return name
 end
 
+-- Runs go() unless a stream recording runs, asking the helper fresh first
+-- (recordings end on a timer). When refused, the event lets programming tell
+-- the room why.
+local function unlessRecording(what, go)
+  local function check()
+    if S.recording then
+      dbg("not " .. what .. " - recording", S.recApp)
+      fire("Refused While Recording")
+      return
+    end
+    go()
+  end
+  if S.recByHelper then CB.Post("ctl:rec", check) else check() end
+end
+
 -- Opening an app first closes the open one (the box's "app -k"), and on this
 -- box that happens even while it is being recorded. So no launch while a
--- stream recording runs: the event lets programming tell the room why.
+-- stream recording runs.
 local lastLaunch = { name = nil, timer = nil }
 function CB.LaunchApp(name)
   local launch = CB.LaunchName(name)
   if not launch then dbg("bad app name", name) return false end
   if lastLaunch.name == launch then dbg("already opening", launch) return true end
-  local function go()
-    if S.recording then
-      dbg("not opening", launch, "- recording", S.recApp)
-      fire("Refused While Recording")
-      return
-    end
+  unlessRecording("opening " .. launch, function()
     lastLaunch.name = launch
     lastLaunch.timer = stopTimer(lastLaunch.timer)
     lastLaunch.timer = startTimer(LAUNCH_REPEAT_MS, function() lastLaunch.name = nil end)
     CB.Send("play.app:" .. launch, function(ok)
       if ok then CB.PollSoon(4000) end   -- the box tells us when the app is really open
     end)
-  end
-  if S.recByHelper then CB.Post("ctl:rec", go) else go() end   -- ask fresh: recordings end on a timer
+  end)
+  return true
+end
+
+-- The web browser is the box's app launcher too (a second app window over the
+-- one in front). What starting and closing it does to a running recording is
+-- not known, so it is not opened while one runs either.
+function CB.OpenBrowser()
+  unlessRecording("opening the web browser", function() CB.Send("jump.browseweb") end)
   return true
 end
 
@@ -706,11 +728,22 @@ function CB.BindingFor(label)
   return Properties[mode .. ": " .. label .. " key"] or "No action"
 end
 
+-- The box's Stop (key.stop) ends MythTV and its video player, not its other
+-- player (Mpv), which plays files the first can't index: stream recordings
+-- that ended on their timer among them. The helper ends that one the box's own
+-- way (movie-play -k) when it plays, and does nothing otherwise.
+function CB.SendStop()
+  if S.recByHelper then CB.Post("ctl:stop") end
+  return CB.Send("key.stop")
+end
+
 function CB.RunAction(name)
   local req = ACTIONS[name]
   if req == nil then dbg("unknown action", name) return false end
   if req == false then return true end
   if NOT_IN_APPS[req] and S.engine == "app" then dbg("not sent inside an app:", req) return false end
+  if req == "key.stop" then return CB.SendStop() end
+  if req == "jump.browseweb" then return CB.OpenBrowser() end
   -- MythTV changes screen through its network port without coming forward:
   -- bring its window in front of the home screen first
   if req == "jump.dvr.recorded" then CB.Send("ctl:mythtv") end
@@ -794,9 +827,13 @@ function CB.PowerOn()
     -- Home closes whatever is playing, so ask the box first and only show
     -- home when it answers that nothing is playing, open or recording.
     CB.PollOnce(function(ok)
-      if ok and S.power and S.playback == "stopped" and S.app == "" and not S.recording then
-        CB.Send("key.home")
+      if not (ok and S.power and S.playback == "stopped" and S.app == "" and not S.recording) then return end
+      -- the box can report a video in its other player (Mpv) as stopped: the
+      -- helper knows (Home would end that video)
+      local function home(okRec)
+        if S.power and not (okRec and S.altPlay) and not S.recording then CB.Send("key.home") end
       end
+      if S.recByHelper then CB.Post("ctl:rec", home) else home(false) end
     end)
   else
     CB.PollOnce()
@@ -818,8 +855,8 @@ function CB.PowerOff()
         dbg("room off: recording in progress, leaving playback alone")
       elseif S.engine == "app" then
         CB.Send("play.stop")        -- closes the streaming app, back to the menu
-      elseif CB.InPlaybackMode() then
-        CB.Send("key.stop")         -- MythTV / video player stop
+      elseif CB.InPlaybackMode() or S.altPlay then
+        CB.SendStop()               -- MythTV / video player stop (and Mpv)
       end
     end
     -- a recording that ended on its timer leaves the app open and the room
@@ -869,6 +906,7 @@ function CB.HandleProxyCommand(cmd, params)
       if tap.start == cmd then tap.start = nil return true end   -- START_x already pressed it
       noteTap("plain", cmd)
     end
+    if FIXED_KEYS[cmd] == "key.stop" then return CB.SendStop() end
     return CB.Send(FIXED_KEYS[cmd])
   end
   local label = BOUND_KEYS[cmd]

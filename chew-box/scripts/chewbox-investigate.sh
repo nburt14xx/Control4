@@ -144,7 +144,7 @@ grep -nE "Using srec parms|GSR log|Started record|Stream Recording Started|durat
 
 line "6. DISPLAY, SOUND, SLEEP (matters for recording with the TV off)"
 xrandr --current 2>/dev/null | grep -E ' connected|\*'
-echo "screen-mode lock (left by an app that closed badly, it stops 4K/frame-rate switching): $(ls -la --time-style=+%H:%M /tmp/.xrandrlock.* 2>/dev/null | awk '{print $6, $7}')"
+echo "screen-mode lock (set when a stream recording starts; one left after it ended stops 4K/frame-rate switching): $(ls -la --time-style=+%H:%M /tmp/.xrandrlock.* 2>/dev/null | awk '{print $6, $7}')"
 echo "--- Alt+digit shortcuts (Alt+6 restarts the box; a key sent while an app holds Alt can hit them) ---"
 xfconf-query -c xfce4-keyboard-shortcuts -l -v 2>/dev/null | grep -iE '<Alt>([0-9]|F[0-9])' | head -12
 echo "--- earlier shutdowns (a plain 'sudo reboot' may count as unsafe and trigger a database repair) ---"

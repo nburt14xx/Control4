@@ -20,7 +20,10 @@ jobs:
           lua5.1 control4/test/test_roku.lua
           lua5.1 control4/test/chewbox/test_chewbox.lua
       - name: Chew Box box-script tests
-        run: bash chew-box/test/test_ctl.sh
+        run: |
+          bash chew-box/test/test_ctl.sh
+          bash chew-box/test/test_hook.sh
+          bash chew-box/test/test_install.sh
       - name: Chew Box on-screen UI tests
         run: |
           npm install --no-save playwright

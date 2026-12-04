@@ -1,66 +1,223 @@
 # Chew Box
 
 Custom experience for the Modulus M2 media server ("Chew Box"). See
-[`../docs/CHEW-BOX-ROADMAP.md`](../docs/CHEW-BOX-ROADMAP.md) for the plan.
+[`../docs/CHEW-BOX-ROADMAP.md`](../docs/CHEW-BOX-ROADMAP.md) for the plan and
+[`../docs/CHEW-BOX-HOME-RUNBOOK.md`](../docs/CHEW-BOX-HOME-RUNBOOK.md) for the
+at-home steps. Version 1.4.0.
 
 ## Layout
 
 - `braun/` — the on-screen UI (Braun / Dieter Rams style). Plain HTML/CSS/JS,
   served by the box's `:6555` server and shown full-screen in a Chrome kiosk.
-  Talks to the Modulus HTTP API (`POST cmd=api://...`). This is the single UI
-  intended to run on both the TV and (later) the Control4 touchscreen.
+  Talks to the Modulus HTTP API (`POST cmd=api://...`) and to our helper. This
+  is the single UI intended to run on both the TV and (later) the Control4
+  touchscreen.
 - `scripts/`
-  - `braun-launch.sh` — boot launcher; starts the kiosk (with speed flags that
-    keep the home screen warm behind apps), keeps it in front of the stock
-    MythFrontend, and runs `chewbox-ctl.sh boot`.
-  - `chewbox-ctl.sh` — settings helper used by the UI's Settings tab and the
-    Control4 driver: upscaler on/off, performance mode on/off, poster
-    thumbnails, one-call library export (with resume points from the box's
-    bookmarks), and "start over" (clears an item's bookmark, then plays it).
-    Also `play <id>` (one item, no auto next episode), `front` (home screen
-    back on top) and a `homehook=` status line (is `mainmenu.sh` hooked).
-    Every setting change is reversible.
-  - `install.sh` — installs the UI and scripts (touches only `~/braun`,
-    `~/bin` and the `/.t/htsrv/braun` link; keeps the previous files in a dated `~/braun.prev-*` folder).
-  - `diagnostics.sh` — read-only; gathers display/GPU/codec/recording/audio/
-    server facts. Run on the box, paste output back.
-- `build-bundle.sh` — builds `dist/chewbox-bundle.tgz` (UI + scripts + installer).
-- `test/test_ctl.sh` — tests `chewbox-ctl.sh` against a fake database.
-- `test/ui/` — `mock.js` (fake box API) and `run.js` (Playwright: drives the UI
-  with arrow keys / OK / Back like the remote).
+  - `braun-launch.sh` — boot launcher, run at login from
+    `~/.config/autostart/braun-home.desktop`. Starts the kiosk (with speed
+    flags that keep the home screen warm behind apps), keeps it in front of
+    the stock MythFrontend at boot, runs `chewbox-ctl.sh boot` and starts the
+    keep-alive loop (`chewbox-ctl.sh watch`).
+  - `chewbox-ctl.sh` — settings helper used by the UI and the Control4 driver
+    (see "What the helper does").
+  - `apply-braun-hook.sh` — adds the Home-button hook to the box's
+    `/opt/System/bin/mainmenu.sh`; `--check` only says what it would do,
+    `--undo` puts the box's own copy back. A separate, optional step: the
+    installer does not run it.
+  - `install.sh` — installs or updates the UI and the scripts (see "Install /
+    update").
+  - `chewbox-investigate.sh` — read-only investigation for the runbook. Writes
+    one file per run: `~/chewbox-investigation-<label>.txt`.
+  - `diagnostics.sh` — read-only; display/GPU/codec/recording/audio/server
+    facts. The investigation script runs it too.
+- `build-bundle.sh` — builds `dist/chewbox-bundle.tgz` (UI, the five scripts
+  above in `bin/`, and `install.sh`).
+- `test/`
+  - `test_ctl.sh` — tests `chewbox-ctl.sh` against a fake database, process
+    list, CPU folder and cover-art folder.
+  - `test_hook.sh` — tests `apply-braun-hook.sh` (add, second run, undo,
+    refusals) and what the hooked script does, with fake `ps`, `wmctrl`,
+    `xdotool`, `chrome` and `sudo`.
+  - `test_install.sh` — tests `install.sh` in a fake home folder: an update
+    over a 1.3.0 layout, a second run, and a bundle with a missing file.
+  - `fixtures/mainmenu-standin.sh` — a stand-in for the box's `mainmenu.sh`,
+    written for the hook tests: only the three stock lines the hook attaches
+    to. The box's own file is not part of this project.
+  - `ui/` — `mock.js` (fake box API, answers shaped like the real server's)
+    and `run.js` (Playwright: drives the UI with arrow keys / OK / Back like
+    the remote).
 
-## What the UI does (1.3.0)
+Run the tests from the repo root:
+
+```bash
+bash chew-box/test/test_ctl.sh
+bash chew-box/test/test_hook.sh
+bash chew-box/test/test_install.sh
+node chew-box/test/ui/mock.js "$PWD/chew-box/braun" 8765 &   # then, once it is up:
+node chew-box/test/ui/run.js                                   # needs Playwright
+```
+
+CI runs all three script tests, the driver tests and the UI tests.
+
+## What the helper does (`chewbox-ctl.sh` 1.4.0)
+
+It lives in `/home/mythtv/chewbox/bin`, our own folder. (`~/bin` on the box
+is a link to the box's `/opt/System/bin`, which belongs to the box's
+updater.) The UI and the driver only ever send one of these fixed commands.
+Saved choices are kept in `/home/mythtv/.chewbox`. Every setting change can
+be switched back with the same command.
+
+| Command | What it does |
+|---|---|
+| `status` | `key=value` lines: `version`, `upscale`, `perf`, `thumbs`, `homehook` (is `mainmenu.sh` hooked), `recording`. It also puts a saved upscaler back and clears a stale screen-mode lock, unless `CHEWBOX_READONLY=1` is set (the investigation script sets it). |
+| `upscale on\|off\|toggle` | MythTV upscaler: bicubic (on) or the box's own values (off). |
+| `perf on\|off\|toggle` | CPU governor: `performance` (on) or what it was before (off). |
+| `thumbs` | Builds 360-px poster copies in the background. |
+| `library` | The whole library as JSON in one call: season/episode, running time, resume point, category, content type and file hash. Trailers and the box's bookmark copies of discs are left out. The resume point is where the box really resumes (it starts 240 frames, about 10 s, before the saved mark). |
+| `startover <id>` | Forgets the item's saved position, then plays it. For an item that matches a MythTV TV recording, only that recording's bookmark is removed; its cut list and commercial marks stay. |
+| `play <id>` | Plays one item alone (no auto-play of the next episode). Used by playlists. |
+| `open <id>` | Plays an item the box's usual way (a series episode rolls on to the next one). |
+| `front` | Brings the Chew Box home screen in front of the MythTV menu. |
+| `mythtv` | Brings MythTV's own window to the front (for MythTV screens opened from Control4). |
+| `rec` | Stream recordings running now, read from the process list: `recording=<App>:<n>,...` plus one `rec=` line each (app, seconds running, length, file name). Also `altplay=1` while a library video plays in the box's other player, Mpv (see `stop`). |
+| `stop` | Ends a library video playing in the box's Mpv player with the box's own `movie-play -k`, then brings the home screen back in front once the box has finished (as after any other video); does nothing otherwise (`stop=alt` / `stop=none`). The box's Stop request only ends MythTV and its main player; Mpv plays files that player can't index, such as a stream recording that ended on its timer. The driver sends this with every Stop. |
+| `boot` | Re-applies saved settings, re-links `/braun`, clears a stale lock, builds thumbnails. The launcher runs it at login. |
+| `watch` | The keep-alive loop (below). Started by the launcher and the installer; only one copy runs. |
+
+`play`, `open` and `startover` answer `<verb>=recording` and do nothing while a
+stream recording runs. The box's player closes the open app before it starts,
+and during a recording that is the app being recorded.
+
+The keep-alive loop checks every 10 seconds:
+- the `/.t/htsrv/braun` link: the box's web server empties its folder every
+  time it restarts, not only at boot;
+- a new MythTV window (late at boot, or MythTV restarted) that covers the home
+  screen while nothing plays: the home screen comes back in front, once;
+- the home screen closed by something (Home on a box without the hook, a box
+  tool that closes every Chrome, a crash) while nothing plays: it is started
+  again, at most once in 5 minutes. To keep it closed on purpose:
+  `touch ~/.chewbox/kiosk-off` (`rm` that file to resume);
+- every minute: a screen-mode lock (`/tmp/.xrandrlock.*`) is removed once it
+  is older than a minute and no recorder runs. The box sets it when a stream
+  recording starts, and a recording that ends on its timer leaves it behind.
+  It would stop library movies switching to 4K or to the film's frame rate;
+- every 2 minutes: a saved upscaler "on" is put back after the box reset it;
+- every 10 minutes: if the Home hook was added with `apply-braun-hook.sh` and a
+  box update brought back a stock `mainmenu.sh`, the hook is added again.
+
+## What the UI does (1.4.0)
 
 - **Home**: apps (arrange with the D-pad), Continue Watching with progress
   bars, in-progress titles first; OK resumes where you left off.
-- **Movies / Recordings**: poster wall. OK opens a sheet: Continue (from the
-  saved time, or the next episode), Start over, Episodes, Add to playlist.
+- **Movies / Recordings**: poster wall with All / Movies / Shows / Playlists.
+  OK opens a sheet: Continue (from the saved time, or the next episode), Start
+  over, Episodes, Add to playlist. A title counts as a show only when its items
+  are episodes, so two films with the same name (a remake) stay two films.
 - **Playlists**: Recordings → Playlists chip. Presets (Christmas, Halloween…)
   or a typed name; reorder, remove, rename, delete; Play all with "Up next".
-  Saved in the kiosk's browser profile (`~/.config/braun-kiosk`).
+  Items are remembered by their file, so they still find the right file after
+  the box renumbers its library. Saved in the kiosk's browser profile
+  (`~/.config/braun-kiosk`).
 - **Search**: on-screen keyboard; apps, titles, episode names.
-- **Settings**: upscaler, performance mode, reduce motion, library reload.
+- **Settings**: upscaler, performance mode, reduce motion, refresh library,
+  build poster thumbnails. About shows the versions (the box's server version
+  in full), a missing Home hook, and a recording that is running.
+- **During a stream recording** app tiles, library play, Continue, Start over
+  and playlists do nothing and say why: opening anything would close the app
+  being recorded.
+- A second OK on an app tile while that app is starting is ignored (a second
+  launch would restart it).
+- Library items play through the helper. Without the helper the UI falls back
+  to the box's own requests: titles and art only, no resume points, trailers
+  and same-name films are not sorted out, and Start over does not work.
+
+The UI is served at `http://localhost:6555/braun/` on the box.
 
 ## Install / update on the box
 
 Build (or download from CI) `dist/chewbox-bundle.tgz`, copy it to the box
-(`pscp` on Windows), then on the box:
+(`pscp` on Windows). Best with nothing playing and nothing recording
+(`pgrep -af gsr-record` prints nothing). Then on the box, as `mythtv`:
 
 ```bash
 mkdir -p ~/chewbox-pkg && tar xzf ~/chewbox-bundle.tgz -C ~/chewbox-pkg && bash ~/chewbox-pkg/install.sh
 ```
 
-Reboot once afterwards so the launcher's Chrome flags take effect. To put the
-previous UI back: copy `index.html`, `app.css`, `app.js` from the `~/braun.prev-*` folder the installer printed into `~/braun/`.
+What it does:
+- checks first that the bundle is complete and the folders are writable;
+  otherwise it stops with "Nothing changed";
+- keeps the previous files in a new dated folder,
+  `/home/mythtv/braun.prev-<date>` (UI files, scripts, older autostart
+  entries). Copies of our scripts that 1.3.0 and older put in `~/bin` (the
+  box's `/opt/System/bin`) are moved into `braun.prev-<date>/old-bin/`;
+- installs the UI in `/home/mythtv/braun`, the scripts in
+  `/home/mythtv/chewbox/bin`, and the `/.t/htsrv/braun` link;
+- writes `~/.config/autostart/braun-home.desktop` (starts the home screen at
+  login). An older autostart entry for `braun-launch.sh` is taken out of
+  autostart; its copy stays in the dated folder;
+- prints the helper status, starts the thumbnails and the keep-alive loop,
+  and reloads the home screen (not while a recording runs);
+- warns if the Home hook is missing.
+
+It never edits the box's own scripts. Restart the box once when convenient,
+with the box's own restart (it shuts the database down cleanly):
+`/opt/System/bin/boot r`. Don't use `sudo reboot`.
+
+### Home button hook (optional, separate step)
+
+Stock, the box's `mainmenu.sh` (Home on the remote, Control4 Go Home and room
+on, Stop Playback) closes every Chrome window, the home screen included. The
+hook keeps the home screen running and brings it to the front after a plain
+Home. Other apps and the box's browser still close as before. When one of the
+box's own menus calls `mainmenu.sh` and then types into MythTV, MythTV comes to
+the front instead. During a recording Home changes nothing, as on a stock box.
+
+```bash
+bash ~/chewbox/bin/apply-braun-hook.sh --check   # says what it would do; changes nothing
+bash ~/chewbox/bin/apply-braun-hook.sh           # adds the hook
+bash ~/chewbox/bin/apply-braun-hook.sh --undo    # puts the box's own copy back
+```
+
+It only edits a stock copy it recognises. Before editing it saves the box's
+file as `/home/mythtv/chewbox/backup/mainmenu.sh.stock-<md5>`. It refuses a
+file that already has a hand-made Chew Box / Braun change: put the box's own
+copy back first (the backup made for that change), then run it again. Check on
+the box that the live file is a copy it recognises (`--check`).
+
+### Undo
+
+Use the `braun.prev-<date>` folder from the first 1.4.0 install (the one with
+`old-bin/` in it); the installer printed its name.
+
+```bash
+P=/home/mythtv/braun.prev-<date>
+bash ~/chewbox/bin/apply-braun-hook.sh --undo    # only if the hook was added with it
+pkill -f 'chewbox-ctl.sh watch'                  # stop the keep-alive loop
+rm ~/.config/autostart/braun-home.desktop        # no home screen at login
+cp "$P"/index.html "$P"/app.css "$P"/app.js ~/braun/
+```
+
+To go fully back to 1.3.0, also put its scripts and autostart entry back:
+copy the files in `$P/old-bin/` to `~/bin/`, and the `.desktop` file(s) in
+`$P` to `~/.config/autostart/` (drop a `.was-in-autostart` ending). The 1.3.0
+UI looks for its helper in `~/bin`. Then restart: `/opt/System/bin/boot r`.
+
+`--undo` puts back the stock copy it saved. A hand-made hook from before 1.4.0
+is not restored by it.
 
 ### Upscaler
 
 MythTV picks its scaler from its playback profiles (`displayprofiles`,
 `pref_upscale`); the box ships them all as `bilinear`. The toggle switches
 them to `bicubic` (MythTV's sharper GPU upscaler) and back to the exact
-original values. It acts when the video is smaller than the screen (DVDs,
-720p, 1080p on a 4K output) and is read when a video starts. Streaming apps
-play in Chrome and aren't affected — the TV upscales those.
+original values. It acts when the box enlarges a video: DVDs, lower-resolution
+files, and movies shown at 4K (the box switches library movies to 4K by itself
+when the TV offers it). Stream recordings and series stay at 1080p, so it
+changes nothing for a 1080p file there. Streaming apps play in Chrome and
+aren't affected. It is read when a video starts.
+
+The box re-creates these profiles (all `bilinear`) every time the MythTV
+frontend starts. The helper puts a saved "on" back within about 2 minutes.
 
 ### Performance mode
 
@@ -68,15 +225,50 @@ Sets the CPU governor to `performance` (and back to whatever it was). Writing
 the governor needs root: it works if the `:6555` server runs as root or
 `mythtv` has passwordless sudo; otherwise Settings says it needs permission.
 
-The UI is served at `http://localhost:6555/braun/` on the box.
+## Key box facts (M2)
 
-## Key box facts
+From a copy of the box's own scripts and a simulation of them; items marked
+"check on the box" are not settled yet.
 
-- Recording = **SimpleScreenRecorder** OpenGL-capturing the Chrome app window,
-  encoded H.264 (preset *"Modulus HQ H.264 MKV 1080p30 Surround"*), audio via
-  PulseAudio.
-- GPU ("Mx1") has **no hardware HEVC/VP9/AV1 decode** — the box is a 1080p
-  H.264 machine; true 4K is out of scope for this hardware.
+- **Recording**: the box's `modbrowser` runs `gpu-screen-recorder` on the
+  app's Chrome window. HEVC video and AAC audio in an MKV file, quality
+  `very_high` at 30 fps by default (`srecqual` 0-8 in `~/.scripts.cfg`: ultra,
+  very_high or high at 60, 30 or 23.98 fps; read when the app opens). The
+  older SimpleScreenRecorder / `srecord.sh` path is not used on this box.
+- The recording is the 1080p app window, and Linux Chrome gets about 720p-1080p
+  from the services (software Widevine, L3). 1080p is the ceiling for stream
+  recordings.
+- Audio: the app's sound moves into a private recording sink, so **the room is
+  silent while recording**. 2 or 6 channels, depending on what Chrome outputs
+  (6 needs the HDMI output set to 5.1; check on the box).
+- With the box's Record dialogs, press **Edit** on the first dialog, not OK (OK
+  fails for Netflix, Hulu, Tubi and closes every Chrome). Duration "1" means
+  1 hour. When the timer ends only the recorder stops: the app stays open and
+  the room stays silent until the app is closed. The box doesn't index a file
+  that ended on its timer, so it later plays in the box's other player (Mpv);
+  Stop from Control4 ends that through the helper's `stop`.
+- **Graphics**: M2 boards have Intel Iris Xe or UHD 7xx graphics, which decode
+  HEVC, VP9 and AV1 (check on the box with `vainfo`). The "no HEVC" limit in
+  older notes belongs to the older Mx1 model.
+- **4K**: library movies switch to 4K at the film's frame rate when the TV
+  offers it (`switch4k=y`). Stream recordings, series, trailers and DVDs stay
+  1080p; apps stay 1080p (`stswitch4k=n`). With `stickyfps=y` the menus keep the
+  film's frame rate afterwards.
 - `:6555` server (`SimpleHTTPServerMMS.py`) runs **20 worker threads** on one
   socket, so requests run in parallel; most cost is the shell script each
-  request starts, so still keep client request counts low.
+  request starts, so still keep client request counts low. Every
+  `get.movies` answer is built in one shared file, so the UI sends those one at
+  a time. The server has no login and passes arguments to a shell: we only send
+  fixed commands.
+- `play.app:<name>` and every library play close the open app first, even one
+  that is recording. Our UI, helper and driver refuse them during a recording,
+  and the driver also refuses the web browser then.
+- The server's folder `/.t/htsrv` is emptied every time the server restarts
+  (boot, service restarts such as Alt+8); the keep-alive loop re-creates
+  `/braun`.
+- `~/bin` is a link to `/opt/System/bin` (the box puts it back at every
+  start). That folder belongs to the box's package `mms-scripts`, which the
+  vendor updater (`mod-auto-update.sh`) can replace. Whether that updater is
+  active on this unit: check on the box.
+- Never use port 6550: it runs any shell command for a key that is published
+  in the vendor's driver code.

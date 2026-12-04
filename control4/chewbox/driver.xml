@@ -5,7 +5,7 @@
   <name>Chew Box</name>
   <model>Chew Box (Modulus M2)</model>
   <created>2026-12-04 12:00</created>
-  <modified>2026-12-04 20:01</modified>
+  <modified>2026-12-04 20:50</modified>
   <version>5</version>
   <search_type>chewbox:media_player</search_type>
   <identify_text>Enter the Chew Box IP address in Properties</identify_text>
@@ -83,7 +83,7 @@
     <event>
       <id>12</id>
       <name>Refused While Recording</name>
-      <description>When NAME did not open an app, play a library item or stop playback, because a stream recording is running</description>
+      <description>When NAME did not open an app or the web browser, play a library item or stop playback, because a stream recording is running</description>
     </event>
   </events>
 

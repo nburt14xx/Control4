@@ -21,7 +21,10 @@
 #                                          nothing while a stream recording runs)
 #   chewbox-ctl.sh front                   bring the Chew Box home screen in front of the MythTV menu
 #   chewbox-ctl.sh mythtv                  bring MythTV's own window to the front (MythTV screens from Control4)
-#   chewbox-ctl.sh rec                     stream recordings running now (recording= and rec= lines)
+#   chewbox-ctl.sh rec                     stream recordings running now (recording= and rec= lines),
+#                                          and altplay= (a library video playing in the box's Mpv)
+#   chewbox-ctl.sh stop                    end a library video playing in the box's Mpv (the box's
+#                                          key.stop doesn't); does nothing otherwise
 #   chewbox-ctl.sh boot                    re-apply saved settings, then build thumbnails
 #   chewbox-ctl.sh watch                   keep-alive loop started by braun-launch.sh (see watch_loop)
 #
@@ -293,6 +296,51 @@ rec_lines() {
     echo "rec=$app:$idx|${et//[^0-9]/}|${dur//[^0-9.a-z]/}|$file"
   done < <(ps -ww -eo etimes=,args= 2>/dev/null)
   echo "recording=$list"
+  if altplay_now; then echo "altplay=1"; else echo "altplay=0"; fi
+}
+
+# ------------------------------------------------- the box's other player
+# movie-play hands a file its main player (mythavtest) can't index to the box's
+# other player, Mpv. A stream recording that ended on its timer is such a file:
+# the box indexes a recording only when it is stopped by hand. The box's status
+# line can report that playback as stopped, and its Stop request (key.stop) only
+# ends MythTV and mythavtest. "movie-play -k" is the box's own stop for both.
+#   altplay=1   (in "rec") a library video plays in Mpv now, movie-play waiting on it
+# Left out: the box's animations and an Mpv encoding in the background (h264_qsv),
+# as the box's own status script does, and Mpv not started by movie-play (trailers).
+altplay_now() {
+  local et a1 a2 rest mp=0 mpv=0 mav=0
+  while read -r et a1 a2 rest; do
+    case "$a1" in
+      */mythavtest|mythavtest) mav=1 ;;
+      */mpv|mpv) case "$a2 $rest" in */opt/System/animations*|*h264_qsv*) ;; *) mpv=1 ;; esac ;;
+      */movie-play|movie-play) case "$a2" in -k|stop|0) ;; *) mp=1 ;; esac ;;
+      *bash|*/sh|sh) case "$a2" in */movie-play|movie-play) case "${rest%% *}" in -k|stop|0) ;; *) mp=1 ;; esac ;; esac ;;
+    esac
+  done < <(ps -ww -eo etimes=,args= 2>/dev/null)
+  [ "$mp$mpv$mav" = 110 ]
+}
+# The driver sends this with every Stop (next to the box's key.stop): it ends a
+# library video playing in Mpv, and does nothing otherwise. movie-play's exit
+# then brings the MythTV menu in front (after switching back to 1080p, in the
+# background); the box's status line never showed this video playing, so
+# nothing would notice it ended: once movie-play and that switch are done, the
+# home screen comes back in front, as after any other video.
+STOP_WAIT=${CHEWBOX_STOP_WAIT:-30}    # half-seconds
+stop_alt() {
+  if altplay_now; then
+    ( trap '' HUP
+      movie-play -k
+      i=0
+      while [ "$i" -lt "$STOP_WAIT" ] && pgrep -f '/movie-play|/xres -lock' >/dev/null 2>&1; do
+        sleep 0.5; i=$((i + 1))
+      done
+      sleep 1
+      front ) >/dev/null 2>&1 &
+    echo "stop=alt"
+  else
+    echo "stop=none"
+  fi
 }
 
 # key.home / play.stop run the box's mainmenu.sh. Stock, that script closes
@@ -324,7 +372,7 @@ print_status() {
 #    crash) and nothing plays, starts it again: at most once in 5 minutes, not
 #    before it ever ran (braun-launch.sh starts it at login), and never while
 #    ~/.chewbox/kiosk-off exists (touch that file to keep it closed on purpose);
-#  - every minute, removes a screen-mode lock an app left behind (see xlock_fix);
+#  - every minute, removes a screen-mode lock a finished recording left behind (see xlock_fix);
 #  - every 2 minutes, puts a saved upscaler "on" back after the box reset it;
 #  - every 10 minutes, if the Home hook was added with apply-braun-hook.sh and a
 #    box update has since brought back a stock mainmenu.sh, adds it again (that
@@ -377,17 +425,21 @@ kiosk_fix() {
   return 0
 }
 
-# The box locks the screen mode while an app is open (/tmp/.xrandrlock.<display>)
-# and removes the lock when the app closes. A lock left by an app that died is
-# removed by the box after a minute, but only when no Chrome runs at all, and the
-# home screen always is one: the lock would stay, and library videos would no
-# longer switch to 4K or to their frame rate. Same rule here, home screen left out.
+# The box locks the screen mode when a stream recording starts (modbrowser runs
+# "xres -lock 1": /tmp/.xrandrlock.<display>), so a video can't change it while
+# the recorder runs. The app's launcher removes it when it closes, if no recorder
+# runs then. But a recording started with the box's Record dialogs outlives its
+# launcher, and one that ends on its timer leaves the lock behind for good: the
+# box's own clean-up of an old lock (xres) only acts when no Chrome runs at all,
+# and the home screen always is one. Library videos would then no longer switch
+# to 4K or to their frame rate. Same rule as the launcher here: a lock older than
+# a minute goes once no recorder runs.
 xlock_fix() {
   local f
   for f in "$XLOCKDIR"/.xrandrlock.*; do
     [ -f "$f" ] || continue
     [ -n "$(find "$f" -mmin +1 2>/dev/null)" ] || continue
-    pgrep -f '/tmp/chrome\.|/tmp/gsr-record' >/dev/null 2>&1 && return 0
+    recording_now && return 0
     rm -f "$f" 2>/dev/null || as_root rm -f "$f" >/dev/null 2>&1
   done
   return 0
@@ -431,6 +483,7 @@ case "$1 $2" in
   "front ")          front ;;
   "mythtv ")         mythtv_front ;;
   "rec ")            rec_lines ;;
+  "stop ")           stop_alt ;;
   "watch ")          watch_loop ;;
   "boot ")
     link_fix

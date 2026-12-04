@@ -6,6 +6,8 @@
 
 This is the living plan. Check items off as we go. Priorities: **Recording first**, then **UI polish**, then **Control4 driver**, then **Quality**.
 
+**Current build: 1.4.0** (UI, helper, installer, Home hook script, Control4 driver). It was revised from a read-only copy of the box's own scripts and a simulation of them. It has not run on the real box yet; items marked *check on the box* are not settled.
+
 ---
 
 ## 0. Control model (applies to everything)
@@ -20,19 +22,21 @@ This is the living plan. Check items off as we go. Priorities: **Recording first
 
 We made Braun the real home screen (autostart on boot + Home button → Braun, both reversible). The reboot test showed Braun was **running fine but launching *behind* the stock MythTV Frontend** (a window-stacking race, not a crash — Braun returned `http=200`, window present).
 
-**What to do at home:** follow [`CHEW-BOX-HOME-RUNBOOK.md`](CHEW-BOX-HOME-RUNBOOK.md), and only that. It is the single at-home order: investigate first (read-only), revise the code from the results, then install one stage at a time. Nothing is installed before the investigation results have been reviewed.
+- [x] **1.4.0 fix:** the keep-alive loop (`chewbox-ctl.sh watch`, started by the launcher) brings the home screen back in front once when a new MythTV window covers it and nothing plays: late at boot, or when MythTV restarts. *Check on the box after the first restart.*
+
+**What to do at home:** follow [`CHEW-BOX-HOME-RUNBOOK.md`](CHEW-BOX-HOME-RUNBOOK.md), and only that. It is the single at-home order: investigate first (read-only), then install one stage at a time.
 
 **Rollback (if ever needed):**
-```
-sudo cp /home/mythtv/braun/mainmenu.sh.stock.bak /opt/System/bin/mainmenu.sh
-```
-(and `mv ~/.config/autostart/braun-home.desktop ~/braun-home.desktop.off`: rename, don't delete; nothing in the bundle re-creates it)
+- Home hook added with 1.4.0's script: `bash ~/chewbox/bin/apply-braun-hook.sh --undo` (puts back the box's copy it saved in `/home/mythtv/chewbox/backup/mainmenu.sh.stock-<md5>`).
+- The hand-made hook from the earlier session: `sudo cp /home/mythtv/braun/mainmenu.sh.stock.bak /opt/System/bin/mainmenu.sh` (*check on the box* that this backup is there and is the stock file).
+- Home screen at login: `rm ~/.config/autostart/braun-home.desktop` and stop the keep-alive loop with `pkill -f 'chewbox-ctl.sh watch'`. Running `install.sh` again writes the entry again. To keep the home screen closed for a while without uninstalling: `touch ~/.chewbox/kiosk-off` (`rm` it to resume).
+- Full undo of 1.4.0: [`chew-box/README.md`](../chew-box/README.md), "Undo".
 
 ---
 
 ## 1b. AFTER THE INVESTIGATION RUN
 
-The at-home order is in [`CHEW-BOX-HOME-RUNBOOK.md`](CHEW-BOX-HOME-RUNBOOK.md): investigate first (read-only), **then revise the code from the results, then install** one stage at a time. The current bundle and driver are a first draft written without the real box; expect edits before anything is installed.
+The at-home order is in [`CHEW-BOX-HOME-RUNBOOK.md`](CHEW-BOX-HOME-RUNBOOK.md): investigate first (read-only), **then revise the code from the results, then install** one stage at a time. 1.4.0 already uses what the box's scripts and the simulation showed; the real run may still change things.
 
 **Found during investigation** (fill in from the result files; decide per item: fix now / add now / later):
 - [ ] *(nothing yet)*
@@ -43,10 +47,18 @@ The at-home order is in [`CHEW-BOX-HOME-RUNBOOK.md`](CHEW-BOX-HOME-RUNBOOK.md): 
 
 *"The entire reason Modulus is $8,000 is because you can record streaming services."*
 
-- [ ] **One/two-click record from the Control4 UI** (and on-screen UI): press Record → popup **"From now" / "From the beginning" / "Cancel"** → records seamlessly. **Design written:** [`CHEW-BOX-RECORD-DESIGN.md`](CHEW-BOX-RECORD-DESIGN.md) — the box's `srecord.sh` already takes title / episode / length / no-prompt as arguments, so Record → OK is possible; needs a few checks on the box first.
+**How this box records** (from its own scripts and the simulation): the box's `modbrowser` starts `gpu-screen-recorder` on the app's window (quality in section 5). Two ways to start: the box's own Record dialogs (Record key = `ctrl+r`), or a scripted start `modbrowser -n <App>:<n> rec "<title>" <season> <episode> <minutes>` with no dialogs. The older `srecord.sh` is not used on this box.
+
+- [ ] **Manual recording proven on the box first** (runbook stages 1 and 11). With the box's Record dialogs, press **Edit** on the first dialog, **not OK**: OK fails for Netflix, Hulu and Tubi (the box knows no title) and then closes every Chrome, the home screen too. (The 1.4.0 keep-alive loop restarts the home screen once nothing plays.) Duration "1" means **1 hour**; for minutes pick 2-55, or "Input H:MM" (e.g. `0:05`).
+- [ ] **One/two-click record from the Control4 UI** (and on-screen UI): press Record → popup **"From now" / "From the beginning" / "Cancel"** → records seamlessly. **Design:** [`CHEW-BOX-RECORD-DESIGN.md`](CHEW-BOX-RECORD-DESIGN.md). It will use the scripted start through our helper, and our helper must own the stop and the end timer: the box's own stop (`modbrowser stop`) closes every Chrome, the home screen included, and its timer end leaves the room silent. The scripted start also sends 4 Left keys first ("rewind"); in apps with a click-back button (Hulu, Disney+, Paramount+ ...) they become 4 Back clicks.
   - Note: the box's Stream Record key is `ctrl+r`. Braun now swallows ctrl/⌘ shortcuts (no more reload/print from Record/Play on the home screen). In the C4 driver the Record key is a property (`Playing: Record key` / `Menus: Record key`, default *Stream Record*) — point it at the new one-button flow when it exists.
-- [ ] **Auto-record (after manual recording is proven):** overnight queue, background recording, later two at once. Sketch: [`CHEW-BOX-AUTORECORD-DESIGN.md`](CHEW-BOX-AUTORECORD-DESIGN.md). Faster-than-real-time is not feasible; unattended + parallel is.
-- [ ] **New recordings file correctly** into the Recordings section **with correct cover art** (we proved the TMDB art pipeline works via `fixart.sh` / `fixart-batch.sh`).
+- [x] **1.4.0: nothing we send breaks a running recording.**
+  - The helper knows what records from the process list (`chewbox-ctl.sh rec`; `recording=` in `status`). The box's status line can't be trusted for this: it keeps "App Recording" after a recording ended, names one app only, and forgets a recording whose app window closed.
+  - Opening an app or playing a library item closes the open app first, even the one being recorded. So during a recording: the home screen's app tiles, library play, Continue, Start over and playlists do nothing and say why; Control4 Launch App, Play Library Item, Stop Playback and the Web Browser action are refused (event *Refused While Recording*; the web browser opens a second app window over the recorded one, and what that does to a recording is not known). Exit App is still sent: a launcher that still watches keys asks before it stops a recording, but after a start with the box's Record dialogs it most likely does nothing (check on the box).
+  - While the app in front records, the driver does not send Left/Right/Scan/Page/Play/Pause/Stop (they would act on the recording). Up/Down/OK/Back and digits still go (e.g. "Are you still watching?").
+  - When the timer ends only the recorder stops: the app stays open, its sound stays in the recording sink (room silent) and the REC dot stays, until the app is closed (Home or room off; Exit App may do nothing then). Room off now asks the helper and closes such an app. The box doesn't index such a file, so it later plays in the box's other player (Mpv): Stop from Control4 ends it through the helper (the box's own Stop request doesn't).
+- [ ] **Auto-record (after manual recording is proven):** overnight queue, background recording, later two at once. Sketch: [`CHEW-BOX-AUTORECORD-DESIGN.md`](CHEW-BOX-AUTORECORD-DESIGN.md). Faster-than-real-time is not feasible; unattended + parallel is. **Auto-record and recording optimisations come only after manual recording is proven.**
+- [ ] **New recordings file correctly** into the Recordings section **with correct cover art** (we proved the TMDB art pipeline works via `fixart.sh` / `fixart-batch.sh`). What the box does: it adds the library row when the recording starts. The dialog path files series correctly (`<Title>/Season 01/<Title> S01E02.mkv`, season and episode set). The scripted path puts every file in `Stream Recordings/<title>.mkv`, overwrites an earlier file with the same title, and sets season/episode only if the title contains `S01E02`. After a timer end or the box's stop command nothing fetches art or metadata. So one-press Record must name the file and fix the row itself.
 - [x] **Recording detail flow:** OK on a poster → sheet with **Continue from 1:02:05** / **Continue S01E03** (focused), **Start over**, **Episodes**, **Add to playlist**. Resume points come from the box's own bookmarks. *Verify on the box: resume times match, and play resumes there.*
 - [ ] Make the whole record→file→watch loop simple and repeatable.
 
@@ -74,8 +86,15 @@ Design direction (approved from mockup): **dark cinematic theme, true-sunset her
 - [x] **Search tab** — on-screen keyboard (remote number keys type digits); finds apps, titles and episode names; empty = recently added.
 - [ ] **Settings tab** — background/wallpaper picker, app management (the "＋ Add app" flow), display (currently a stub).
 - [x] **Movies tab** — the wall filtered to movies.
-- [ ] **Add-app flow** — pick/install a streaming app and have it appear as a tile. Design in [`CHEW-BOX-RECORD-DESIGN.md`](CHEW-BOX-RECORD-DESIGN.md) §4 (on this box a missing app is a *hidden* row in `streamapps`, so "install" = unhide + rebuild menu).
+- [ ] **Add-app flow** — pick/install a streaming app and have it appear as a tile. Design in [`CHEW-BOX-RECORD-DESIGN.md`](CHEW-BOX-RECORD-DESIGN.md) §6. On this box every stock app already has a launcher; hidden ones are rows with `hide=1` in `streamapps`. The box seems to un-hide stock apps at every start (*check on the box*), and custom services are menu-only.
 - [x] **Continue Watching** uses real resume points: in-progress titles first, progress bar, OK resumes straight away (series → the episode you were on).
+
+**1.4.0 UI fixes:**
+- [x] Trailers and the box's bookmark copies of discs no longer show in the library.
+- [x] A title is a show only when its items are episodes: two films with the same name (a remake) stay two films.
+- [x] Playlist items are remembered by their file (hash), so they survive the box renumbering its library.
+- [x] A second OK on an app tile while it starts is ignored (a second launch would restart the app).
+- [x] Recording guards (section 2); About shows the full server version and a running recording.
 
 ---
 
@@ -83,14 +102,16 @@ Design direction (approved from mockup): **dark cinematic theme, true-sunset her
 
 Built **from scratch**, with the **Kaleidescape driver as the only reference** (its design, not its code — its Lua is encrypted anyway). The `roku_bridge` / `shield_bridge` drivers are **not** used, even as references.
 
-**✅ v1.3.0 built — `control4/chewbox/` → `dist/chewbox.c4z` (55 tests in `control4/test/chewbox/`, run in CI):**
+**✅ v1.4.0 built — `control4/chewbox/` → `dist/chewbox.c4z` (tests in `control4/test/chewbox/`, run in CI):**
 - [x] One `media_player` proxy ("Chew Box"), HDMI video/audio outputs, IP property (port 6555).
-- [x] **D-pad from the remote and the touchscreen** → box keystrokes (works in Braun, streaming apps and MythTV). Touchscreen hold = repeat, capped, never piles up.
-- [x] Transport: Play/Pause (won't toggle MythTV the wrong way), Stop, Skip, Scan, Page, digits.
-- [x] **Kaleidescape-style key bindings**: Record, Guide, Info, *, #, Red/Green/Yellow/Blue, Ch ±, DVR each have a "while playing" and an "in menus" property. **Record = Stream Record for now — change the property when one-button record lands.**
-- [x] Room select → shows Chew Box home (unless something's playing). Room off → closes the app / stops MythTV, **never during a recording**.
-- [x] Programming: Launch App (list read from the box), Play Library Item, Run Action, Go Home, Stop Playback, Stream Record, Restart MythTV Frontend.
-- [x] Events + variables for lighting/automation: Power, Playback Started/Paused/Stopped, App Opened/Closed, Recording Started/Stopped, Online/Offline.
+- [x] **D-pad from the remote and the touchscreen** → box keystrokes, in Braun and MythTV. Touchscreen hold = repeat, capped, never piles up.
+  - **Inside a streaming app the box itself also acts on some keys.** Left/Right (and Scan) also do the box's Back/Forward: history back on YouTube, Max, Peacock, STARZ, the web browser and most other apps; a click on the app's seek button plus a double click at the pointer on Hulu, Disney+, Paramount+, Apple TV, CBS, Discovery+, Spectrum and AT&T; only the arrow plus a pointer jump to the corner on Netflix, Amazon, NFL and Plex. Page Up/Down zoom the page (a box feature; the zoom may stick per app, and Control4 can't reset it).
+  - So in apps those keys go **once per press** (no hold-repeat), and the next key waits 500 ms. A key sent sooner can arrive with the box's Alt still held, and Alt+6 restarts the box.
+- [x] Transport: Play/Pause (won't toggle MythTV the wrong way), Stop, Skip, Scan, Page, digits. In apps Play, Pause and Stop are one toggle (see the checks below). Stop also ends a library video in the box's other player, Mpv, through the helper (`chewbox-ctl.sh stop`), and the home screen comes back after it.
+- [x] **Kaleidescape-style key bindings**: Record, Guide, Info, *, #, Red/Green/Yellow/Blue, Ch ±, DVR each have a "while playing" and an "in menus" property. **Record = Stream Record for now — change the property when one-button record lands.** Guide and Favorites are not sent into apps (in Chrome they open the find bar and a second window).
+- [x] Room select → shows Chew Box home (unless something's playing; the helper is asked too, because the box's status line can call a video in Mpv stopped). Room off → closes the app / stops MythTV, **never during a recording**. It asks the helper first, and closes an app whose recording ended on its timer (that app would keep the room silent).
+- [x] Programming: Launch App (list read from the box), Play Library Item, Run Action, Go Home, Stop Playback, Stream Record, Restart MythTV Frontend. Launch App, Play Library Item, Stop Playback and Run Action "Web Browser" are refused while a stream recording runs.
+- [x] Events + variables for lighting/automation: Power, Playback Started/Paused/Stopped, App Opened/Closed, Recording Started/Stopped, Refused While Recording, Online/Offline.
 - [x] Safety: the `:6555` API runs its arguments through a shell, so the driver only sends a fixed whitelist of requests with checked arguments (tests try injection strings).
 
 **v1.3.0 audit fixes (compared with the Kaleidescape driver XML and traced through the box's own scripts):**
@@ -103,14 +124,28 @@ Built **from scratch**, with the **Kaleidescape driver as the only reference** (
 - [x] Start over also clears MythTV's own resume mark; playlist items play alone (no auto next episode); resume points refresh within a minute.
 - [x] The Recordings filter field can't trap the remote; Page Up/Down work on screen.
 
+**v1.4.0 (from the box's scripts and the simulation):**
+- [x] Recording state comes from the helper (process list), not the box's status line; recording guards as in section 2.
+- [x] In apps: Left/Right/Scan/Page once per press with a 500 ms gap after them; Guide and Favorites not sent.
+- [x] The same app asked for twice within 5 s is one launch (a second launch restarts it).
+- [x] App list: no phantom "ModulusStreamApps" entry; AT&T TV NOW is listed and launched by its launcher name (ATT).
+- [x] Run Action "MythTV Recordings" brings MythTV's window in front first.
+- [x] Helper path is now `/home/mythtv/chewbox/bin/chewbox-ctl.sh`.
+
 **To check on real hardware (couldn't be tested off-box):**
 - [ ] Which proxy command names the remote's colored, channel and DVR buttons actually send (driver logs ignored ones with Debug = Print).
 - [ ] That the touchscreen shows the d-pad remote for this proxy; whether holding arrows on the SR-260/Halo sends START_/STOP_.
-- [ ] Stop (■) inside a streaming app **pauses** — implemented, confirm on the box. (In apps Pause is a toggle, so a second Stop resumes.)
-- [ ] After a library video ends, the Chew Box home screen comes back in front (driver + UI send `chewbox-ctl.sh front`).
-- [ ] `chewbox-ctl.sh status` says `homehook=yes` (the hand-made Braun hook in `/opt/System/bin/mainmenu.sh`; stock, Home would close the home screen). The installer warns when it is missing. **To do: put the hook itself in the repo/installer.**
-- [ ] During a library movie, what `state.playback` prints (the box can print an empty state; the driver now keeps the last known state).
+- [ ] Stop (■), Play and Pause inside a streaming app all send the box's one play/pause toggle (`ctrl+p`), so a second Stop resumes. On **Disney+, Paramount+, Apple TV, Discovery+ and Plex** they probably do nothing (the box's own pause action is broken for those). Check each.
+- [ ] What Left does in YouTube (does Back leave the video?); whether a Page Up zoom is still there at the next launch of the app.
+- [ ] Record (`ctrl+r`) does not reload an app page (the box's Chrome setup should block it).
+- [ ] Exit App right after an app opens: the box ignores it for about 8 s.
+- [ ] After a library video ends, the Chew Box home screen comes back in front (the driver sends `chewbox-ctl.sh front`; the UI does too between playlist items).
+- [x] The Home hook is in the repo: `chew-box/scripts/apply-braun-hook.sh` (a separate step, not run by the installer; `--check`, `--undo`). `chewbox-ctl.sh status` says `homehook=yes` when `/opt/System/bin/mainmenu.sh` has a Braun hook; the installer warns when it is missing.
+- [ ] On the box: `apply-braun-hook.sh --check` recognises the live `mainmenu.sh`, and with the hook Home keeps the home screen and brings it to the front.
+- [ ] During a library movie, what `state.playback` prints (the box can print "Video Playback is " with nothing after it for a few seconds; the driver keeps the last known state).
+- [ ] A timer-ended recording plays in the box's Mpv player, which its status line may call "stopped": the helper's `altplay=1` sees it, room on leaves it playing, Stop and room off end it (runbook stage 11, step 4).
 - [ ] C4:urlPost callback vs ReceivedAsync on this controller's OS (both are handled).
+- Known limit: the web browser (Run Action "Web Browser") can't be used from Control4 (no typing, no pointer). Home, Exit App and Stop Playback close it.
 
 **Architecture lesson from the Kaleidescape driver (reviewed):** its `driver.xml` uses Control4's built-in **`media_player` proxy** (declares `has_search`/`has_menu`/`has_scan`/`has_skip`/`has_pause`) over a **persistent TCP socket (port 10000)**. Crucially, **Kaleidescape does NOT re-render its cover-art UI inside the Control4 app** — the remote's d-pad/OK/transport/"Filter List" drive the device's **own on-TV OSD**. That's *why* it's reliable where Roku/Shield (which tried to rebuild the media UI inside C4 and fought the d-pad limit) were buggy.
 → **Chew Box blueprint:** expose a `media_player`-style proxy; map the C4 remote's d-pad/OK/menu/search to the `:6555` API so the remote drives **Braun on the TV** (the rich UI). That's the rock-solid baseline. In-app touchscreen browsing (search results / episode lists on a touchscreen) is the *enhancement* layer — exactly where the web-view-with-local-d-pad idea fits.
@@ -125,7 +160,7 @@ Goals:
 - [x] **Episode selection** from search results (on-screen Search lists matching episodes; Control4-side search still to do).
 - [ ] **Favorite shows** to the app.
 - [ ] **D-Pad navigation inside the driver** — the big one.
-  - Known limitation hit with Shield/Roku. **Fallback idea (user's):** Control4 web-view / URL viewer driver → point the "remote" tab at a **local URL running our own custom D-pad navigation** (i.e. serve the Braun UI, which already does spatial arrow-key nav). This would be **touchscreen-only**; transport commands still go over the physical remote. **→ Investigate feasibility; open to other approaches.**
+  - Known limitation hit with Shield/Roku. **Fallback idea (user's):** Control4 web-view / URL viewer driver → point the "remote" tab at a **local URL running our own custom D-pad navigation** (i.e. serve the Braun UI, which already does spatial arrow-key nav). This would be **touchscreen-only**; transport commands still go over the physical remote. **→ Investigate feasibility; open to other approaches** (a `media_service` proxy is the other candidate, section 6).
 
 ---
 
@@ -145,38 +180,63 @@ Goals:
 - [x] Opening a tab lands on its first item (was the ☰ button — an extra press every time).
 - [x] Chrome kiosk flags: home screen stays warm behind apps (instant Home), GPU rasterization.
 - [x] **Performance mode** toggle (CPU governor, reversible) and **Reduce motion** toggle in Settings.
-- [x] **Upscaler** toggle (MythTV bicubic) in Settings, Control4 command/action/variable, re-applied at boot.
+- [x] **Upscaler** toggle (MythTV bicubic) in Settings, Control4 command/action/variable. The box resets it every time MythTV starts; since 1.4.0 the helper puts a saved "on" back within about 2 minutes (not only at boot).
 
-- [x] ~~Get season/episode into one list call~~ — done via `chewbox-ctl.sh library`. *(Correction: I earlier wrote the `:6555` server was single-threaded. It isn't — it runs 20 listener threads on one socket, so requests already run in parallel. The cost per request is the shell script it starts, which is why fewer calls is still the win.)*
+- [x] ~~Get season/episode into one list call~~ — done via `chewbox-ctl.sh library`. *(Correction: I earlier wrote the `:6555` server was single-threaded. It isn't — it runs 20 listener threads on one socket, so requests already run in parallel. The cost per request is the shell script it starts, which is why fewer calls is still the win.)* 1.4.0: the box builds every `get.movies` answer in one shared file, so two at once can swap answers; the UI's fallback now sends them one at a time.
 
-**Recording fidelity — findings are in; honest verdict: this box is a 1080p H.264 machine.**
-Evidence from the box's own code: recording = **SimpleScreenRecorder** OpenGL-capturing the Chrome window, preset *"Modulus HQ H.264 MKV 1080p30 **Surround**"*, audio via PulseAudio; and a code comment: *"Mx1 GPU lacks support for: HEVC VP9 AV1; only a problem for 4K/UHD."*
-- **True 4K streaming recording: not achievable on this hardware.** Three independent ceilings converge: (a) the Mx1 GPU can't hardware-decode the codecs 4K uses (HEVC/VP9/AV1); (b) Linux Chrome gets Widevine **L3** → services cap streams at ~1080p; (c) capture = the 1080p Chrome window. Not a setting we can flip.
-- **Multichannel:** streaming audio arrives as **stereo** from the app → the capture is stereo. (Disc rips are different — they already do surround passthrough, so physical discs *can* be multichannel.)
-- [ ] **What we CAN do — verify it's actually hitting the ceiling, not below it:** confirm SSR is recording at full **1080p30 HQ** (not a 720/480 fallback), full bitrate, best audio the sink offers. If it's currently downscaling, that's a real, recoverable quality win. (`scripts/diagnostics.sh` probes a real recording to find out.)
+**Recording quality on this M2 (from the box's own scripts; check on the box):**
+- Recorder: **`gpu-screen-recorder`**, started by the box's `modbrowser`, captures the app's Chrome window. Output: **HEVC video + AAC audio in an MKV file.** (Older notes said SimpleScreenRecorder with an H.264 preset; that is the older models' path, not this box's.)
+- Default quality: **`very_high` at 30 fps** (`srecqual` empty in `~/.scripts.cfg` = 3). `srecqual` 0-8 picks ultra / very_high / high at 60, 30 or 23.98 fps (0 ultra 60, 1 ultra 30, 2 very_high 60, 3 very_high 30, 4 high 60, 5 high 30, 6 ultra 23.98, 7 very_high 23.98, 8 high 23.98). It is read when the app opens, not when recording starts. Codec and container never change.
+- Resolution: the size of the app window, i.e. the 1080p desktop (apps stay at 1080p, `stswitch4k=n`). The services also cap Linux Chrome (software Widevine, L3) at about 720p-1080p, no 4K/HDR; Netflix needs the box's "Netflix 1080p" extension, which the box puts back itself. **1080p is the ceiling for stream recordings.** Not a setting we can flip.
+- Audio: the app's sound moves into a private recording sink, so **the room is silent while recording**, and the box sets the HDMI volume to 100 % at the start. **2 or 6 channels, depending on what Chrome outputs**: 6 (5.1) when Chrome's stream has 6 channels, which needs the HDMI output set to 5.1; a stereo setting records stereo, and so, most likely, does 7.1. Whether Chrome sends 6 channels for any service: *check on the box*.
+- Graphics: M2 boards have Intel Iris Xe or UHD 7xx graphics, which decode HEVC/VP9/AV1 and encode HEVC in hardware (*check on the box* with `vainfo`). The "Mx1 GPU lacks HEVC/VP9/AV1" comment in the box's scripts is about the older Mx1 model.
+- [ ] **Check a real recording** (investigation `recording` and `after` runs; `scripts/diagnostics.sh` probes the file): 1080p, 30 fps, HEVC/AAC, full length and seekable; the channel count; the load of one recording (the box allows 3 at once).
 
-**Upscaling (realistic fallback) — ✅ modest:**
-- [ ] Output clean 1080p and let the **TV** upscale (the Mx1 GPU can't HW-decode 4K codecs or do heavy GPU upscaling well; don't force a 4K desktop just to add a scale step). For recorded-file playback the box plays through MythTV, whose only better scaler is **bicubic** (its profiles ship as bilinear) — that's the Upscaler toggle now in Settings. (Earlier I'd suggested mpv lanczos; the box's own scripts show recordings play in MythTV, not mpv.)
-- [ ] Audio: pass clean stereo to the AVR and let **Dolby Surround / DTS Neural:X** upmix (usually better than a software upmix on the box).
+**4K and upscaling for library movies:**
+- This M2 **switches library movies to 4K itself** when the TV offers 3840x2160 (`switch4k=y`), at the film's frame rate. Stream recordings, series, trailers and DVDs stay 1080p. So for movies MythTV does the 1080p→4K step, with the scaler our Upscaler toggle sets (bicubic). For DVDs and lower-resolution files it scales up to 1080p.
+- After a movie, `stickyfps=y` keeps the film's frame rate (e.g. 24 Hz) for the menus and the home screen. If the home screen feels slow after a movie, *check on the box*; options are `stickyfps=n` (owner's choice) or a switch back to 60 Hz when the home screen returns.
+- Apps stay at 1080p (`stswitch4k=n`). Leave it: apps gain nothing at 4K under L3.
+- A screen-mode lock left behind stops these switches. The box sets it when a stream recording starts, and a recording that ends on its timer leaves it; the box only clears an old one when no Chrome runs, and the home screen always is one. Since 1.4.0 the helper removes it once no recorder runs.
+- Audio: library playback and MythTV already pass the original bitstream to the AVR. For apps on a stereo output, letting the AVR upmix (Dolby Surround / DTS Neural:X) is still the simple option.
+
+---
+
+## 6. LATER — owner's choice (opportunities found in the box's scripts)
+
+Not planned yet; pick what is worth it once the box is running 1.4.0.
+- [ ] Driver: more bindable buttons the vendor driver handles: HOME, RECALL, COMM_SKIP, DASH, CUSTOM_1..3, MUTE_TOGGLE (optionally long-press bindings).
+- [ ] Touchscreen library browsing through a Control4 `media_service` proxy (the main thing the vendor's 2025 driver has that ours lacks).
+- [ ] Surround (5.1) recordings: set the HDMI output to 5.1 (not 7.1, which most likely records stereo). Only after the channel check above.
+- [ ] Recording quality setting (`srecqual`: 60 fps or film rate), and a note in the UI that the room is silent while a recording runs.
+- [ ] "Spoken prompts" on/off in Settings (the box talks at every app launch and library play: `speech=y`).
+- [ ] "Movies in 4K" setting (= `switch4k`); apps stay at 1080p.
+- [ ] Disc awareness: a read-only "Disc: <title>" tile with Play, and a setting for what the box does when a disc goes in.
+- [ ] Left/Right and a real pause in apps through each app's Chrome debugging port (no box Back/Forward side effect). It worked in the simulation; test on the real box first.
+
+**Rules that stay:**
+- Never use port 6550 (`modrcsvr`): it runs any shell command for a key that is published in the vendor's driver code.
+- If volume keys are ever mapped, add a ceiling: the box's own volume up has none (`disablevoladjust` exists for that).
+- Auto-record and recording optimisations come only after manual recording is proven on the box.
 
 ---
 
 ## Reference — box facts (so we don't re-derive)
 
 - x86 Linux, XFCE desktop (sddm). Stock home = **MythTV Frontend** (Qt). Our UI = **Braun** (Chrome kiosk, window title "Modulus").
-- **HTTP API on `:6555`** — POST `cmd=api://<request>`: `get.movies?limit=N`, `get.movies?<intid>` (full detail), `get.movies?<intid>:coverfile`, `play.app:<name>`, `play.movies:<intid>`, `jump.*`, `sys.svrversion`. Docroot `/.t/htsrv` is **rebuilt on server restart** → launcher re-creates the `/.t/htsrv/braun → /home/mythtv/braun` symlink on boot.
-- **Braun files** live in `/home/mythtv/braun/` (index.html, app.css, app.js), served at `http://localhost:6555/braun/`.
-- **DB:** `Mysql -N "select ..."` (mythconverg, `videometadata`). **TMDB:** `tmdb-search.sh` + key on the box; poster base `https://image.tmdb.org/t/p/w500`.
-- **Scripts:** ~600 orchestration scripts in `/opt/System/bin` (git repo, **no remote, no auto-update** → safe to edit with backups). `mainmenu.sh` runs fresh per call (safe to edit live); `modrcsvr` is a daemon (editing needs restart — avoid).
-- **Remote:** Halo Home button → `mainmenu.sh` (we hook Braun here). Record → `ctrl+r`.
+- **HTTP API on `:6555`** — POST `cmd=api://<request>`: `get.movies?limit=N`, `get.movies?<intid>` (full detail), `get.movies?<intid>:coverfile`, `play.app:<name>`, `play.movies:<intid>`, `jump.*`, `sys.svrversion`. No login; a request that is not `api://` (or `mfe:`, MythTV's control port) runs as a shell command, so we only send fixed strings. `play.app` closes the open app first and answers only when the new app closes. Every `get.movies` answer is built in one shared file. The docroot `/.t/htsrv` is **wiped every time the server restarts** (boot, and service restarts such as Alt+8), not only at boot → the keep-alive loop re-creates the `/.t/htsrv/braun → /home/mythtv/braun` link within 10 s.
+- **Our files:** UI in `/home/mythtv/braun/` (index.html, app.css, app.js), served at `http://localhost:6555/braun/`. Helper, launcher and hook script in `/home/mythtv/chewbox/bin`; saved settings in `/home/mythtv/.chewbox`; kiosk profile `~/.config/braun-kiosk`; autostart `~/.config/autostart/braun-home.desktop`; hook backup `/home/mythtv/chewbox/backup/mainmenu.sh.stock-<md5>`; previous files in `/home/mythtv/braun.prev-<date>`.
+- **DB:** `Mysql -N "select ..."` (mythconverg, `videometadata`). `hash` is the stable id of a file; `intid` changes when the box rebuilds its library. The `Mysql` wrapper rewrites ` v ` to ` videometadata ` (never use `v` as an alias). **TMDB:** `tmdb-search.sh` + key on the box; poster base `https://image.tmdb.org/t/p/w500`.
+- **Scripts:** ~600 orchestration scripts in `/opt/System/bin`. `~/bin` is a link to it (the box puts the link back at every start). The folder belongs to the box's package `mms-scripts`, and a **vendor updater exists**: `mod-auto-update.sh` (root cron, pacman) can replace files there unless `swupdisable=y`. (Earlier notes called it "a git repo with no remote, no auto-update": updates come through pacman, not git, so that was wrong.) Whether the updater is active on this unit: *check on the box*. So edits to box files may be overwritten; our Home hook is re-added by the keep-alive loop. `mainmenu.sh` runs fresh per call; `modrcsvr` is a daemon (editing needs restart — avoid).
+- **Remote:** Halo Home button → `mainmenu.sh` (we hook Braun here). Stop Playback and most menu jumps run it too; stock, it closes every Chrome window. Record → `ctrl+r`.
+- **Restart:** `/opt/System/bin/boot r`, the box's own restart (it shuts the database down cleanly). Not `sudo reboot`.
 - Reconnect: `plink -ssh mythtv@192.168.1.72` (prompts for the `mythtv` password).
 
 ---
 
 ## Suggested sequencing (my recommendation)
 
-1. **Finish the home-screen boot fix** (resume point above) — small, closes out last session.
-2. **Recording end-to-end** — the marquee feature; also unblocks the Recordings UI (episodes + continue-watching).
+1. **Run the at-home runbook with 1.4.0**: investigate (read-only), install, add the Home hook (`apply-braun-hook.sh --check`, then without `--check`), restart with `/opt/System/bin/boot r`, confirm the home screen stays in front.
+2. **Recording end to end** — the marquee feature: manual recording proven first (Edit path), then one-press Record through our helper; also unblocks the Recordings UI (episodes + continue-watching).
 3. **UI polish pass** on Home/Search/Recordings/Settings (so the app can mirror it).
-4. **Control4 driver** — v1 built (remote/d-pad/transport/events). Next: touchscreen browsing (search, recently played, favorites, cover art) and now-playing art — the web-view idea is still the candidate for touchscreen browsing.
-5. **Quality** — responsiveness tuning throughout; 4K/audio as a research spike in parallel.
+4. **Control4 driver** — v1.4.0 built (remote/d-pad/transport/events, recording-safe). Next: touchscreen browsing (search, recently played, favorites, cover art) and now-playing art — the web-view idea and a `media_service` proxy are the candidates.
+5. **Quality** — confirm recording quality and 4K behaviour on the box; then the owner's-choice items in section 6.

@@ -51,6 +51,7 @@ case "$*" in
   *braun-kiosk*)     [ -e "$FAKEDB/kiosk" ] ;;
   *mythfrontend*)    [ -e "$FAKEDB/mfe" ] ;;
   *chrome*)          [ -e "$FAKEDB/playing" ] ;;
+  *movie-play*)      [ -e "$FAKEDB/mpbusy" ] ;;
   *) exit 1 ;;
 esac
 EOF2
@@ -170,6 +171,39 @@ out=$(bash "$CTL" status);           check "status names recordings" "$(kv "$out
 : >"$T/ps"
 out=$(bash "$CTL" status);           check "status: nothing recording" "$(echo "$out" | grep -c '^recording=$')" 1
 
+# ---- the box's other player (Mpv): reported by "rec", ended by "stop"
+check "rec: nothing in Mpv" "$(kv "$(bash "$CTL" rec)" altplay)" 0
+cat >"$T/ps" <<'EOF2'
+   30 /bin/bash /opt/System/bin/movie-play -i 77
+   29 /bin/bash /usr/bin/Mpv /home/mythtv/storage/Stream Recordings/Show S01E02.mkv
+   28 /usr/bin/mpv --fs /home/mythtv/storage/Stream Recordings/Show S01E02.mkv
+EOF2
+check "rec: library video in Mpv" "$(kv "$(bash "$CTL" rec)" altplay)" 1
+: >"$T/play.log"; : >"$T/wm.log"
+s0=$(date +%s%N); out=$(bash "$CTL" stop); s1=$(date +%s%N)
+check "stop answers at once" "$(( (s1 - s0) / 1000000 < 800 ))" 1
+sleep 1.6
+check "stop ends it the box's way, then the home screen comes back" "$out|$(cat "$T/play.log")|$(cat "$T/wm.log")" "stop=alt|-k|-F -a Modulus"
+# the home screen waits for the box's player (and its switch back to 1080p) to finish
+: >"$T/wm.log"; touch "$T/mpbusy"
+bash "$CTL" stop >/dev/null; sleep 1.6
+check "home screen not raised while the box's player still exits" "$(cat "$T/wm.log")" ""
+rm -f "$T/mpbusy"; sleep 2
+check "home screen raised once it has" "$(cat "$T/wm.log")" "-F -a Modulus"
+altcase() {   # label, then process lines
+  local label=$1; shift
+  printf '%s\n' "$@" >"$T/ps"
+  check "not Mpv playback: $label" "$(kv "$(bash "$CTL" rec)" altplay)" 0
+}
+altcase "the box's animation"  "30 bash /opt/System/bin/movie-play -i 77" "28 /usr/bin/mpv --fs --loop /opt/System/animations/disc.mp4"
+altcase "an Mpv encode"        "30 bash /opt/System/bin/movie-play -i 77" "28 /usr/bin/mpv /x.mkv --o=pipe0001.mkv --ovc=h264_qsv"
+altcase "the main player plays" "30 bash /opt/System/bin/movie-play -i 77" "29 /usr/bin/mythavtest /x.mkv" "28 /usr/bin/mpv /tmp/speech.wav"
+altcase "Mpv without movie-play (a trailer)" "28 /usr/bin/mpv --fs https://example.invalid/trailer.mp4"
+altcase "only movie-play -k"   "30 bash /opt/System/bin/movie-play -k" "28 /usr/bin/mpv /x.mkv"
+: >"$T/play.log"
+check "stop with nothing in Mpv" "$(bash "$CTL" stop)|$(sleep 0.2; cat "$T/play.log")" "stop=none|"
+: >"$T/ps"
+
 # ---- the /braun link: put back by boot and by the keep-alive loop
 mkdir -p "$T/htsrv" "$T/ui"
 export CHEWBOX_HTSRV="$T/htsrv" CHEWBOX_UI="$T/ui"
@@ -241,16 +275,18 @@ CHEWBOX_KIOSK_SEEN=1 CHEWBOX_WATCH_SECS=0.1 timeout 0.6 bash "$CTL" watch; sleep
 check "running kiosk left alone" "$(wc -l <"$T/launch.log")" 0
 rm -f "$T/kiosk"
 
-# ---- a screen-mode lock left behind by an app that died
+# ---- a screen-mode lock left behind by a finished recording
 export CHEWBOX_XLOCKDIR="$T/xl"; mkdir -p "$T/xl"
-touch -d '-5 minutes' "$T/xl/.xrandrlock.0"; touch "$T/playing"
-bash "$CTL" status >/dev/null;       check "lock kept while an app is open" "$(ls -A "$T/xl")" ".xrandrlock.0"
+touch -d '-5 minutes' "$T/xl/.xrandrlock.0"; touch "$T/recording"
+bash "$CTL" status >/dev/null;       check "lock kept while a recorder runs" "$(ls -A "$T/xl")" ".xrandrlock.0"
+rm -f "$T/recording"; touch "$T/playing"
+bash "$CTL" status >/dev/null;       check "old lock, recorder gone, its app still open: removed" "$(ls -A "$T/xl")" ""
 rm -f "$T/playing"; touch "$T/xl/.xrandrlock.0"
 bash "$CTL" status >/dev/null;       check "fresh lock kept" "$(ls -A "$T/xl")" ".xrandrlock.0"
 touch -d '-5 minutes' "$T/xl/.xrandrlock.0"
 CHEWBOX_READONLY=1 bash "$CTL" status >/dev/null
 check "read-only status leaves it" "$(ls -A "$T/xl")" ".xrandrlock.0"
-bash "$CTL" status >/dev/null;       check "old lock, no app: removed" "$(ls -A "$T/xl")" ""
+bash "$CTL" status >/dev/null;       check "old lock, nothing running: removed" "$(ls -A "$T/xl")" ""
 
 # ---- home hook check
 export CHEWBOX_MAINMENU="$T/mainmenu.sh"
