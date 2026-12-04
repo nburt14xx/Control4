@@ -79,6 +79,9 @@ Build a **new Control4 driver from scratch.** The existing `control4/roku_bridge
 
 > **Need from user:** a Kaleidescape Control4 driver to study (`.c4z` — it's just a zip). It's not in the repo and isn't publicly downloadable, so drop the file somewhere I can read it (or on the box). I'll extract and review its nav/search/now-playing patterns as a reference.
 
+**Architecture lesson from the Kaleidescape driver (reviewed):** its `driver.xml` uses Control4's built-in **`media_player` proxy** (declares `has_search`/`has_menu`/`has_scan`/`has_skip`/`has_pause`) over a **persistent TCP socket (port 10000)**. Crucially, **Kaleidescape does NOT re-render its cover-art UI inside the Control4 app** — the remote's d-pad/OK/transport/"Filter List" drive the device's **own on-TV OSD**. That's *why* it's reliable where Roku/Shield (which tried to rebuild the media UI inside C4 and fought the d-pad limit) were buggy.
+→ **Chew Box blueprint:** expose a `media_player`-style proxy; map the C4 remote's d-pad/OK/menu/search to the `:6555` API so the remote drives **Braun on the TV** (the rich UI). That's the rock-solid baseline. In-app touchscreen browsing (search results / episode lists on a touchscreen) is the *enhancement* layer — exactly where the web-view-with-local-d-pad idea fits.
+
 Goals:
 
 - [ ] **Search** shows/movies/anything and **launch** it — from the Control4 UI *or* the on-screen UI.
@@ -95,10 +98,22 @@ Goals:
 
 ## 5. QUALITY — responsiveness & fidelity
 
-- [ ] **Make the UI snappier / more responsive** across the board.
-- [ ] **True 4K recording with multichannel audio** — *research feasibility.*
-  - ⚠️ Honest flag: streaming capture is usually gated by **DRM/HDCP** and by how the box taps the stream; many such boxes are capped at 1080p/stereo on the record path. Needs real investigation before promising anything.
-- [ ] If true-4K recording isn't possible: **native upscaling** options — video (GPU/output-resolution upscale) and/or audio (upmix to multichannel). *Research what the box supports.*
+**UI snappiness — ✅ first pass done (in `chew-box/braun/app.js`):**
+- [x] Lazy-load + async-decode posters (off-screen art no longer blocks).
+- [x] Bounded-concurrency episode fetch + progress ("Loading episodes… 7/41") + per-session cache.
+- [x] Debounced search (120 ms) so typing doesn't rebuild the wall every keystroke.
+- [ ] Deploy to the box and confirm the feel.
+- [ ] Bigger win to evaluate: `:6555` server is **confirmed single-threaded** (plain `HTTPServer`) so requests serialize. Either make it threaded (core edit + restart — riskier) and/or get season/episode into the single `get.movies` list query so the episode browser needs **zero** extra calls.
+
+**Recording fidelity — findings are in; honest verdict: this box is a 1080p H.264 machine.**
+Evidence from the box's own code: recording = **SimpleScreenRecorder** OpenGL-capturing the Chrome window, preset *"Modulus HQ H.264 MKV 1080p30 **Surround**"*, audio via PulseAudio; and a code comment: *"Mx1 GPU lacks support for: HEVC VP9 AV1; only a problem for 4K/UHD."*
+- **True 4K streaming recording: not achievable on this hardware.** Three independent ceilings converge: (a) the Mx1 GPU can't hardware-decode the codecs 4K uses (HEVC/VP9/AV1); (b) Linux Chrome gets Widevine **L3** → services cap streams at ~1080p; (c) capture = the 1080p Chrome window. Not a setting we can flip.
+- **Multichannel:** streaming audio arrives as **stereo** from the app → the capture is stereo. (Disc rips are different — they already do surround passthrough, so physical discs *can* be multichannel.)
+- [ ] **What we CAN do — verify it's actually hitting the ceiling, not below it:** confirm SSR is recording at full **1080p30 HQ** (not a 720/480 fallback), full bitrate, best audio the sink offers. If it's currently downscaling, that's a real, recoverable quality win. (`scripts/diagnostics.sh` probes a real recording to find out.)
+
+**Upscaling (realistic fallback) — ✅ modest:**
+- [ ] Output clean 1080p and let the **TV** upscale (the Mx1 GPU can't HW-decode 4K codecs or do heavy GPU upscaling well; don't force a 4K desktop just to add a scale step). For recorded-file playback, a high-quality player scaler (mpv lanczos/ewa, optional debanding) is the best on-box option.
+- [ ] Audio: pass clean stereo to the AVR and let **Dolby Surround / DTS Neural:X** upmix (usually better than a software upmix on the box).
 
 ---
 

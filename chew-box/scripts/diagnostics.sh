@@ -1,0 +1,62 @@
+#!/bin/bash
+# =====================================================================
+# Chew Box (Modulus M2) — quality diagnostics  [READ-ONLY]
+# Run on the box.  Gathers display / GPU / codec / recording / audio /
+# server facts so we know exactly what quality is achievable and where
+# anything is being left on the table.  Changes nothing.
+# =====================================================================
+export DISPLAY=:0
+line(){ echo; echo "========== $* =========="; }
+
+line "DISPLAY / OUTPUT RESOLUTION"
+xrandr --current 2>/dev/null | grep -E '\bconnected|\*' || echo "(xrandr unavailable)"
+
+line "GPU + HARDWARE CODEC SUPPORT"
+lspci -nn 2>/dev/null | grep -iE 'vga|display|3d' || echo "(lspci unavailable)"
+echo "--- VAAPI decode/encode profiles (what the GPU can do in hardware) ---"
+if command -v vainfo >/dev/null 2>&1; then
+  vainfo 2>/dev/null | grep -iE 'VAProfile(H264|HEVC|VP9|AV1|MPEG2)' | sort -u || echo "(vainfo returned nothing)"
+else echo "(vainfo not installed)"; fi
+echo "--- OpenGL renderer ---"
+command -v glxinfo >/dev/null 2>&1 && glxinfo -B 2>/dev/null | grep -iE 'renderer|OpenGL version' || echo "(glxinfo not installed)"
+
+line "CPU / MEMORY / LOAD (UI snappiness context)"
+echo "cores: $(nproc 2>/dev/null)"; free -h 2>/dev/null | head -2; echo "loadavg: $(cat /proc/loadavg 2>/dev/null)"
+
+line "GROUND TRUTH: what a real recording actually contains"
+REC=$(ls -t "/home/mythtv/.store"/*/*/"Stream Recordings"/* 2>/dev/null | head -1)
+[ -z "$REC" ] && REC=$(find / -type f \( -iname '*.mkv' -o -iname '*.mp4' -o -iname '*.ts' \) -path '*Stream Recordings*' 2>/dev/null | head -1)
+if [ -n "$REC" ]; then
+  echo "file: $REC"
+  if command -v ffprobe >/dev/null 2>&1; then
+    ffprobe -v error -show_entries stream=codec_type,codec_name,width,height,r_frame_rate,channels,channel_layout,bit_rate -of default=noprint_wrappers=1 "$REC"
+  elif command -v mediainfo >/dev/null 2>&1; then
+    mediainfo "$REC" | grep -iE 'Format|Width|Height|Frame rate|Channel|Bit rate' | head -20
+  elif command -v video-info >/dev/null 2>&1; then
+    video-info "$REC"
+  else echo "(no ffprobe/mediainfo/video-info)"; fi
+else echo "(no Stream Recordings file found to probe)"; fi
+
+line "STREAMING-RECORD CAPTURE SETTINGS (SimpleScreenRecorder)"
+echo "--- SSR config / profile ---"
+for f in /home/mythtv/.ssr/settings.conf /home/mythtv/.config/simplescreenrecorder/* ; do
+  [ -f "$f" ] && { echo "### $f"; grep -iE 'width|height|frame_rate|video_bit|video_codec|audio_codec|audio_channels|scaling|video_scaled' "$f"; }
+done 2>/dev/null
+echo "--- quality vars referenced by srecord.sh ---"
+grep -nE 'HBpreset=|quality|fast1080|fast720|HQ |video_scaled_w|video_scaled_h|framerate|SSR|simplescreenrecorder' /opt/System/bin/srecord.sh 2>/dev/null | head -20
+
+line "AUDIO: sink + capture channel count"
+if command -v pactl >/dev/null 2>&1; then
+  pactl list sinks short 2>/dev/null
+  pactl list sinks 2>/dev/null | grep -iE 'Name:|Sample Specification:|Channel Map:' | head -12
+elif command -v wpctl >/dev/null 2>&1; then wpctl status 2>/dev/null | head -30
+else echo "(no pactl/wpctl)"; fi
+
+line ":6555 API SERVER — threading + how it's launched"
+grep -nE 'ThreadingHTTPServer|HTTPServer\(' /opt/System/bin/SimpleHTTPServerMMS.py 2>/dev/null | head
+echo "(plain HTTPServer = single-threaded -> requests serialize)"
+
+line "EPISODE-BROWSER SPEEDUP CHECK: can the list query return season/episode?"
+grep -nE 'season|episode|subtitle|fieldlist|SELECT|select ' /opt/System/bin/vm-export-json.sh 2>/dev/null | grep -iE 'season|episode|subtitle|fieldlist' | head
+
+echo; echo "========== END — paste all output back =========="

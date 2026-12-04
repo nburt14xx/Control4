@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Modulus</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<!-- fixed 1920x1080 stage, scaled to fit any surface (TV + Control4 app) -->
+<div id="fit">
+  <div id="stage">
+
+    <!-- top bar -->
+    <header class="top">
+      <div class="brand">MODULUS<i>.</i></div>
+      <div class="status">
+        <span id="room">LIVING ROOM</span>
+        <span class="dot" id="conn" title="connection"></span>
+        <b id="clock">--:--</b>
+      </div>
+    </header>
+
+    <!-- nav -->
+    <nav class="nav" id="nav">
+      <button class="navitem on" data-nav data-view="home">Home</button>
+      <button class="navitem" data-nav data-view="movies">Movies</button>
+      <button class="navitem" data-nav data-view="recordings">Recordings</button>
+      <button class="navitem" data-nav data-action="jump" data-arg="dvr.livetv">Live&nbsp;TV</button>
+      <button class="navitem" data-nav data-view="settings">Settings</button>
+    </nav>
+
+    <!-- HOME VIEW -->
+    <section class="view" id="view-home">
+      <div class="seclbl"><span>Apps</span></div>
+      <div class="apps" id="apps"><!-- tiles injected --></div>
+
+      <div class="seclbl"><span>Recently Recorded</span><button class="more" data-nav data-view="recordings">See all ›</button></div>
+      <div class="wall r7" id="recent"><!-- posters injected --></div>
+
+      <div class="now" id="now" hidden>
+        <div class="thumb" id="nowthumb"></div>
+        <div class="meta">
+          <div class="t" id="nowtitle">—</div>
+          <div class="s" id="nowsub"></div>
+          <div class="bar"><i id="nowbar"></i></div>
+        </div>
+        <button class="btn" data-nav data-action="resume">▶ Resume</button>
+      </div>
+    </section>
+
+    <!-- simple placeholder views for sections built next -->
+    <section class="view soon" id="view-movies" hidden>
+      <div class="soonbox"><h2>Movies</h2><p>The searchable cover-art wall lands here next.</p></div>
+    </section>
+    <section class="view" id="view-recordings" hidden>
+      <div class="libhead">
+        <label class="search" data-nav data-action="focussearch">
+          <span class="ic">⌕</span>
+          <input id="rinput" type="text" placeholder="Search recordings…" autocomplete="off" spellcheck="false">
+        </label>
+      </div>
+      <div class="chips" id="rchips">
+        <span class="chip on" data-nav data-action="chip" data-arg="all">All</span>
+        <span class="chip" data-nav data-action="chip" data-arg="movies">Movies</span>
+        <span class="chip" data-nav data-action="chip" data-arg="shows">Shows</span>
+        <span class="count" id="rcount"></span>
+      </div>
+      <div class="wall r7 rgrid" id="rwall"></div>
+    </section>
+    <section class="view soon" id="view-settings" hidden>
+      <div class="soonbox"><h2>Settings</h2><p>Background picker, apps, display — coming next.</p></div>
+    </section>
+
+  </div>
+</div>
+
+<!-- episode browser overlay -->
+<div id="epover" hidden>
+  <div class="eppanel">
+    <div class="ephead">
+      <div class="eptitle" id="eptitle">Series</div>
+      <button class="epclose" data-nav data-action="epclose">✕&nbsp;Close</button>
+    </div>
+    <label class="search epsearch" data-nav data-action="focusep">
+      <span class="ic">⌕</span>
+      <input id="epinput" type="text" placeholder="Search episodes…" autocomplete="off" spellcheck="false">
+    </label>
+    <div class="eplist" id="eplist"></div>
+  </div>
+</div>
+
+<!-- launch overlay -->
+<div id="launch" hidden><div class="lwrap"><div class="lspin"></div><div class="ltext" id="ltext">Launching…</div></div></div>
+
+<script src="app.js"></script>
+</body>
+</html>
