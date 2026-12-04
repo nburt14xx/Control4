@@ -30,13 +30,13 @@ We made Braun the real home screen (autostart on boot + Home button → Braun, b
    ```
    DISPLAY=:0 wmctrl -a "Modulus"
    ```
-3. **Install the race-winning launcher** — the updated `/home/mythtv/bin/braun-launch.sh` that raises Braun for ~30s after boot. (Full paste block is in the chat just above this note; it adds an "already running → raise" branch and a post-launch raise loop.)
-4. `sudo reboot` and confirm the box settles on Braun on its own.
-5. **Deploy the new sunset UI** — `pscp` the latest `braun-ui.tgz` to the box, then:
+3. **Install the Chew Box bundle** (UI + race-winning launcher + settings helper, one installer) — `pscp` `dist/chewbox-bundle.tgz` (built by CI too) to `/home/mythtv/`, then on the box:
    ```
-   mkdir -p /home/mythtv/braun && tar xzf /home/mythtv/braun-ui.tgz -C /home/mythtv/braun && ln -sf /home/mythtv/braun /.t/htsrv/braun
+   mkdir -p ~/chewbox-pkg && tar xzf ~/chewbox-bundle.tgz -C ~/chewbox-pkg && bash ~/chewbox-pkg/install.sh
    ```
-   Reload the kiosk (Ctrl+R in it, or relaunch) to pick up the redesign, then take a look on the TV.
+   It prints the settings status (upscale/perf should read `on`/`off`, not `n/a`) and reloads the home screen. Previous UI is kept in `~/braun.prev`.
+4. `sudo reboot` and confirm the box settles on Braun on its own (this also picks up the new Chrome speed flags).
+5. **Try the new Settings tab** (Menu → Settings): turn **Upscaler** on, play a DVD rip or 720p recording, compare with it off. Try **Performance mode** (if it says it needs permission, tell me — the fix is a one-line sudo rule). About should show *Settings helper 1.1.0* and *Library … box (fast)*.
 6. **Run the quality diagnostics** (read-only) — `chew-box/scripts/diagnostics.sh`; paste the output back so we confirm capture resolution/audio and tune anything recoverable.
 7. **Install the Chew Box Control4 driver** — `dist/chewbox.c4z` (built by CI too). In Composer Pro: Driver → Add or Update Driver → pick the file, add **Chew Box** to the room, connect **Video - HDMI Out** / **Audio - HDMI Out** to the TV/AVR inputs, type `192.168.1.72` in **IP Address**, then Actions → **Test Connection** (should print OK + version) and **Refresh App List**. Then try on the real remote/touchscreen: arrows, OK, Back, Menu, Play/Pause, Record, colored buttons, and select/turn off the room. Note anything that does nothing — the hardware-check list is in section 4.
 
@@ -131,7 +131,18 @@ Goals:
 - [x] Bounded-concurrency episode fetch + progress ("Loading episodes… 7/41") + per-session cache.
 - [x] Debounced search (120 ms) so typing doesn't rebuild the wall every keystroke.
 - [ ] Deploy to the box and confirm the feel.
-- [ ] Bigger win to evaluate: get season/episode into the single `get.movies` list query so the episode browser needs **zero** extra calls. *(Correction: I earlier wrote the `:6555` server was single-threaded. It isn't — it runs 20 listener threads on one socket, so requests already run in parallel. The cost per request is the shell script it starts, which is why fewer calls is still the win.)*
+**✅ Second pass — built (UI 1.1.0 + `chewbox-ctl.sh`), pending install:**
+- [x] **Instant home screen**: library saved in the browser; paints immediately (41 ms in a test with a 2.5 s box), then a cheap hash check refetches only if something changed. Also re-checks when you come back to Home.
+- [x] **One-call library with season/episode** (`chewbox-ctl.sh library`) → episode browser opens instantly, no per-episode requests. Falls back to the old per-episode fetch (now saved + prefetched when a show is highlighted).
+- [x] **Poster thumbnails** (360 px copies, built in the background at boot) → Recordings wall loads small images first, full art as fallback.
+- [x] Posters stay in the browser cache until the library changes (previously re-downloaded on every reload).
+- [x] Remote feel: focus repaint touches 2 elements instead of all of them; held arrows coalesced to one move per frame; off-screen posters skip layout/paint; rows built in one DOM insert.
+- [x] Opening a tab lands on its first item (was the ☰ button — an extra press every time).
+- [x] Chrome kiosk flags: home screen stays warm behind apps (instant Home), GPU rasterization.
+- [x] **Performance mode** toggle (CPU governor, reversible) and **Reduce motion** toggle in Settings.
+- [x] **Upscaler** toggle (MythTV bicubic) in Settings, Control4 command/action/variable, re-applied at boot.
+
+- [x] ~~Get season/episode into one list call~~ — done via `chewbox-ctl.sh library`. *(Correction: I earlier wrote the `:6555` server was single-threaded. It isn't — it runs 20 listener threads on one socket, so requests already run in parallel. The cost per request is the shell script it starts, which is why fewer calls is still the win.)*
 
 **Recording fidelity — findings are in; honest verdict: this box is a 1080p H.264 machine.**
 Evidence from the box's own code: recording = **SimpleScreenRecorder** OpenGL-capturing the Chrome window, preset *"Modulus HQ H.264 MKV 1080p30 **Surround**"*, audio via PulseAudio; and a code comment: *"Mx1 GPU lacks support for: HEVC VP9 AV1; only a problem for 4K/UHD."*
@@ -140,7 +151,7 @@ Evidence from the box's own code: recording = **SimpleScreenRecorder** OpenGL-ca
 - [ ] **What we CAN do — verify it's actually hitting the ceiling, not below it:** confirm SSR is recording at full **1080p30 HQ** (not a 720/480 fallback), full bitrate, best audio the sink offers. If it's currently downscaling, that's a real, recoverable quality win. (`scripts/diagnostics.sh` probes a real recording to find out.)
 
 **Upscaling (realistic fallback) — ✅ modest:**
-- [ ] Output clean 1080p and let the **TV** upscale (the Mx1 GPU can't HW-decode 4K codecs or do heavy GPU upscaling well; don't force a 4K desktop just to add a scale step). For recorded-file playback, a high-quality player scaler (mpv lanczos/ewa, optional debanding) is the best on-box option.
+- [ ] Output clean 1080p and let the **TV** upscale (the Mx1 GPU can't HW-decode 4K codecs or do heavy GPU upscaling well; don't force a 4K desktop just to add a scale step). For recorded-file playback the box plays through MythTV, whose only better scaler is **bicubic** (its profiles ship as bilinear) — that's the Upscaler toggle now in Settings. (Earlier I'd suggested mpv lanczos; the box's own scripts show recordings play in MythTV, not mpv.)
 - [ ] Audio: pass clean stereo to the AVR and let **Dolby Surround / DTS Neural:X** upmix (usually better than a software upmix on the box).
 
 ---

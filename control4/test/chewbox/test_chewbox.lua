@@ -427,6 +427,42 @@ test("debug auto-turns off", function()
 end)
 
 ------------------------------------------------------------------------------
+-- Upscaler (chewbox-ctl.sh on the box)
+------------------------------------------------------------------------------
+local function rawBody(p) return p.req end   -- fake decodes the whole cmd= value
+
+test("Set Upscaler sends the fixed helper command and shows the result", function()
+  ExecuteCommand("Set Upscaler", { Mode = "On" })
+  eq(rawBody(fake.posts[1]), "/home/mythtv/bin/chewbox-ctl.sh upscale on")
+  answer(nil, "version=1.1.0\nupscale=on\nperf=off\nthumbs=0\n")
+  eq(fake.props.Upscaler, "On")
+  eq(fake.vars.UPSCALER, "1")
+  ExecuteCommand("Set Upscaler", { Mode = "Toggle" })
+  eq(rawBody(fake.posts[2]), "/home/mythtv/bin/chewbox-ctl.sh upscale toggle")
+  answer(nil, "upscale=off\n")
+  eq(fake.props.Upscaler, "Off")
+end)
+
+test("Toggle Upscaler is a bindable key action", function()
+  Properties["Menus: Blue key"] = "Toggle Upscaler"
+  ReceivedFromProxy(5002, "PROGRAM_D", {})
+  eq(rawBody(fake.posts[1]), "/home/mythtv/bin/chewbox-ctl.sh upscale toggle")
+end)
+
+test("helper not installed shows a hint, other modes refused", function()
+  CB.Post("ctl:status"); answer(nil, "bash: /home/mythtv/bin/chewbox-ctl.sh: No such file or directory\n")
+  assert(fake.props.Upscaler:find("install"), fake.props.Upscaler)
+  eq(CB.SetUpscaler("max; reboot"), false)
+  eq(CB.Allowed("ctl:perf on"), false)
+  eq(CB.Allowed("ctl:upscale on; reboot"), false)
+end)
+
+test("late init reads the upscaler state", function()
+  OnDriverLateInit()
+  assert(has(sent(), "/home/mythtv/bin/chewbox-ctl.sh status"))
+end)
+
+------------------------------------------------------------------------------
 -- driver.xml and driver.lua agree
 ------------------------------------------------------------------------------
 test("every action in driver.xml is known to the driver, and back", function()

@@ -106,9 +106,44 @@
       <div class="soonbox"><h2>Search</h2><p>Search everything — recordings, movies, and streaming apps.</p></div>
     </section>
 
-    <!-- SETTINGS (stub) -->
-    <section class="view soon" id="view-settings" hidden>
-      <div class="soonbox"><h2>Settings</h2><p>Background picker, app management, display.</p></div>
+    <!-- SETTINGS -->
+    <section class="view" id="view-settings" hidden>
+      <div class="vhead"><div class="vtitle">Settings</div></div>
+      <div class="settings">
+        <div class="sgroup">
+          <div class="sglbl">Picture</div>
+          <button class="srow" data-nav data-action="setting" data-arg="upscale">
+            <span class="stext"><b>Upscaler</b><small>Sharper (bicubic) scaling for recordings, movies and discs played by the box. Applies to the next video you start. Streaming apps are upscaled by your TV.</small></span>
+            <span class="sw unknown" id="sw-upscale">—</span>
+          </button>
+        </div>
+        <div class="sgroup">
+          <div class="sglbl">Performance</div>
+          <button class="srow" data-nav data-action="setting" data-arg="perf">
+            <span class="stext"><b>Performance mode</b><small>Keeps the processor at full speed for snappier menus and smoother playback. Uses a little more power.</small></span>
+            <span class="sw unknown" id="sw-perf">—</span>
+          </button>
+          <button class="srow" data-nav data-action="setting" data-arg="lite">
+            <span class="stext"><b>Reduce motion</b><small>Turns off animations and shadows on this screen. Try it if menus ever feel sluggish.</small></span>
+            <span class="sw off" id="sw-lite">Off</span>
+          </button>
+        </div>
+        <div class="sgroup">
+          <div class="sglbl">Library</div>
+          <button class="srow" data-nav data-action="libreload">
+            <span class="stext"><b>Refresh library</b><small>Reload titles and cover art now. (It also refreshes by itself when something new is recorded.)</small></span>
+            <span class="go">›</span>
+          </button>
+          <button class="srow" data-nav data-action="thumbs">
+            <span class="stext"><b>Build poster thumbnails</b><small>Makes small copies of the cover art so Recordings loads faster. Runs in the background; also runs at every boot.</small></span>
+            <span class="go">›</span>
+          </button>
+        </div>
+        <div class="sgroup">
+          <div class="sglbl">About</div>
+          <div class="sabout" id="sabout"></div>
+        </div>
+      </div>
     </section>
 
   </div>
@@ -131,6 +166,9 @@
 
 <!-- launch overlay -->
 <div id="launch" hidden><div class="lwrap"><div class="lspin"></div><div class="ltext" id="ltext">Launching…</div></div></div>
+
+<!-- toast -->
+<div class="toast" id="toast" hidden></div>
 
 <!-- arrange hint -->
 <div class="hint" id="hint" hidden>Arrange · <b>OK</b> to grab, arrows to move, <b>OK</b> to drop, <b>Back</b> to finish</div>

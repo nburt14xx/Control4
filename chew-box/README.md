@@ -10,24 +10,47 @@ Custom experience for the Modulus M2 media server ("Chew Box"). See
   Talks to the Modulus HTTP API (`POST cmd=api://...`). This is the single UI
   intended to run on both the TV and (later) the Control4 touchscreen.
 - `scripts/`
-  - `braun-launch.sh` — boot launcher; starts the kiosk and keeps it in front
-    of the stock MythFrontend. Installed on the box at
-    `/home/mythtv/bin/braun-launch.sh`.
+  - `braun-launch.sh` — boot launcher; starts the kiosk (with speed flags that
+    keep the home screen warm behind apps), keeps it in front of the stock
+    MythFrontend, and runs `chewbox-ctl.sh boot`.
+  - `chewbox-ctl.sh` — settings helper used by the UI's Settings tab and the
+    Control4 driver: upscaler on/off, performance mode on/off, poster
+    thumbnails, one-call library export. Every change is reversible.
+  - `install.sh` — installs the UI and scripts (touches only `~/braun`,
+    `~/bin` and the `/.t/htsrv/braun` link; keeps `~/braun.prev`).
   - `diagnostics.sh` — read-only; gathers display/GPU/codec/recording/audio/
     server facts. Run on the box, paste output back.
+- `build-bundle.sh` — builds `dist/chewbox-bundle.tgz` (UI + scripts + installer).
+- `test/test_ctl.sh` — tests `chewbox-ctl.sh` against a fake database.
 
-## Deploy the UI to the box
+## Install / update on the box
 
-From a machine that can reach the box (adjust for plink/pscp on Windows):
+Build (or download from CI) `dist/chewbox-bundle.tgz`, copy it to the box
+(`pscp` on Windows), then on the box:
 
 ```bash
-tar czf braun-ui.tgz -C braun .
-scp braun-ui.tgz mythtv@192.168.1.72:/home/mythtv/
-ssh mythtv@192.168.1.72 'mkdir -p /home/mythtv/braun && tar xzf /home/mythtv/braun-ui.tgz -C /home/mythtv/braun && ln -sf /home/mythtv/braun /.t/htsrv/braun'
+mkdir -p ~/chewbox-pkg && tar xzf ~/chewbox-bundle.tgz -C ~/chewbox-pkg && bash ~/chewbox-pkg/install.sh
 ```
 
-Then reload the kiosk (or `wmctrl -a "Modulus"`). The UI is served at
-`http://localhost:6555/braun/` on the box.
+Reboot once afterwards so the launcher's Chrome flags take effect. To put the
+previous UI back: `cp ~/braun.prev/* ~/braun/`.
+
+### Upscaler
+
+MythTV picks its scaler from its playback profiles (`displayprofiles`,
+`pref_upscale`); the box ships them all as `bilinear`. The toggle switches
+them to `bicubic` (MythTV's sharper GPU upscaler) and back to the exact
+original values. It acts when the video is smaller than the screen (DVDs,
+720p, 1080p on a 4K output) and is read when a video starts. Streaming apps
+play in Chrome and aren't affected — the TV upscales those.
+
+### Performance mode
+
+Sets the CPU governor to `performance` (and back to whatever it was). Writing
+the governor needs root: it works if the `:6555` server runs as root or
+`mythtv` has passwordless sudo; otherwise Settings says it needs permission.
+
+The UI is served at `http://localhost:6555/braun/` on the box.
 
 ## Key box facts
 

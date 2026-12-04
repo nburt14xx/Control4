@@ -17,7 +17,7 @@
   its property, or ACTIONS["Stream Record"] here.
 ]]
 
-DRIVER_VERSION = "1.0.0"
+DRIVER_VERSION = "1.1.0"
 
 local PROXY_BINDING = 5002
 local NET_BINDING = 6001
@@ -70,9 +70,14 @@ local FIXED = set({
   "play.stop", "sys.restart.MFE",
 })
 
+-- Chew Box settings helper (chew-box/scripts/chewbox-ctl.sh). The box's server
+-- runs these as plain shell commands, so only these exact strings are sent.
+local CTL_PATH = "/home/mythtv/bin/chewbox-ctl.sh"
+local CTL = set({ "ctl:status", "ctl:upscale on", "ctl:upscale off", "ctl:upscale toggle" })
+
 local function Allowed(req)
   if type(req) ~= "string" or #req > 80 then return false end
-  if FIXED[req] then return true end
+  if FIXED[req] or CTL[req] then return true end
   local k = req:match("^key%.(.+)$")
   if k then return KEYS[k] == true end
   local app = req:match("^play%.app:(.+)$")
@@ -112,6 +117,7 @@ local ACTIONS = {
   ["Favorites"]         = "key.chanfav",
   ["Delete"]            = "key.delete",
   ["Tab"]               = "key.tab",
+  ["Toggle Upscaler"]   = "ctl:upscale toggle",
 }
 CB.ACTIONS = ACTIONS
 
@@ -245,12 +251,14 @@ function CB.Post(req, cb)
     watchdog = stopTimer(watchdog)
     if ticket then pending[ticket] = nil end
     CB.NoteResult(ok)
+    if ok and CTL[req] then CB.ApplyCtl(body) end
     cb(ok, body or "")
   end
 
   watchdog = startTimer(REQUEST_TIMEOUT_MS, function() dbg("timeout", req) finish(false, "timeout") end)
   dbg("->", req)
-  local body = "cmd=" .. urlencode("api://" .. req)
+  local cmdText = CTL[req] and (CTL_PATH .. " " .. req:sub(5)) or ("api://" .. req)
+  local body = "cmd=" .. urlencode(cmdText)
   local headers = { ["Content-Type"] = "application/x-www-form-urlencoded" }
   local ok, ret = pcall(function()
     return C4:urlPost(url, body, headers, true, function(_ticket, data, code, _hdrs, err)
@@ -408,6 +416,28 @@ function CB.ApplyStatus(r)
     if S.recording then fire("Recording Started") else fire("Recording Stopped") end
   end
   CB.RefreshStatusText()
+end
+
+-- chewbox-ctl.sh answers with key=value lines, e.g. "upscale=on".
+function CB.ApplyCtl(body)
+  local up = (body or ""):match("upscale=(%S+)")
+  local shown
+  if up == "on" then shown = "On"
+  elseif up == "off" then shown = "Off"
+  elseif up == "n/a" then shown = "Not available"
+  else shown = "Unknown (install chewbox-ctl.sh on the box)" end
+  if S.upscaler ~= shown then
+    S.upscaler = shown
+    if C4.UpdateProperty then C4:UpdateProperty("Upscaler", shown) end
+    setVar("UPSCALER", up == "on" and "1" or "0")
+  end
+  return up
+end
+
+function CB.SetUpscaler(mode)
+  local m = (mode or ""):lower()
+  if m ~= "on" and m ~= "off" and m ~= "toggle" then dbg("bad upscaler mode", mode) return false end
+  return CB.Send("ctl:upscale " .. m)
 end
 
 function CB.InPlaybackMode()
@@ -624,6 +654,7 @@ function CB.HandleCommand(cmd, params)
         if ok and C4.UpdateProperty then C4:UpdateProperty("Chew Box API Version", v) end
         print("[Chew Box] test connection: " .. (ok and ("OK " .. v) or ("FAILED (" .. v .. ")")))
       end)
+      CB.Post("ctl:status")
     elseif a == "REFRESH_APPS" then
       CB.RefreshApps(function(ok) print("[Chew Box] apps: " .. (ok and table.concat(S.apps, ", ") or "refresh failed")) end)
     elseif a == "PRINT_STATUS" then
@@ -643,6 +674,7 @@ function CB.HandleCommand(cmd, params)
   if cmd == "Go Home" then return CB.Send("key.home") end
   if cmd == "Stop Playback" then return CB.Send("play.stop") end
   if cmd == "Stream Record" then return CB.RunAction("Stream Record") end
+  if cmd == "Set Upscaler" then return CB.SetUpscaler(params["Mode"]) end
   if cmd == "Restart MythTV Frontend" then return CB.Send("sys.restart.MFE") end
   dbg("unknown command", cmd)
   return false
@@ -699,6 +731,7 @@ function OnDriverInit()
     C4:AddVariable("CURRENT_APP", "", "STRING")
     C4:AddVariable("RECORDING", "0", "BOOL")
     C4:AddVariable("RECORDING_APP", "", "STRING")
+    C4:AddVariable("UPSCALER", "0", "BOOL")
   end
 end
 
@@ -715,6 +748,7 @@ function OnDriverLateInit()
     end)
     CB.PollOnce()
     CB.RefreshApps()
+    CB.Post("ctl:status")
   else
     CB.SetStatus("Set the IP Address property")
   end

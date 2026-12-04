@@ -5,7 +5,7 @@
   <name>Chew Box</name>
   <model>Chew Box (Modulus M2)</model>
   <created>2026-12-04 12:00</created>
-  <modified>2026-12-04 13:18</modified>
+  <modified>2026-12-04 13:41</modified>
   <version>1</version>
   <search_type>chewbox:media_player</search_type>
   <identify_text>Enter the Chew Box IP address in Properties</identify_text>
@@ -106,6 +106,12 @@
       </property>
       <property>
         <name>Installed Apps</name>
+        <type>STRING</type>
+        <default></default>
+        <readonly>true</readonly>
+      </property>
+      <property>
+        <name>Upscaler</name>
         <type>STRING</type>
         <default></default>
         <readonly>true</readonly>
@@ -216,6 +222,7 @@
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
+          <item>Toggle Upscaler</item>
         </items>
         <default>Stream Record</default>
         <readonly>false</readonly>
@@ -248,6 +255,7 @@
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
+          <item>Toggle Upscaler</item>
         </items>
         <default>Guide</default>
         <readonly>false</readonly>
@@ -280,6 +288,7 @@
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
+          <item>Toggle Upscaler</item>
         </items>
         <default>Info</default>
         <readonly>false</readonly>
@@ -312,6 +321,7 @@
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
+          <item>Toggle Upscaler</item>
         </items>
         <default>Subtitles</default>
         <readonly>false</readonly>
@@ -344,6 +354,7 @@
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
+          <item>Toggle Upscaler</item>
         </items>
         <default>No action</default>
         <readonly>false</readonly>
@@ -376,6 +387,7 @@
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
+          <item>Toggle Upscaler</item>
         </items>
         <default>Exit App</default>
         <readonly>false</readonly>
@@ -408,6 +420,7 @@
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
+          <item>Toggle Upscaler</item>
         </items>
         <default>Home</default>
         <readonly>false</readonly>
@@ -440,6 +453,7 @@
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
+          <item>Toggle Upscaler</item>
         </items>
         <default>Skip Back</default>
         <readonly>false</readonly>
@@ -472,6 +486,7 @@
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
+          <item>Toggle Upscaler</item>
         </items>
         <default>Skip Ahead</default>
         <readonly>false</readonly>
@@ -504,6 +519,7 @@
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
+          <item>Toggle Upscaler</item>
         </items>
         <default>Skip Ahead</default>
         <readonly>false</readonly>
@@ -536,6 +552,7 @@
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
+          <item>Toggle Upscaler</item>
         </items>
         <default>Skip Back</default>
         <readonly>false</readonly>
@@ -568,6 +585,7 @@
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
+          <item>Toggle Upscaler</item>
         </items>
         <default>Home</default>
         <readonly>false</readonly>
@@ -606,6 +624,7 @@
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
+          <item>Toggle Upscaler</item>
         </items>
         <default>Stream Record</default>
         <readonly>false</readonly>
@@ -638,6 +657,7 @@
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
+          <item>Toggle Upscaler</item>
         </items>
         <default>Home</default>
         <readonly>false</readonly>
@@ -670,6 +690,7 @@
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
+          <item>Toggle Upscaler</item>
         </items>
         <default>Info</default>
         <readonly>false</readonly>
@@ -702,6 +723,7 @@
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
+          <item>Toggle Upscaler</item>
         </items>
         <default>Menu</default>
         <readonly>false</readonly>
@@ -734,6 +756,7 @@
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
+          <item>Toggle Upscaler</item>
         </items>
         <default>No action</default>
         <readonly>false</readonly>
@@ -766,6 +789,7 @@
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
+          <item>Toggle Upscaler</item>
         </items>
         <default>Exit App</default>
         <readonly>false</readonly>
@@ -798,6 +822,7 @@
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
+          <item>Toggle Upscaler</item>
         </items>
         <default>Home</default>
         <readonly>false</readonly>
@@ -830,6 +855,7 @@
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
+          <item>Toggle Upscaler</item>
         </items>
         <default>Page Up</default>
         <readonly>false</readonly>
@@ -862,6 +888,7 @@
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
+          <item>Toggle Upscaler</item>
         </items>
         <default>Page Down</default>
         <readonly>false</readonly>
@@ -894,6 +921,7 @@
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
+          <item>Toggle Upscaler</item>
         </items>
         <default>Page Up</default>
         <readonly>false</readonly>
@@ -926,6 +954,7 @@
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
+          <item>Toggle Upscaler</item>
         </items>
         <default>Page Down</default>
         <readonly>false</readonly>
@@ -958,6 +987,7 @@
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
+          <item>Toggle Upscaler</item>
         </items>
         <default>Home</default>
         <readonly>false</readonly>
@@ -1015,6 +1045,7 @@
               <item>Favorites</item>
               <item>Delete</item>
               <item>Tab</item>
+              <item>Toggle Upscaler</item>
             </items>
           </param>
         </params>
@@ -1030,6 +1061,21 @@
       <command>
         <name>Stream Record</name>
         <description>Start or stop a stream recording on NAME</description>
+      </command>
+      <command>
+        <name>Set Upscaler</name>
+        <description>Turn the NAME upscaler PARAM1</description>
+        <params>
+          <param>
+            <name>Mode</name>
+            <type>LIST</type>
+            <items>
+              <item>On</item>
+              <item>Off</item>
+              <item>Toggle</item>
+            </items>
+          </param>
+        </params>
       </command>
       <command>
         <name>Restart MythTV Frontend</name>

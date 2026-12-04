@@ -19,11 +19,14 @@ jobs:
           lua5.1 control4/test/test_search.lua
           lua5.1 control4/test/test_roku.lua
           lua5.1 control4/test/chewbox/test_chewbox.lua
+      - name: Chew Box box-script tests
+        run: bash chew-box/test/test_ctl.sh
       - name: Package c4z
         run: |
           python3 control4/tools/build_c4z.py --driver shield_bridge
           python3 control4/tools/build_c4z.py --driver roku_bridge
           python3 control4/tools/build_c4z.py --driver chewbox
+          bash chew-box/build-bundle.sh
       - uses: actions/upload-artifact@v4
         with:
           name: shield_bridge-c4z
@@ -31,6 +34,7 @@ jobs:
             dist/shield_bridge.c4z
             dist/roku_bridge.c4z
             dist/chewbox.c4z
+            dist/chewbox-bundle.tgz
 
   app:
     name: Shield Bridge app (.apk)
@@ -84,8 +88,10 @@ jobs:
             - `shield_bridge.c4z`: add in Composer Pro via Driver > Add or Update Driver or Agent
             - `roku_bridge.c4z`: the Roku driver, added the same way
             - `chewbox.c4z`: the Chew Box driver, added the same way
+            - `chewbox-bundle.tgz`: Chew Box UI + box scripts; unpack on the box and run `install.sh`
           files: |
             out/shield-bridge.apk
             out/shield_bridge.c4z
             out/roku_bridge.c4z
             out/chewbox.c4z
+            out/chewbox-bundle.tgz

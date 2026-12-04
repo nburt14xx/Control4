@@ -41,11 +41,18 @@ anything while a stream recording is running.</p>
 
 <h2>Programming</h2>
 <p><b>Commands</b>: Launch App, Play Library Item (by library id), Run Action (any key action), Go Home,
-Stop Playback, Stream Record, Restart MythTV Frontend.</p>
+Stop Playback, Stream Record, Set Upscaler, Restart MythTV Frontend.</p>
 <p><b>Events</b>: Power On/Off, Playback Started/Paused/Stopped, App Opened/Closed, Recording Started/Stopped,
 Chew Box Online/Offline. Good for lighting scenes, e.g. dim on <i>App Opened</i>.</p>
 <p><b>Variables</b>: POWER_STATE, ONLINE, PLAYBACK_STATE (playing, paused, stopped, app, unknown),
-CURRENT_APP, RECORDING, RECORDING_APP.</p>
+CURRENT_APP, RECORDING, RECORDING_APP, UPSCALER.</p>
+
+<h2>Upscaler</h2>
+<p>The box can switch its video player to sharper (bicubic) upscaling for recordings, movies and discs.
+Turn it on or off from the Chew Box Settings screen on the TV, the <b>Set Upscaler</b> command (On, Off, Toggle),
+or bind <b>Toggle Upscaler</b> to a spare key (for example <b>Menus: Blue key</b>). The <b>Upscaler</b> property and
+the UPSCALER variable show the current state. It applies to the next video started; streaming apps are
+upscaled by the TV. Needs <code>chewbox-ctl.sh</code> installed on the box (Chew Box bundle).</p>
 
 <h2>Status polling</h2>
 <p>The driver asks the box what it's doing every 5 seconds by default (every 30 seconds while the room is off).
@@ -58,5 +65,5 @@ Set <b>Status Polling</b> to Off to stop; events and variables then stop updatin
 <li>Now-playing thumbnail.</li>
 </ul>
 
-<p>Driver version 1.0.0</p>
+<p>Driver version 1.1.0</p>
 </body></html>

@@ -24,7 +24,7 @@ ACTIONS = [
     "Info", "Guide", "Subtitles", "Page Up", "Page Down", "Skip Ahead",
     "Skip Back", "Play/Pause", "Stop", "Exit App", "Web Browser",
     "MythTV Search", "MythTV Recordings", "Previous Channel", "Favorites",
-    "Delete", "Tab",
+    "Delete", "Tab", "Toggle Upscaler",
 ]
 
 # (key label, default while something plays, default while in menus)
@@ -105,6 +105,7 @@ def main():
         prop("Status", "STRING", "Initializing...", readonly=True),
         prop("Chew Box API Version", "STRING", "", readonly=True),
         prop("Installed Apps", "STRING", "", readonly=True),
+        prop("Upscaler", "STRING", "", readonly=True),
         prop("Debug", "LIST", "Off", ["Off", "Print", "Log", "Print and log"]),
         label("Connection", "Connection"),
         prop("IP Address", "STRING", ""),
@@ -130,6 +131,7 @@ def main():
         command("Go Home", "Show the NAME home screen"),
         command("Stop Playback", "Stop playback and close the app on NAME"),
         command("Stream Record", "Start or stop a stream recording on NAME"),
+        command("Set Upscaler", "Turn the NAME upscaler PARAM1", [("Mode", "LIST", ["On", "Off", "Toggle"])]),
         command("Restart MythTV Frontend", "Restart the MythTV frontend on NAME"),
     ]
     actions = [("Test Connection", "TEST_CONNECTION"), ("Refresh App List", "REFRESH_APPS"),
