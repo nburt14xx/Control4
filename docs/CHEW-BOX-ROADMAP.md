@@ -32,6 +32,12 @@ We made Braun the real home screen (autostart on boot + Home button → Braun, b
    ```
 3. **Install the race-winning launcher** — the updated `/home/mythtv/bin/braun-launch.sh` that raises Braun for ~30s after boot. (Full paste block is in the chat just above this note; it adds an "already running → raise" branch and a post-launch raise loop.)
 4. `sudo reboot` and confirm the box settles on Braun on its own.
+5. **Deploy the new sunset UI** — `pscp` the latest `braun-ui.tgz` to the box, then:
+   ```
+   mkdir -p /home/mythtv/braun && tar xzf /home/mythtv/braun-ui.tgz -C /home/mythtv/braun && ln -sf /home/mythtv/braun /.t/htsrv/braun
+   ```
+   Reload the kiosk (Ctrl+R in it, or relaunch) to pick up the redesign, then take a look on the TV.
+6. **Run the quality diagnostics** (read-only) — `chew-box/scripts/diagnostics.sh`; paste the output back so we confirm capture resolution/audio and tune anything recoverable.
 
 **Rollback (if ever needed):**
 ```
@@ -57,19 +63,26 @@ sudo cp /home/mythtv/braun/mainmenu.sh.stock.bak /opt/System/bin/mainmenu.sh
 
 ---
 
-## 3. USER INTERFACE — Braun beta → polished
+## 3. USER INTERFACE — sunset redesign
 
-Braun is a good beta but needs real polish. Keep the Dieter Rams look (neutral paper, hairline structure, single orange accent). Tabs we want:
+Design direction (approved from mockup): **dark cinematic theme, true-sunset hero (blue→red→orange), single orange accent, "CHEW." wordmark.** Responsive full-viewport layout so the same UI fits the TV and the Control4 touchscreen.
 
-- [ ] **Home** — all apps (as now) + **Recently Played** + a simple **"＋ Add app"** icon.
-- [ ] **Search** — dedicated tab to search for anything and launch it.
-- [ ] **Recordings** — **Kaleidescape-style** cover-art wall.
-  - [ ] Click a recorded show → **"Select episode"** or **"Continue where I left off."**
-  - [ ] **Playlists inside Recordings** — e.g. a "Christmas" playlist mixing favorite recorded movies + TV episodes. Must be **very simple to create and modify.**
-- [ ] **Web browser** tab — "you never know."
-- [ ] **Settings** tab — background/wallpaper picker, app management (powers "＋ Add"), display.
-- [ ] **Remove the Live TV tab** — never used.
-- [ ] General polish pass: spacing, typography, transitions, focus states, snappier feel.
+**✅ Home redesign — built, pending deploy (`chew-box/braun/`):**
+- [x] **Collapsible left sidebar** (Home · Movies · Recordings · Search · Web · Settings); ☰ collapses to an icon rail; state saved.
+- [x] **Live TV tab removed.**
+- [x] **Blank true-sunset hero** (no featured title).
+- [x] **Apps as real brand-logo tiles** in a **wrapping grid** (new row when full — no horizontal scroll) + **"＋ Add app"** tile.
+- [x] **Arrange mode** — reorder apps with the d-pad (OK to grab, arrows to move, OK to drop); order saved to the box's browser profile.
+- [x] **Continue Watching** row (landscape cards; real landscape art when available, tasteful abstract art otherwise).
+- [ ] Deploy to the box and confirm on the TV.
+
+**Still to build:**
+- [ ] **Recordings** — Kaleidescape-style wall is in; add: click a show → **"Select episode"** or **"Continue where I left off"** (needs resume-position tracking); and **Playlists** (e.g. a "Christmas" mix of recorded movies + episodes), very simple to create/modify.
+- [ ] **Search tab** — search everything (recordings, movies, apps) and launch (currently a stub).
+- [ ] **Settings tab** — background/wallpaper picker, app management (the "＋ Add app" flow), display (currently a stub).
+- [ ] **Movies tab** — fold into the unified wall or make its own (currently a stub).
+- [ ] **Add-app flow** — pick/install a streaming app and have it appear as a tile.
+- [ ] Wire **Continue Watching** to true resume state once recording/resume tracking lands.
 
 ---
 

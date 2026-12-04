@@ -7,69 +7,108 @@
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<!-- fixed 1920x1080 stage, scaled to fit any surface (TV + Control4 app) -->
-<div id="fit">
-  <div id="stage">
+<div class="app-shell">
 
-    <!-- top bar -->
-    <header class="top">
-      <div class="brand">MODULUS<i>.</i></div>
-      <div class="status">
-        <span id="room">LIVING ROOM</span>
-        <span class="dot" id="conn" title="connection"></span>
-        <b id="clock">--:--</b>
-      </div>
-    </header>
-
-    <!-- nav -->
-    <nav class="nav" id="nav">
-      <button class="navitem on" data-nav data-view="home">Home</button>
-      <button class="navitem" data-nav data-view="movies">Movies</button>
-      <button class="navitem" data-nav data-view="recordings">Recordings</button>
-      <button class="navitem" data-nav data-action="jump" data-arg="dvr.livetv">Live&nbsp;TV</button>
-      <button class="navitem" data-nav data-view="settings">Settings</button>
+  <!-- ===== collapsible sidebar ===== -->
+  <aside class="side">
+    <div class="head">
+      <button class="burger" data-nav data-action="togglemenu" title="Menu">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+      </button>
+      <div class="brand">CHEW<i>.</i></div>
+    </div>
+    <nav class="menu" id="menu">
+      <button class="mi on" data-nav data-view="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg><span class="lbl">Home</span></button>
+      <button class="mi" data-nav data-view="movies"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/></svg><span class="lbl">Movies</span></button>
+      <button class="mi" data-nav data-view="recordings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.3" fill="currentColor" stroke="none"/></svg><span class="lbl">Recordings</span></button>
+      <button class="mi" data-nav data-view="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg><span class="lbl">Search</span></button>
+      <button class="mi" data-nav data-action="jump" data-arg="browseweb"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg><span class="lbl">Web</span></button>
+      <button class="mi" data-nav data-view="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg><span class="lbl">Settings</span></button>
     </nav>
+  </aside>
 
-    <!-- HOME VIEW -->
+  <!-- ===== main ===== -->
+  <div class="main">
+    <div class="topbar">
+      <span id="room">LIVING ROOM</span>
+      <span class="dot" id="conn" title="connection"></span>
+      <b id="clock">--:--</b>
+    </div>
+
+    <!-- HOME -->
     <section class="view" id="view-home">
-      <div class="seclbl"><span>Apps</span></div>
-      <div class="apps" id="apps"><!-- tiles injected --></div>
+      <header class="hero">
+        <svg viewBox="0 0 1600 360" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+          <defs>
+            <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#17213f"/><stop offset="0.28" stop-color="#2e2a55"/>
+              <stop offset="0.5" stop-color="#6c2f55"/><stop offset="0.68" stop-color="#b23a34"/>
+              <stop offset="0.82" stop-color="#e05a22"/><stop offset="1" stop-color="#f39b43"/>
+            </linearGradient>
+            <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+              <stop offset="0" stop-color="#ffe9c2" stop-opacity="0.95"/>
+              <stop offset="0.45" stop-color="#ffcf8a" stop-opacity="0.35"/>
+              <stop offset="1" stop-color="#ffcf8a" stop-opacity="0"/>
+            </radialGradient>
+          </defs>
+          <rect width="1600" height="360" fill="url(#sky)"/>
+          <circle cx="1120" cy="168" r="200" fill="url(#glow)"/>
+          <circle cx="1120" cy="168" r="74" fill="#f8ecd2"/>
+          <rect x="1119" y="250" width="2" height="92" fill="#1c140f" opacity="0.6"/>
+          <path d="M0,286 C 260,250 520,300 820,278 S 1320,250 1600,288 L1600,360 L0,360 Z" fill="#9a3a22" opacity="0.92"/>
+          <path d="M0,320 C 300,292 640,340 1000,312 S 1440,300 1600,326 L1600,360 L0,360 Z" fill="#5c2817"/>
+          <path d="M0,348 C 280,330 700,360 1040,342 S 1460,338 1600,352 L1600,360 L0,360 Z" fill="#2c1a12"/>
+        </svg>
+      </header>
 
-      <div class="seclbl"><span>Recently Recorded</span><button class="more" data-nav data-view="recordings">See all ›</button></div>
-      <div class="wall r7" id="recent"><!-- posters injected --></div>
-
-      <div class="now" id="now" hidden>
-        <div class="thumb" id="nowthumb"></div>
-        <div class="meta">
-          <div class="t" id="nowtitle">—</div>
-          <div class="s" id="nowsub"></div>
-          <div class="bar"><i id="nowbar"></i></div>
+      <div class="content">
+        <div class="seclbl">
+          <span>Apps</span>
+          <button class="act" data-nav data-action="arrange"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3v18M7 3l-4 4M7 3l4 4M17 21V3M17 21l-4-4M17 21l4-4"/></svg><span id="arrlbl">Arrange</span></button>
         </div>
-        <button class="btn" data-nav data-action="resume">▶ Resume</button>
+        <div class="apps" id="apps"></div>
+
+        <div class="seclbl" style="margin-top:34px">
+          <span>Continue Watching</span>
+          <button class="act" data-nav data-view="recordings">See all ›</button>
+        </div>
+        <div class="rail" id="cw"></div>
       </div>
     </section>
 
-    <!-- simple placeholder views for sections built next -->
+    <!-- MOVIES (stub) -->
     <section class="view soon" id="view-movies" hidden>
-      <div class="soonbox"><h2>Movies</h2><p>The searchable cover-art wall lands here next.</p></div>
+      <div class="soonbox"><h2>Movies</h2><p>The searchable cover-art wall lands here.</p></div>
     </section>
+
+    <!-- RECORDINGS -->
     <section class="view" id="view-recordings" hidden>
-      <div class="libhead">
-        <label class="search" data-nav data-action="focussearch">
-          <span class="ic">⌕</span>
-          <input id="rinput" type="text" placeholder="Search recordings…" autocomplete="off" spellcheck="false">
-        </label>
+      <div class="vhead">
+        <div class="vtitle">Recordings</div>
+        <div class="libhead">
+          <label class="search" data-nav data-action="focussearch">
+            <span class="ic">⌕</span>
+            <input id="rinput" type="text" placeholder="Search recordings…" autocomplete="off" spellcheck="false">
+          </label>
+        </div>
+        <div class="chips" id="rchips">
+          <button class="chip on" data-nav data-action="chip" data-arg="all">All</button>
+          <button class="chip" data-nav data-action="chip" data-arg="movies">Movies</button>
+          <button class="chip" data-nav data-action="chip" data-arg="shows">Shows</button>
+          <span class="count" id="rcount"></span>
+        </div>
       </div>
-      <div class="chips" id="rchips">
-        <span class="chip on" data-nav data-action="chip" data-arg="all">All</span>
-        <span class="chip" data-nav data-action="chip" data-arg="movies">Movies</span>
-        <span class="chip" data-nav data-action="chip" data-arg="shows">Shows</span>
-        <span class="count" id="rcount"></span>
-      </div>
-      <div class="wall r7 rgrid" id="rwall"></div>
+      <div class="rgrid" id="rwall"></div>
     </section>
+
+    <!-- SEARCH (stub) -->
+    <section class="view soon" id="view-search" hidden>
+      <div class="soonbox"><h2>Search</h2><p>Search everything — recordings, movies, and streaming apps.</p></div>
+    </section>
+
+    <!-- SETTINGS (stub) -->
     <section class="view soon" id="view-settings" hidden>
-      <div class="soonbox"><h2>Settings</h2><p>Background picker, apps, display — coming next.</p></div>
+      <div class="soonbox"><h2>Settings</h2><p>Background picker, app management, display.</p></div>
     </section>
 
   </div>
@@ -92,6 +131,9 @@
 
 <!-- launch overlay -->
 <div id="launch" hidden><div class="lwrap"><div class="lspin"></div><div class="ltext" id="ltext">Launching…</div></div></div>
+
+<!-- arrange hint -->
+<div class="hint" id="hint" hidden>Arrange · <b>OK</b> to grab, arrows to move, <b>OK</b> to drop, <b>Back</b> to finish</div>
 
 <script src="app.js"></script>
 </body>
