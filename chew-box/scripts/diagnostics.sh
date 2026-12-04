@@ -16,7 +16,7 @@ echo "cpu: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-) / $(nproc) thre
 free -h 2>/dev/null | sed -n 1,3p
 echo "--- disks (type, size, spinning=1) and free space ---"
 lsblk -d -o NAME,MODEL,SIZE,ROTA,TRAN 2>/dev/null
-df -h / /home/mythtv/storage /home/mythtv/.store 2>/dev/null | sort -u
+df -h / /home/mythtv/storage 2>/dev/null | sort -u
 echo "--- network link ---"
 for n in /sys/class/net/*; do [ -e "$n/device" ] && echo "$(basename "$n"): $(cat "$n/operstate" 2>/dev/null) $(cat "$n/speed" 2>/dev/null) Mb/s"; done
 echo "--- temperatures ---"
@@ -52,17 +52,17 @@ line "CPU / MEMORY / LOAD (UI snappiness context)"
 echo "cores: $(nproc 2>/dev/null)"; free -h 2>/dev/null | head -2; echo "loadavg: $(cat /proc/loadavg 2>/dev/null)"
 
 line "GROUND TRUTH: what a real recording actually contains"
-REC=$(ls -t "/home/mythtv/.store"/*/*/"Stream Recordings"/* 2>/dev/null | head -1)
-[ -z "$REC" ] && REC=$(find / -type f \( -iname '*.mkv' -o -iname '*.mp4' -o -iname '*.ts' \) -path '*Stream Recordings*' 2>/dev/null | head -1)
+STF=$(grep -h '^storagef=' /home/mythtv/.scripts.cfg /etc/scripts.cfg 2>/dev/null | head -1 | cut -d'"' -f2)
+STF=${STF:-/home/mythtv/storage}
+# bounded and low priority: never walk the whole disk (this also runs during a recording)
+REC=$(timeout 20 nice ionice -c3 find "$STF/Stream Recordings" "$STF/Top/Stream Recordings" -xdev -type f \( -iname '*.mkv' -o -iname '*.mp4' \) -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2-)
 if [ -n "$REC" ]; then
   echo "file: $REC"
   if command -v ffprobe >/dev/null 2>&1; then
     ffprobe -v error -show_entries stream=codec_type,codec_name,width,height,r_frame_rate,channels,channel_layout,bit_rate -of default=noprint_wrappers=1 "$REC"
   elif command -v mediainfo >/dev/null 2>&1; then
     mediainfo "$REC" | grep -iE 'Format|Width|Height|Frame rate|Channel|Bit rate' | head -20
-  elif command -v video-info >/dev/null 2>&1; then
-    video-info "$REC"
-  else echo "(no ffprobe/mediainfo/video-info)"; fi
+  else echo "(no ffprobe/mediainfo)"; fi
 else echo "(no Stream Recordings file found to probe)"; fi
 
 line "STREAMING-RECORD CAPTURE SETTINGS (SimpleScreenRecorder)"

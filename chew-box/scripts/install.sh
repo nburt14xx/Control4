@@ -9,10 +9,14 @@ BIN=${CHEWBOX_BIN:-/home/mythtv/bin}
 HTSRV=${CHEWBOX_HTSRV:-/.t/htsrv}
 mkdir -p "$UI" "$BIN"
 
-# keep the previous UI so it can be put back: cp ~/braun.prev/* ~/braun/
-if [ -f "$UI/index.html" ]; then
-  rm -rf "$UI.prev" && mkdir -p "$UI.prev"
-  cp -p "$UI"/index.html "$UI"/app.css "$UI"/app.js "$UI.prev"/ 2>/dev/null || true
+# Keep what was there before, every time, in a dated folder (never overwritten):
+#   UI back:        cp <folder>/index.html <folder>/app.css <folder>/app.js ~/braun/
+#   launcher back:  cp <folder>/braun-launch.sh ~/bin/
+if [ -f "$UI/index.html" ] || [ -f "$BIN/braun-launch.sh" ]; then
+  PREV="$UI.prev-$(date +%Y%m%d-%H%M%S)"
+  mkdir -p "$PREV"
+  cp -p "$UI"/index.html "$UI"/app.css "$UI"/app.js "$BIN"/braun-launch.sh "$BIN"/chewbox-ctl.sh "$PREV"/ 2>/dev/null || true
+  echo "previous files kept in: $PREV"
 fi
 cp "$SRC"/braun/index.html "$SRC"/braun/app.css "$SRC"/braun/app.js "$UI"/
 for f in chewbox-ctl.sh braun-launch.sh diagnostics.sh chewbox-investigate.sh; do
@@ -25,7 +29,10 @@ echo "--- Chew Box settings helper:"
 "$BIN/chewbox-ctl.sh" thumbs >/dev/null && echo "poster thumbnails: building in the background"
 
 # reload the home screen if it's running
-if pgrep -f "user-data-dir=.*braun-kiosk" >/dev/null; then
+# (not while a stream recording runs: raising the home screen would cover the recorded window)
+if pgrep -f "/tmp/gsr-record" >/dev/null; then
+  echo "A recording is running: home screen NOT reloaded. Press F5 on it later."
+elif pgrep -f "user-data-dir=.*braun-kiosk" >/dev/null; then
   DISPLAY=:0 wmctrl -a "Modulus" 2>/dev/null && DISPLAY=:0 xdotool key F5 2>/dev/null || true
 fi
 # The home screen's saved data (app order, playlists) used to live in /tmp,

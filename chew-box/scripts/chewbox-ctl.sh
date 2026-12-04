@@ -18,7 +18,7 @@
 #
 # Every set command prints the full status afterwards, so callers need one request.
 
-export PATH=/opt/System/bin:/usr/local/bin:/usr/bin:/bin:$PATH
+export PATH=/opt/System/bin:$PATH:/usr/local/bin:/usr/bin:/bin
 VERSION=1.3.0
 STATE=${CHEWBOX_STATE:-/home/mythtv/.chewbox}
 SYSCPU=${CHEWBOX_SYSCPU:-/sys/devices/system/cpu}

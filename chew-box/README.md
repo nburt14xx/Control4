@@ -21,7 +21,7 @@ Custom experience for the Modulus M2 media server ("Chew Box"). See
     back on top) and a `homehook=` status line (is `mainmenu.sh` hooked).
     Every setting change is reversible.
   - `install.sh` — installs the UI and scripts (touches only `~/braun`,
-    `~/bin` and the `/.t/htsrv/braun` link; keeps `~/braun.prev`).
+    `~/bin` and the `/.t/htsrv/braun` link; keeps the previous files in a dated `~/braun.prev-*` folder).
   - `diagnostics.sh` — read-only; gathers display/GPU/codec/recording/audio/
     server facts. Run on the box, paste output back.
 - `build-bundle.sh` — builds `dist/chewbox-bundle.tgz` (UI + scripts + installer).
@@ -51,7 +51,7 @@ mkdir -p ~/chewbox-pkg && tar xzf ~/chewbox-bundle.tgz -C ~/chewbox-pkg && bash 
 ```
 
 Reboot once afterwards so the launcher's Chrome flags take effect. To put the
-previous UI back: `cp ~/braun.prev/* ~/braun/`.
+previous UI back: copy `index.html`, `app.css`, `app.js` from the `~/braun.prev-*` folder the installer printed into `~/braun/`.
 
 ### Upscaler
 

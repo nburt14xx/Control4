@@ -20,32 +20,13 @@ This is the living plan. Check items off as we go. Priorities: **Recording first
 
 We made Braun the real home screen (autostart on boot + Home button → Braun, both reversible). The reboot test showed Braun was **running fine but launching *behind* the stock MythTV Frontend** (a window-stacking race, not a crash — Braun returned `http=200`, window present).
 
-**Steps waiting to run (in order):**
-
-1. Reconnect (it will prompt for the `mythtv` password):
-   ```
-   plink -ssh mythtv@192.168.1.72
-   ```
-2. **Instant proof the fix works** (flips the TV to Braun right now):
-   ```
-   DISPLAY=:0 wmctrl -a "Modulus"
-   ```
-3. **Install the Chew Box bundle** (UI + race-winning launcher + settings helper, one installer) — `pscp` `dist/chewbox-bundle.tgz` (built by CI too) to `/home/mythtv/`, then on the box:
-   ```
-   mkdir -p ~/chewbox-pkg && tar xzf ~/chewbox-bundle.tgz -C ~/chewbox-pkg && bash ~/chewbox-pkg/install.sh
-   ```
-   It prints the settings status (upscale/perf should read `on`/`off`, not `n/a`) and reloads the home screen. Previous UI is kept in `~/braun.prev`.
-4. `sudo reboot` and confirm the box settles on Braun on its own (this also picks up the new Chrome speed flags).
-5. **Try the new Settings tab** (Menu → Settings): turn **Upscaler** on, play a DVD rip or 720p recording, compare with it off. Try **Performance mode** (if it says it needs permission, tell me — the fix is a one-line sudo rule). About should show *Settings helper 1.3.0* and *Library … box (fast)*.
-6. **Try the 1.2.0 features:** a poster → **Continue from …** (does it resume at that time?) and **Start over**; Menu → **Search** / **Movies**; add a few titles to a **Christmas** playlist and **Play all** (Up next should appear when each ends). The kiosk profile moved from `/tmp` to `~/.config/braun-kiosk` so it survives reboots: the installer copies the old profile across (best effort); if the app order still looks reset after the first boot, re-arrange it once (it sticks from then on).
-7. **Run the quality diagnostics** (read-only) — `chew-box/scripts/diagnostics.sh`; paste the output back so we confirm capture resolution/audio and tune anything recoverable.
-8. **Install the Chew Box Control4 driver** — `dist/chewbox.c4z` (built by CI too). In Composer Pro: Driver → Add or Update Driver → pick the file, add **Chew Box** to the room, connect **Video - HDMI Out** / **Audio - HDMI Out** to the TV/AVR inputs, type `192.168.1.72` in **IP Address**, then Actions → **Test Connection** (should print OK + version) and **Refresh App List**. Then try on the real remote/touchscreen: arrows, OK, Back, Menu, Play/Pause, Stop (■ should pause inside Netflix etc.), Record, colored buttons, and select/turn off the room. Note anything that does nothing — the hardware-check list is in section 4.
+**What to do at home:** follow [`CHEW-BOX-HOME-RUNBOOK.md`](CHEW-BOX-HOME-RUNBOOK.md), and only that. It is the single at-home order: investigate first (read-only), revise the code from the results, then install one stage at a time. Nothing is installed before the investigation results have been reviewed.
 
 **Rollback (if ever needed):**
 ```
 sudo cp /home/mythtv/braun/mainmenu.sh.stock.bak /opt/System/bin/mainmenu.sh
 ```
-(and remove `~/.config/autostart/braun-home.desktop`)
+(and `mv ~/.config/autostart/braun-home.desktop ~/braun-home.desktop.off`: rename, don't delete; nothing in the bundle re-creates it)
 
 ---
 

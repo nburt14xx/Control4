@@ -11,6 +11,9 @@
 #   bash chewbox-investigate.sh movie      # while a library movie is playing
 #   bash chewbox-investigate.sh app        # while Netflix (or any app) is open and playing
 #   bash chewbox-investigate.sh recording  # while a stream recording is running
+#   bash chewbox-investigate.sh after      # a minute after that recording has ended
+#   bash chewbox-investigate.sh tvoff      # TV and receiver switched off for a minute
+# Any other lowercase word works as a label; each label writes its own file.
 #
 # Copy the .txt files back (pscp) or paste them into the chat.
 # =====================================================================
@@ -21,7 +24,9 @@ export DISPLAY=:0
 export PATH=/opt/System/bin:$PATH
 line(){ echo; echo "########## $* ##########"; }
 api(){ curl -s -m 8 --data-urlencode "cmd=api://$1" http://localhost:6555/ 2>/dev/null; }
-sql(){ Mysql -N "$1" 2>&1 | head -"${2:-12}"; }
+# -f: do not wait for other queries; -to 15: give up after 15 s (the wrapper's default waits without limit)
+sql(){ timeout 25 Mysql -f -to 15 -N "$1" 2>&1 | head -"${2:-12}"; }
+light(){ timeout 20 nice ionice -c3 "$@"; }   # disk reads that must not disturb a running recording
 
 {
 echo "Chew Box investigation: $LABEL   $(date)"
@@ -35,16 +40,26 @@ wmctrl -l 2>/dev/null
 echo "--- window in front ---"
 xdotool getactivewindow getwindowname 2>/dev/null
 echo "--- players and recorders running ---"
-ps -eo user:10,pid,etimes,args 2>/dev/null | grep -E 'mythfrontend|mythavtest|[m]pv |gsr-record|gpu-screen-recorder|gsr-monitor|simplescreenrecorder|modbrowser|chrome.*user-data-dir' | grep -v grep | cut -c1-210
+ps -eo user:10,pid,etimes,args 2>/dev/null | grep -E 'mythfrontend|mythavtest|[m]pv |gsr-record|gpu-screen-recorder|gsr-monitor|simplescreenrecorder|modbrowser|chrome.*user-data-dir|mkvfix|mkvmerge|mkclean|mkvpropedit' | grep -v -e grep -e 'type=' | cut -c1-420
 echo "--- recorder state files ---"
 ls -la /tmp/.srecvars.* /tmp/gsr* /tmp/apps 2>/dev/null | head -20
+echo "--- what the recorder wrote about each open app / recording ---"
+for v in /tmp/.srecvars.*; do [ -s "$v" ] && { echo "### $v"; grep -E '^(id|nameidx|rdport|chpid|winid|wintitle|chromesinknum|title|s|e|dur|gsrpid|gsrmonpid|maxpid|fil|filsize|srecqual|fps|qual|vcodec|acodec|chancfg|crange|bpp|appfps|recstart|recstop|exited)=' "$v" | cut -c1-200; grep -E '^(url|recurl)=' "$v" | sed -E 's#(https?://[^/ ?"]+)[^"]*#\1/...#' ; }; done
+for f in $(ls -t /tmp/gsr.*.log 2>/dev/null | head -2); do echo "### $f"; head -3 "$f" | cut -c1-400; tail -8 "$f" | cut -c1-200; done
+echo "recording, by the box's own test: $(grep -L 'recstart=""' /tmp/.srecvars.* 2>/dev/null | tr '\n' ' ')"
+echo "--- the page each app has open (title only), through Chrome's own local port ---"
+for v in /tmp/.srecvars.*; do p=$(grep -h '^rdport=' "$v" 2>/dev/null | cut -d'"' -f2); case "$p" in ''|*[!0-9]*) ;; *) curl -s -m 2 "http://localhost:$p/json/version" | grep -E '"Browser"'; curl -s -m 2 "http://localhost:$p/json" | grep -E '"title"' | head -4 | cut -c1-160;; esac; done
+echo "--- Chrome start line (flags) ---"
+cut -c1-700 /tmp/chrome.args 2>/dev/null
 echo "--- scheduled 'at' jobs (the recorder's stop timer shows here) ---"
 atq 2>/dev/null
+for j in $(atq 2>/dev/null | awk '{print $1}'); do echo "at job $j: $(at -c "$j" 2>/dev/null | tail -2 | tr '\n' ' ' | cut -c1-220)"; done
 echo "--- load ---"
 echo "loadavg: $(cat /proc/loadavg)"
 top -bn1 2>/dev/null | sed -n 1,5p
 top -bn1 2>/dev/null | sed -n '7,14p' | cut -c1-120
-command -v intel_gpu_top >/dev/null 2>&1 && echo "(intel_gpu_top is installed: GPU load can be measured)"
+echo "--- graphics chip load (needs intel_gpu_top; blank if missing) ---"
+sudo -n timeout 3 intel_gpu_top -l -s 1000 2>/dev/null | sed -n '1,2p;$p' | cut -c1-160
 
 line "2. HOME BUTTON HOOK (Home / room-on / Stop Playback depend on it)"
 MM=/opt/System/bin/mainmenu.sh
@@ -52,6 +67,9 @@ ls -la $MM /home/mythtv/braun/mainmenu.sh.stock.bak 2>/dev/null
 echo "mentions braun: $(grep -ci braun $MM 2>/dev/null)"
 echo "--- what was changed from stock ---"
 [ -f /home/mythtv/braun/mainmenu.sh.stock.bak ] && diff /home/mythtv/braun/mainmenu.sh.stock.bak $MM | head -60
+echo "--- lines that decide whether Home closes Chrome / the home screen ---"
+grep -nE 'chrome -k|chromekillOK|/tmp/gsr|nkill mpv|braun' $MM 2>/dev/null | cut -c1-200
+[ -f /opt/System/.bin/mainmenu.sh ] && { cmp -s /opt/System/.bin/mainmenu.sh $MM && echo "master copy in /opt/System/.bin: same" || echo "master copy in /opt/System/.bin: DIFFERENT (an update could put that one back)"; }
 echo "--- autostart entry ---"
 cat /home/mythtv/.config/autostart/braun-home.desktop 2>/dev/null
 
@@ -67,7 +85,7 @@ echo "home page answers: $(curl -s -m 5 -o /dev/null -w '%{http_code}' http://lo
 line "4. APPS: does each name find a launcher? (same lookup the box does, nothing is launched)"
 SA=$(grep -h '^streamaccts=' /home/mythtv/.scripts.cfg /etc/scripts.cfg 2>/dev/null | head -1 | cut -d'"' -f2)
 FILES=$(ls /opt/System/bin/modulus-* "$SA"/.stream-services/modulus-* 2>/dev/null)
-echo "launchers found: $(echo "$FILES" | wc -l)"
+echo "launchers found: $(echo "$FILES" | wc -l)   sort order (locale): ${LC_ALL:-${LC_COLLATE:-${LANG:-unset}}}"
 for n in Netflix Hulu Paramount AppleTV Max Amazon Disney YouTube YouTubeTV Paramountplus Disneyplus; do
   printf '  %-14s -> %s\n' "$n" "$(echo "$FILES" | grep -m 1 -i "$n" | sed 's@.*/@@')"
 done
@@ -77,7 +95,7 @@ echo "--- hidden apps (for the add-app flow) ---"
 sql "select mode,seq,name,hide from streamapps where hide='1' order by seq" 40
 
 line "5. RECORDER: which one, how it is set"
-echo "config: $(grep -hE '^(sysmodel|swmodel|srecqual|passthru|autonextep|streamcompress|streamrec|storagef)=' /home/mythtv/.scripts.cfg 2>/dev/null | tr '\n' ' ')"
+echo "config: $(grep -hE '^(sysmodel|swmodel|srecqual|passthru|autonextep|streamcompress|streamrec|storagef|stswitch4k|switch4k|mpswitch4k|bpp|fixedresfps|forceHDMIaudio|demostream)=' /home/mythtv/.scripts.cfg 2>/dev/null | tr '\n' ' ')"
 echo "gpu-screen-recorder: $(command -v gpu-screen-recorder gsr-record 2>/dev/null | tr '\n' ' ')"
 echo "simplescreenrecorder: $(command -v simplescreenrecorder 2>/dev/null)"
 grep -nE '^(vcodec|acodec|cfmt|crange|maxrecnum|maxrecord|maxalive)=' /opt/System/bin/modbrowser 2>/dev/null
@@ -87,25 +105,45 @@ grep -nE '^(name|url|udd|mouseXY[a-z]*|zoom[a-z]*)=' /opt/System/bin/modulus-Net
 echo "--- recorder accounts (one per simultaneous app) ---"
 getent passwd web web2 web3 web4 web5 2>/dev/null | cut -d: -f1 | tr '\n' ' '; echo
 echo "--- remembered titles per app ---"
-ls -la /.t/.srecord.titlelist* 2>/dev/null | head
+ls -la /.t/.srecord.titlelist* /.t/.srec.titlelist.db.* 2>/dev/null | head
+for f in /.t/.srec.titlelist.db.*; do [ -s "$f" ] && command -v sqlite3 >/dev/null 2>&1 && { echo "### $f"; sqlite3 -readonly "$f" "select datetime(datesec,'unixepoch','localtime'), title from tlist order by datesec desc limit 5" 2>&1; }; done
+for f in /.t/.srecord.titlelist.*; do [ -s "$f" ] && { echo "### $f"; tail -5 "$f"; }; done
 echo "--- newest stream recordings and where they are filed ---"
-SR=$(grep -h '^streamrec=' /home/mythtv/.scripts.cfg 2>/dev/null | head -1 | cut -d'"' -f2)
-echo "folder: $SR"
-[ -n "$SR" ] && find "$SR" -type f \( -name '*.mkv' -o -name '*.mp4' \) -printf '%TY-%Tm-%Td %s %p\n' 2>/dev/null | sort -r | head -8
-NEW=$( [ -n "$SR" ] && find "$SR" -type f -name '*.mkv' -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2-)
+SR=$(grep -h '^streamrec=' /home/mythtv/.scripts.cfg /etc/scripts.cfg 2>/dev/null | head -1 | cut -d'"' -f2)
+STF=$(grep -h '^storagef=' /home/mythtv/.scripts.cfg /etc/scripts.cfg 2>/dev/null | head -1 | cut -d'"' -f2)
+SR=${SR//\$storagef/$STF}      # the config stores it as "$storagef/Stream Recordings"
+echo "folder: $SR"; [ -d "$SR" ] || echo "(folder not found)"
+[ -n "$SR" ] && light find "$SR" -type f \( -name '*.mkv' -o -name '*.mp4' \) -printf '%TY-%Tm-%Td %s %p\n' 2>/dev/null | sort -r | head -8
+NEW=$( [ -n "$SR" ] && light find "$SR" -type f -name '*.mkv' -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2-)
 if [ -n "$NEW" ] && command -v ffprobe >/dev/null 2>&1; then
   echo "--- newest file: what is inside ---"
-  ffprobe -v error -show_entries format=duration,bit_rate:stream=codec_type,codec_name,width,height,r_frame_rate,channels -of default=noprint_wrappers=1 "$NEW" 2>&1 | head -20
+  ffprobe -v error -show_entries format=duration,size,bit_rate:stream=codec_type,codec_name,profile,pix_fmt,width,height,r_frame_rate,avg_frame_rate,channels,channel_layout,sample_rate -of default=noprint_wrappers=1 "$NEW" 2>&1 | head -30
+  if ! pgrep -f '/tmp/gsr-record|mkvfix|mkvmerge|mkclean' >/dev/null; then
+    D=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$NEW" 2>/dev/null | cut -d. -f1)
+    case "$D" in ''|*[!0-9]*) echo "duration missing: file was not closed properly (will not seek)";; *)
+      echo "video frames stored: $(light ffprobe -v error -select_streams v:0 -count_packets -show_entries stream=nb_read_packets -of csv=p=0 "$NEW" 2>/dev/null) in $D s"
+      if [ "$D" -gt 30 ]; then T0=$(date +%s%N); light ffprobe -v error -select_streams v:0 -read_intervals "$((D-15))%+#1" -show_entries packet=pts_time -of csv=p=0 "$NEW" 2>&1 | head -1; echo "jump to the last 15 s took $(( ($(date +%s%N)-T0)/1000000 )) ms"; fi;; esac
+  else echo "(recorder or indexing still running: frame count and seek test skipped)"; fi
 fi
 echo "--- recorder logs (last lines) ---"
-ls -t /.t/modbrowser*.log /.t/srecord*.log 2>/dev/null | head -3 | while read -r f; do echo "### $f"; tail -15 "$f" | cut -c1-200; done
+ls -t /.t/modbrowser*.log /.t/srecord*.log 2>/dev/null | head -3 | while read -r f; do echo "### $f"; tail -15 "$f" | sed -E 's/\(id: [^)]*\)/(id: <masked>)/; s/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/<email>/g; s#(https?://[^/ ?]+)[^ ]*#\1/...#g' | cut -c1-200; done   # account names and page addresses are masked
+
+echo "--- recorder milestones in its log ---"
+grep -nE "Using srec parms|GSR log|Started record|Stream Recording Started|duration: stop|'at' timeout|gsr-monitor|Indexing|No HDMI|Invalid argument" /.t/modbrowser.log 2>/dev/null | tail -40 | sed -E 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/<email>/g; s#(https?://[^/ ?]+)[^ ]*#\1/...#g' | cut -c1-220
 
 line "6. DISPLAY, SOUND, SLEEP (matters for recording with the TV off)"
 xrandr --current 2>/dev/null | grep -E ' connected|\*'
+for c in /sys/class/drm/card*-*; do [ -r "$c/status" ] && echo "$(basename "$c"): $(cat "$c/status") enabled=$(cat "$c/enabled" 2>/dev/null) dpms=$(cat "$c/dpms" 2>/dev/null)"; done
+echo "recorder's own display test (0 = it refuses to record): $(xrandr 2>/dev/null | grep -c -m1 ' connected ')"
 xset q 2>/dev/null | grep -A3 -i 'dpms' | head -5
 pactl list sinks short 2>/dev/null
 pactl list sink-inputs short 2>/dev/null | head
 echo "default sink: $(pactl get-default-sink 2>/dev/null)"
+pactl list modules short 2>/dev/null | grep -E 'SRecord|loopback|null-sink'
+pactl list sink-inputs 2>/dev/null | grep -E 'Sink Input #|Sink:|Sample Specification:|Channel Map:|application.process.(user|binary)' | head -30
+grep -E '^(hdmisink|defsink)' /home/mythtv/.config/.pulseprofiles 2>/dev/null
+echo "--- sound settings the recorder reads (channels, passthrough) ---"
+sql "select value,data,hostname from settings where value in ('MaxChannels','AudioOutputDevice','PassThruOutputDevice','AC3PassThru','DTSPassThru','EAC3PassThru','TrueHDPassThru','DTSHDPassThru','ATMOSPassThru','AudioDefaultUpmix')" 24
 echo "standby tools present: $(ls /opt/System/bin 2>/dev/null | grep -iE 'standby|stb-power|powerbutton' | tr '\n' ' ')"
 systemctl list-timers --no-pager 2>/dev/null | head -8
 crontab -l 2>/dev/null | grep -v '^#' | head -10

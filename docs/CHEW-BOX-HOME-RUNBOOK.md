@@ -39,10 +39,19 @@ the status request). It writes one text file per run in the home folder.
    ```bash
    bash ~/chewbox-pkg/bin/chewbox-investigate.sh recording
    ```
-   Let the 5 minutes finish, then run the plain (idle) one again so the
-   finished file gets inspected.
+   Let the 5 minutes finish, wait one more minute, then:
+   ```bash
+   bash ~/chewbox-pkg/bin/chewbox-investigate.sh after
+   ```
+   (a new label, so the first idle file is kept for comparison.)
+5. Close the app. Turn the TV and receiver off with their own remotes, wait
+   1 minute, then:
+   ```bash
+   bash ~/chewbox-pkg/bin/chewbox-investigate.sh tvoff
+   ```
+   Turn them back on.
 
-Send back the four `~/chewbox-investigation-*.txt` files (from the PC:
+Send back the six `~/chewbox-investigation-*.txt` files (from the PC:
 `pscp mythtv@192.168.1.72:chewbox-investigation-*.txt .`).
 
 **What these answer**
@@ -57,7 +66,8 @@ Send back the four `~/chewbox-investigation-*.txt` files (from the PC:
 | Do the app tile names find their launchers (Disney+, Paramount+ ...) | 4 |
 | Where resume points live and whether file names match (Continue / Start over) | 7 |
 | Can performance mode work (permissions) | 8 |
-| Display/sleep behaviour for overnight recording; is `/tmp` wiped at boot | 3, 6 |
+| Display/sleep behaviour for overnight recording; is `/tmp` wiped at boot | 3, 6, `tvoff` run |
+| Does the timer-ended recording close properly (seekable, full frame count) | 5, `after` run |
 
 **Stop here. Nothing gets installed on the box yet.**
 
@@ -68,7 +78,7 @@ current bundle and driver as a first draft: the investigation results will
 almost certainly mean edits, and the build installed in stage 2 is the
 revised one, not today's.
 
-1. I go through the four files against the list below and say what matched
+1. I go through the six files against the list below and say what matched
    and what didn't.
 2. Code is corrected, tests updated, a new bundle and driver are built.
 3. Anything new the results turn up (things worth adding, not just fixing)
@@ -96,25 +106,36 @@ Manual recording working in step 4 is also the gate for all recording work later
 
 ## Stage 2. Install the home screen and helper
 
+**First:** nothing playing, nothing recording (`pgrep -af gsr-record` prints
+nothing; no TV recording running or due in the next few minutes).
+
+Copy the **revised** bundle from stage 1b and unpack it fresh, then install:
+
 ```bash
+rm -rf ~/chewbox-pkg && mkdir -p ~/chewbox-pkg && tar xzf ~/chewbox-bundle.tgz -C ~/chewbox-pkg
 bash ~/chewbox-pkg/install.sh
 ```
 
-- **Pass:** prints `version=1.3.0`, `upscale=off` (or `on`), `homehook=yes`, no
+- **Pass:** prints the version I give you with the revised build, `upscale=off` (or `on`), `homehook=yes`, no
   WARNING. TV reloads to the home screen; apps and Continue Watching show.
 - **Fail, send:** the installer's full output; a photo of the TV.
-- **Undo:** `cp ~/braun.prev/* ~/braun/` then press F5 on the keyboard.
+- **Undo:** the installer prints `previous files kept in: <folder>`. Copy
+  `index.html`, `app.css`, `app.js` from that folder to `~/braun/`, then press F5.
 
 Try with the keyboard/remote before going on: arrows move, OK opens, Back
 returns, Menu jumps to the sidebar. Open each tab once.
 
 ## Stage 3. Reboot (new launcher, persistent settings)
 
-`sudo reboot`. 
+**First:** nothing playing, nothing recording (same check as stage 2).
+
+`sudo reboot`.
 - **Pass:** the box settles on the Chew Box home screen by itself; app order
   is as before (if it reset, arrange once, reboot again, confirm it sticks).
 - **Fail, send:** `bash ~/bin/chewbox-investigate.sh` output (sections 1-3).
-- **Undo:** remove `~/.config/autostart/braun-home.desktop`.
+- **Undo:** old launcher back: `cp <kept folder>/braun-launch.sh ~/bin/` and reboot.
+  To stop the home screen starting at boot (rename, don't delete):
+  `mv ~/.config/autostart/braun-home.desktop ~/braun-home.desktop.off`.
 
 ## Stage 4. App tiles
 
@@ -129,7 +150,7 @@ Play a movie 2 minutes, stop, go Home. Wait a minute.
 - **Pass:** it shows in Continue Watching with a bar; the poster sheet says
   "Continue from 0:02:.."; Continue resumes there; Start over starts at 0:00
   and the bar clears.
-- **Fail, send:** the idle investigation file (section 7) taken right after.
+- **Fail, send:** `bash ~/bin/chewbox-investigate.sh resume` (section 7) taken right after.
 - Repeat once with a TV episode.
 
 ## Stage 6. Playlists, Search, Movies
@@ -150,13 +171,16 @@ skip near its end).
 ## Stage 8. Control4 driver: load and connect
 
 Composer Pro: add `chewbox.c4z`, add Chew Box to the room, bind HDMI video and
-audio, type the IP, set **Debug = Print**.
+audio ("Video - HDMI Out", "Audio - HDMI Out"), type the IP, set **Debug = Print**.
 - Actions: **Test Connection** (prints OK + version), **Refresh App List**.
 - **Pass:** Status property reads Online; Installed Apps fills in.
 - **Fail, send:** the Lua output window text.
 - **Undo:** remove the driver from the project.
 
 ## Stage 9. Remote and touchscreen, one group at a time
+
+Set **Debug = Print** again first: it turns itself off after 2 hours (check:
+Actions > Print Status prints a line). Same before stage 10.
 
 Watch the Lua output while pressing. Any line `ignored proxy command X` is a
 button I need to map: send me the list.
@@ -190,6 +214,6 @@ In order, each proven before the next:
 ## Always available
 
 - State of everything, any time: `bash ~/bin/chewbox-investigate.sh` (read-only).
-- Previous UI: `cp ~/braun.prev/* ~/braun/`.
+- Previous UI: copy the three files from the oldest `~/braun.prev-*` folder to `~/braun/`.
 - Stock Home button: `sudo cp /home/mythtv/braun/mainmenu.sh.stock.bak /opt/System/bin/mainmenu.sh`
-  and remove `~/.config/autostart/braun-home.desktop`.
+  and `mv ~/.config/autostart/braun-home.desktop ~/braun-home.desktop.off`.
