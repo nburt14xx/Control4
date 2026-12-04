@@ -182,7 +182,7 @@ local queue, busy = {}, false
 local pending = {}        -- ticket -> finish fn (for ReceivedAsync delivery)
 local pollTimer, pollInFlight = nil, false
 local pollWaiters, pollCount = {}, 0
-local keySeq = 0          -- counts Play/Pause keys the box has acknowledged
+local keySent, keySeq = 0, 0   -- Play/Pause keys sent / answered by the box
 local hold = nil          -- { cmd=, req=, timer=, started= }
 local debugTimer = nil
 
@@ -410,15 +410,12 @@ function CB.ParsePlayback(txt)
   return r
 end
 
+local VIDEO_ENGINE = { MFE = true, MAV = true, Mpv = true }
 function CB.ApplyStatus(r)
   -- A line with no state word ("Video Playback is " while the video player
   -- starts or exits) says nothing new: keep what we knew.
-  if r.playback == "unknown" then
-    if S.playback == "unknown" then return end
-    r.playback = S.playback
-    if r.engine == "" then r.engine = S.engine end
-  end
-  local prev = { playback = S.playback, app = S.app, recording = S.recording }
+  if r.playback == "unknown" then return end
+  local prev = { playback = S.playback, app = S.app, recording = S.recording, engine = S.engine }
   local first = not S.seen      -- first answer since the driver started: no events
   S.seen = true
   S.playback, S.engine, S.app, S.recording, S.recApp = r.playback, r.engine, r.app, r.recording, r.recApp
@@ -448,7 +445,8 @@ function CB.ApplyStatus(r)
   end
   -- When a video ends the box leaves its old MythTV menu in front: bring the
   -- Chew Box home screen back so the remote lands on it.
-  if not first and (prev.playback == "playing" or prev.playback == "paused") and S.playback == "stopped" then
+  if not first and S.power and VIDEO_ENGINE[prev.engine] and S.app == ""
+     and (prev.playback == "playing" or prev.playback == "paused") and S.playback == "stopped" then
     CB.Post("ctl:front")
   end
   CB.RefreshStatusText()
@@ -497,11 +495,12 @@ function CB.PollOnce(cb)
     return
   end
   pollInFlight = true
-  local seq = keySeq
+  local seq, idle = keySent, keySent == keySeq
   CB.Post("state.playback", function(ok, body)
     pollInFlight = false
     if ok then
-      if seq == keySeq then S.expect = nil end   -- asked after the last Play/Pause was sent
+      -- only an answer asked for after the last Play/Pause was acknowledged counts
+      if idle and seq == keySent then S.expect = nil end
       CB.ApplyStatus(CB.ParsePlayback(body))
     end
     if cb then cb(ok) end
@@ -558,9 +557,11 @@ end
 -- The box finds an app by its launcher FILE name (modulus-Disney+.sh), while
 -- get.apps lists the name inside it ("Disneyplus", "YouTube TV"). Spaces go,
 -- and a trailing "plus" goes, so the word matches the file name.
+local LAUNCH_AS = { playstationvue = "PSVue", sundancenow = "Sundance" }   -- file name unlike the listed name
 function CB.LaunchName(name)
   name = (name or ""):gsub("%s+", "")
   if not name:match("^%w+$") then return nil end
+  if LAUNCH_AS[name:lower()] then return LAUNCH_AS[name:lower()] end
   local stem = name:match("^(%w-)[Pp][Ll][Uu][Ss]$")
   if stem and #stem >= 3 then name = stem end
   return name
@@ -601,10 +602,13 @@ local function sendTransport(req, want)
     if now == want then return true end
     if now == "playing" or now == "paused" then S.expect = want end
   end
-  return CB.Send(req, function(ok)
+  keySent = keySent + 1
+  local sent = CB.Send(req, function(ok)
     keySeq = keySeq + 1
-    if ok then CB.PollSoon(600) end
+    if ok then CB.PollSoon(600) elseif S.expect == want then S.expect = nil end
   end)
+  if not sent then keySeq = keySeq + 1 end
+  return sent
 end
 function CB.Play() return sendTransport("key.play", "playing") end
 function CB.Pause() return sendTransport("key.pause", "paused") end
@@ -617,9 +621,11 @@ end
 -- Some navigators send both START_UP and a plain UP for one tap. Whichever
 -- comes second within a moment is the same press, not a new one.
 local tap = { start = nil, plain = nil }
+local tapTimer = {}
 local function noteTap(kind, cmd)
   tap[kind] = cmd
-  startTimer(TAP_GUARD_MS, function() if tap[kind] == cmd then tap[kind] = nil end end)
+  tapTimer[kind] = stopTimer(tapTimer[kind])
+  tapTimer[kind] = startTimer(TAP_GUARD_MS, function() tap[kind] = nil end)
 end
 
 local function startHold(cmd)

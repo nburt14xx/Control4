@@ -233,6 +233,7 @@ function artImg(file, alt, onFail, eager) {
 /* ---------- LIBRARY (one call, series collapsed, cached) ---------- */
 let LIBRARY_CACHE = null, ENTRY_BY_KEY = new Map(), WALL_FILTER = 'all', EP_CACHE = {};
 let LIB_SOURCE = 'none', LIB_REFRESHING = null, LIB_CHECKED_AT = 0;
+let LIB_EXPECT_CHANGE = false;           // something was just played: its resume point will move
 let LIB_PULLED_AT = 0;                   // last time the full list (with resume points) was fetched
 const RESUME_MAX_AGE = 60 * 1000;        // resume points change whenever something is watched
 const LIB_KEY = 'braun.lib.v3', EP_KEY = 'braun.ep.v3';
@@ -321,13 +322,18 @@ function refreshLibrary(force) {
       } catch (_) {}
     }
     if (!raw) return false;
-    LIB_PULLED_AT = Date.now();
     if (!force && sameLib && LIBRARY_CACHE) {      // titles unchanged: keep art URLs and episode lists
-      if (JSON.stringify(raw) === JSON.stringify(saved.raw)) return false;
+      if (!full && saved.full) return false;       // helper hiccup: keep the better list, try again next time
+      const same = JSON.stringify(raw) === JSON.stringify(saved.raw);
+      // Right after something was played the box may not have saved the new
+      // position yet: an unchanged answer then doesn't count, so the next look retries.
+      if (!same || !LIB_EXPECT_CHANGE) { LIB_PULLED_AT = Date.now(); LIB_EXPECT_CHANGE = false; }
+      if (same) return false;
       writeStore(LIB_KEY, { hash: saved.hash, at: saved.at, full, raw });
       useLibrary(raw, full, full ? 'box (fast)' : 'box');
       return true;
     }
+    LIB_PULLED_AT = Date.now(); LIB_EXPECT_CHANGE = false;
     if (force) hash = hash + '.' + Date.now().toString(36);   // new art URLs too
     ART_BUST = hash || Date.now().toString(36);
     writeStore(LIB_KEY, { hash: ART_BUST, at: Date.now(), full, raw });
@@ -612,14 +618,14 @@ async function playItem(id) {
   closeAllOverlays();
   overlay('Starting playback…');
   try { await api('play.movies:' + id); } catch (_) {}
-  LIB_PULLED_AT = 0;                               // its resume point is about to change
+  LIB_PULLED_AT = 0; LIB_EXPECT_CHANGE = true;     // its resume point is about to change
   setTimeout(hideOverlay, 4000);
 }
 async function startOver(id) {
   closeAllOverlays();
   overlay('Starting from the beginning…');
   try { await boxcmd('startover', { arg: id }); } catch (_) {}
-  LIB_PULLED_AT = 0;                               // its resume point just changed
+  LIB_PULLED_AT = 0; LIB_EXPECT_CHANGE = true;     // its resume point just changed
   setTimeout(hideOverlay, 4000);
 }
 
@@ -759,17 +765,17 @@ function playPlaylist(arg) {
   PLQ = { plid, idx: i, saw: false, startedAt: Date.now(), timer: setInterval(watchPlayback, 4000) };
   overlay(pl.name + ' · ' + (i + 1) + ' of ' + pl.items.length);
   playAlone(pl.items[i].id);
-  LIB_PULLED_AT = 0;
+  LIB_PULLED_AT = 0; LIB_EXPECT_CHANGE = true;
   setTimeout(hideOverlay, 4000);
 }
 // The box rolls on to a show's next episode by itself; a playlist item must
 // not, so it is started through the helper (plain play if that is missing).
 async function playAlone(id) {
-  let ok = false;
-  if (/^\d{1,9}$/.test(String(id))) {
-    try { ok = /^play=\d+/m.test(await boxcmd('playone', { arg: id, timeout: 8000 })); } catch (_) {}
-  }
-  if (!ok) api('play.movies:' + id).catch(() => {});
+  if (!/^\d{1,9}$/.test(String(id))) { api('play.movies:' + id).catch(() => {}); return; }
+  let answer;
+  try { answer = await boxcmd('playone', { arg: id, timeout: 8000 }); }
+  catch (_) { return; }       // slow or lost answer: the box may well have started it, don't start it twice
+  if (!/^play=\d+/m.test(answer)) api('play.movies:' + id).catch(() => {});   // helper not installed
 }
 function stopPlaylist(quiet) {
   if (PLQ) clearInterval(PLQ.timer);
@@ -978,7 +984,11 @@ async function loadSettings() {
 async function toggleSetting(name) {
   if (name === 'lite') { setLite(!isLite()); paintSettings(); toast(isLite() ? 'Reduce motion on' : 'Reduce motion off'); return; }
   if (!ONLINE) { toast('Chew Box is offline'); return; }
-  try { applyStatus(parseKV(await boxcmd('status', { timeout: 5000 }))); } catch (_) {}
+  // Flip what the screen shows. The set commands are absolute ("on"/"off"),
+  // so this is right even if Control4 changed the box in the meantime.
+  if (SETTINGS[name] !== 'on' && SETTINGS[name] !== 'off') {
+    try { applyStatus(parseKV(await boxcmd('status', { timeout: 5000 }))); paintSettings(); } catch (_) {}
+  }
   const cur = SETTINGS[name];
   if (cur === 'n/a') { toast(name === 'perf' ? 'This box has no CPU speed control' : 'Not available on this box'); return; }
   if (cur !== 'on' && cur !== 'off') { toast('Settings helper not installed yet'); return; }
@@ -1051,7 +1061,11 @@ let FOCUSABLES = [], curIdx = 0, OVERLAY_SCOPE = null;
 const OVERLAY_STACK = [];
 function openOverlay(id) {
   const el = document.getElementById(id);
-  if (!OVERLAY_STACK.includes(el)) { el._back = FOC_EL; OVERLAY_STACK.push(el); }
+  if (!OVERLAY_STACK.includes(el)) {
+    el._back = FOC_EL;
+    el._backKey = FOC_EL && FOC_EL.dataset ? (FOC_EL.dataset.key || FOC_EL.dataset.arg) : null;
+    OVERLAY_STACK.push(el);
+  }
   el.hidden = false; OVERLAY_SCOPE = el;
   rebuildFocus(); curIdx = 0; paintFocus();
   return el;
@@ -1061,7 +1075,9 @@ function closeOverlay() {
   el.hidden = true;
   OVERLAY_SCOPE = OVERLAY_STACK[OVERLAY_STACK.length - 1] || null;
   rebuildFocus();
-  const i = el._back ? FOCUSABLES.indexOf(el._back) : -1;
+  let i = el._back ? FOCUSABLES.indexOf(el._back) : -1;
+  // the page may have been redrawn underneath: find the same item again
+  if (i < 0 && el._backKey) i = FOCUSABLES.findIndex(f => (f.dataset.key || f.dataset.arg) === el._backKey);
   if (i >= 0) curIdx = i;
   paintFocus();
 }
@@ -1144,8 +1160,8 @@ document.addEventListener('keydown', (e) => {
     case 'ArrowRight': navKey('right', e.repeat); e.preventDefault(); break;
     case 'ArrowUp':    navKey('up', e.repeat);    e.preventDefault(); break;
     case 'ArrowDown':  navKey('down', e.repeat);  e.preventDefault(); break;
-    case 'PageDown': for (let i = 0; i < 3; i++) move('down'); e.preventDefault(); break;
-    case 'PageUp':   for (let i = 0; i < 3; i++) move('up');   e.preventDefault(); break;
+    case 'PageDown': if (!ARRANGE) for (let i = 0; i < 3; i++) move('down'); e.preventDefault(); break;
+    case 'PageUp':   if (!ARRANGE) for (let i = 0; i < 3; i++) move('up');   e.preventDefault(); break;
     case 'Enter': case ' ': activate(); e.preventDefault(); break;
     case '0': case '1': case '2': case '3': case '4': case '5': case '6': case '7': case '8': case '9':
       if (!document.getElementById('view-search').hidden && !OVERLAY_STACK.length) { typeKey(e.key); e.preventDefault(); }
@@ -1204,6 +1220,11 @@ async function boot() {
     rinput.addEventListener('input', runFilter);
     rinput.addEventListener('keydown', (e) => leaveField(e, rinput, '#rwall [data-nav]'));
   }
+  const plname = document.getElementById('plname');
+  if (plname) plname.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && plname.value.trim()) { e.preventDefault(); e.stopPropagation(); plname.blur(); pickName(plname.value); }
+    else leaveField(e, plname, '#pickover [data-action="plnewcustom"]');
+  });
   const epinput = document.getElementById('epinput');
   if (epinput) {
     epinput.addEventListener('input', () => filterEpisodes(epinput.value));

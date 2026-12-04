@@ -92,7 +92,7 @@ Design direction (approved from mockup): **dark cinematic theme, true-sunset her
 
 Built **from scratch**, with the **Kaleidescape driver as the only reference** (its design, not its code — its Lua is encrypted anyway). The `roku_bridge` / `shield_bridge` drivers are **not** used, even as references.
 
-**✅ v1.3.0 built — `control4/chewbox/` → `dist/chewbox.c4z` (51 tests in `control4/test/chewbox/`, run in CI):**
+**✅ v1.3.0 built — `control4/chewbox/` → `dist/chewbox.c4z` (55 tests in `control4/test/chewbox/`, run in CI):**
 - [x] One `media_player` proxy ("Chew Box"), HDMI video/audio outputs, IP property (port 6555).
 - [x] **D-pad from the remote and the touchscreen** → box keystrokes (works in Braun, streaming apps and MythTV). Touchscreen hold = repeat, capped, never piles up.
 - [x] Transport: Play/Pause (won't toggle MythTV the wrong way), Stop, Skip, Scan, Page, digits.

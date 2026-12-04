@@ -14,6 +14,8 @@ mkdir -p "$T/bin"
 cat >"$T/bin/Mysql" <<'EOF'
 #!/bin/bash
 db="$FAKEDB/db"; [ "$1" = "-N" ] && shift; q="$1"
+# the real wrapper rewrites its table shortcut " v " to " videometadata ": such SQL would break
+case "$q" in *" v "*) echo "alias v" >>"$FAKEDB/badsql.log"; exit 1 ;; esac
 case "$q" in
   *"count(*)"*"data<>'bicubic'"*) awk '$2!="bicubic"' "$db" | wc -l ;;
   *"count(*)"*) wc -l <"$db" ;;
@@ -86,6 +88,7 @@ out=$(bash "$CTL" startover 1280); sleep 0.3
 check "startover answer" "$out" "startover=1280"
 check "bookmark cleared" "$(cat "$T/bm.log")" "-c abc123hash"
 check "played" "$(cat "$T/play.log")" "-i 1280"
+check "no SQL trips the wrapper's ' v ' shortcut" "$(cat "$T/badsql.log" 2>/dev/null)" ""
 check "MythTV's own resume marks removed too" "$(wc -l <"$T/fm.log" | tr -d ' ')" 2
 bash "$CTL" startover "12; reboot" >/dev/null 2>&1; check "startover refuses junk" "$?" 2
 

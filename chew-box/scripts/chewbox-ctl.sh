@@ -176,12 +176,13 @@ json.dump({"items": items, "full": True}, sys.stdout, separators=(",", ":"))
 # The position MythTV itself resumes from is a second copy in filemarkup
 # (type 2 = bookmark), keyed by file name; bookmark-manage.sh -c leaves that
 # one behind for library items, so it is removed here first. The file names
-# are matched inside SQL (never pasted into the command).
+# are matched inside SQL (never pasted into the command). No table alias
+# may be a lone 'v': the box's Mysql wrapper rewrites ' v ' to ' videometadata '.
 startover() {
   local id="$1" hash
   [[ "$id" =~ ^[0-9]{1,9}$ ]] || { echo "startover=bad-id"; return 2; }
   Mysql "delete from filemarkup where type='2' and filename in (select filename from videometadata where intid=$id)" >/dev/null 2>&1
-  Mysql "delete from filemarkup where type='2' and filename in (select substring_index(substring_index(b.data,'@@@',4),'@@@',-1) from bookmarkdb b, videometadata v where v.intid=$id and b.signature=v.hash and b.type='Video')" >/dev/null 2>&1
+  Mysql "delete from filemarkup where type='2' and filename in (select substring_index(substring_index(b.data,'@@@',4),'@@@',-1) from bookmarkdb b, videometadata vm where vm.intid=$id and b.signature=vm.hash and b.type='Video')" >/dev/null 2>&1
   hash=$(Mysql -N "select hash from videometadata where intid=$id" 2>/dev/null | head -1 | tr -dc 'A-Za-z0-9')
   [ -n "$hash" ] && bookmark-manage.sh -c "$hash" >/dev/null 2>&1
   nohup movie-play -i "$id" >/dev/null 2>&1 &
