@@ -36,8 +36,8 @@ We made Braun the real home screen (autostart on boot + Home button → Braun, b
    ```
    It prints the settings status (upscale/perf should read `on`/`off`, not `n/a`) and reloads the home screen. Previous UI is kept in `~/braun.prev`.
 4. `sudo reboot` and confirm the box settles on Braun on its own (this also picks up the new Chrome speed flags).
-5. **Try the new Settings tab** (Menu → Settings): turn **Upscaler** on, play a DVD rip or 720p recording, compare with it off. Try **Performance mode** (if it says it needs permission, tell me — the fix is a one-line sudo rule). About should show *Settings helper 1.2.0* and *Library … box (fast)*.
-6. **Try the 1.2.0 features:** a poster → **Continue from …** (does it resume at that time?) and **Start over**; Menu → **Search** / **Movies**; add a few titles to a **Christmas** playlist and **Play all** (Up next should appear when each ends). The kiosk profile moved from `/tmp` to `~/.config/braun-kiosk` so it survives reboots: if the app order looks reset after the first boot, re-arrange it once (it sticks from then on).
+5. **Try the new Settings tab** (Menu → Settings): turn **Upscaler** on, play a DVD rip or 720p recording, compare with it off. Try **Performance mode** (if it says it needs permission, tell me — the fix is a one-line sudo rule). About should show *Settings helper 1.3.0* and *Library … box (fast)*.
+6. **Try the 1.2.0 features:** a poster → **Continue from …** (does it resume at that time?) and **Start over**; Menu → **Search** / **Movies**; add a few titles to a **Christmas** playlist and **Play all** (Up next should appear when each ends). The kiosk profile moved from `/tmp` to `~/.config/braun-kiosk` so it survives reboots: the installer copies the old profile across (best effort); if the app order still looks reset after the first boot, re-arrange it once (it sticks from then on).
 7. **Run the quality diagnostics** (read-only) — `chew-box/scripts/diagnostics.sh`; paste the output back so we confirm capture resolution/audio and tune anything recoverable.
 8. **Install the Chew Box Control4 driver** — `dist/chewbox.c4z` (built by CI too). In Composer Pro: Driver → Add or Update Driver → pick the file, add **Chew Box** to the room, connect **Video - HDMI Out** / **Audio - HDMI Out** to the TV/AVR inputs, type `192.168.1.72` in **IP Address**, then Actions → **Test Connection** (should print OK + version) and **Refresh App List**. Then try on the real remote/touchscreen: arrows, OK, Back, Menu, Play/Pause, Stop (■ should pause inside Netflix etc.), Record, colored buttons, and select/turn off the room. Note anything that does nothing — the hardware-check list is in section 4.
 
@@ -92,7 +92,7 @@ Design direction (approved from mockup): **dark cinematic theme, true-sunset her
 
 Built **from scratch**, with the **Kaleidescape driver as the only reference** (its design, not its code — its Lua is encrypted anyway). The `roku_bridge` / `shield_bridge` drivers are **not** used, even as references.
 
-**✅ v1.0.0 built — `control4/chewbox/` → `dist/chewbox.c4z` (36 tests in `control4/test/chewbox/`, run in CI):**
+**✅ v1.3.0 built — `control4/chewbox/` → `dist/chewbox.c4z` (51 tests in `control4/test/chewbox/`, run in CI):**
 - [x] One `media_player` proxy ("Chew Box"), HDMI video/audio outputs, IP property (port 6555).
 - [x] **D-pad from the remote and the touchscreen** → box keystrokes (works in Braun, streaming apps and MythTV). Touchscreen hold = repeat, capped, never piles up.
 - [x] Transport: Play/Pause (won't toggle MythTV the wrong way), Stop, Skip, Scan, Page, digits.
@@ -102,10 +102,23 @@ Built **from scratch**, with the **Kaleidescape driver as the only reference** (
 - [x] Events + variables for lighting/automation: Power, Playback Started/Paused/Stopped, App Opened/Closed, Recording Started/Stopped, Online/Offline.
 - [x] Safety: the `:6555` API runs its arguments through a shell, so the driver only sends a fixed whitelist of requests with checked arguments (tests try injection strings).
 
+**v1.3.0 audit fixes (compared with the Kaleidescape driver XML and traced through the box's own scripts):**
+- [x] Disney+, Paramount+, ESPN+, Discovery+ and apps with a space in the name now launch (the box finds apps by launcher file name, not the listed name).
+- [x] Launching an app no longer freezes the remote for 6 s (the box only answers a launch when the app closes).
+- [x] Room select asks the box what is playing *before* deciding to show Home (Home closes whatever is playing).
+- [x] Pause/Play/app launch from Control4 now update the variables and fire the events; app names lose the box's `:0` suffix.
+- [x] DVR button accepted under its real name (PVR); a tap sent as both START_x and x counts once; "Previous Channel" removed (broken on the box side).
+- [x] Upscaler state stays in step between Control4 and the on-screen Settings.
+- [x] Start over also clears MythTV's own resume mark; playlist items play alone (no auto next episode); resume points refresh within a minute.
+- [x] The Recordings filter field can't trap the remote; Page Up/Down work on screen.
+
 **To check on real hardware (couldn't be tested off-box):**
 - [ ] Which proxy command names the remote's colored, channel and DVR buttons actually send (driver logs ignored ones with Debug = Print).
 - [ ] That the touchscreen shows the d-pad remote for this proxy; whether holding arrows on the SR-260/Halo sends START_/STOP_.
-- [x] Stop (■) inside a streaming app **pauses** (apps have no stop); in MythTV it still stops.
+- [ ] Stop (■) inside a streaming app **pauses** — implemented, confirm on the box. (In apps Pause is a toggle, so a second Stop resumes.)
+- [ ] After a library video ends, the Chew Box home screen comes back in front (driver + UI send `chewbox-ctl.sh front`).
+- [ ] `chewbox-ctl.sh status` says `homehook=yes` (the hand-made Braun hook in `/opt/System/bin/mainmenu.sh`; stock, Home would close the home screen). The installer warns when it is missing. **To do: put the hook itself in the repo/installer.**
+- [ ] During a library movie, what `state.playback` prints (the box can print an empty state; the driver now keeps the last known state).
 - [ ] C4:urlPost callback vs ReceivedAsync on this controller's OS (both are handled).
 
 **Architecture lesson from the Kaleidescape driver (reviewed):** its `driver.xml` uses Control4's built-in **`media_player` proxy** (declares `has_search`/`has_menu`/`has_scan`/`has_skip`/`has_pause`) over a **persistent TCP socket (port 10000)**. Crucially, **Kaleidescape does NOT re-render its cover-art UI inside the Control4 app** — the remote's d-pad/OK/transport/"Filter List" drive the device's **own on-TV OSD**. That's *why* it's reliable where Roku/Shield (which tried to rebuild the media UI inside C4 and fought the d-pad limit) were buggy.

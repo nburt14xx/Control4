@@ -21,6 +21,13 @@ jobs:
           lua5.1 control4/test/chewbox/test_chewbox.lua
       - name: Chew Box box-script tests
         run: bash chew-box/test/test_ctl.sh
+      - name: Chew Box on-screen UI tests
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+          node chew-box/test/ui/mock.js "$PWD/chew-box/braun" 8765 &
+          sleep 2
+          node chew-box/test/ui/run.js
       - name: Package c4z
         run: |
           python3 control4/tools/build_c4z.py --driver shield_bridge

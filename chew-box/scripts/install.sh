@@ -28,4 +28,19 @@ echo "--- Chew Box settings helper:"
 if pgrep -f "user-data-dir=.*braun-kiosk" >/dev/null; then
   DISPLAY=:0 wmctrl -a "Modulus" 2>/dev/null && DISPLAY=:0 xdotool key F5 2>/dev/null || true
 fi
+# The home screen's saved data (app order, playlists) used to live in /tmp,
+# which is emptied at boot. Copy it to its new home now, while it still exists.
+# Best effort: changes made between now and the reboot are not carried over.
+PROFILE=${CHEWBOX_PROFILE:-/home/mythtv/.config/braun-kiosk}
+OLDPROFILE=${CHEWBOX_OLDPROFILE:-/tmp/braun-kiosk}
+if [ ! -d "$PROFILE" ] && [ -d "$OLDPROFILE" ]; then
+  sleep 2   # let the reloaded page write its settings
+  mkdir -p "$PROFILE" && (cd "$OLDPROFILE" && tar cf - --exclude='Singleton*' .) | tar xf - -C "$PROFILE" 2>/dev/null \
+    && echo "home screen settings copied to $PROFILE"
+fi
+
+if "$BIN/chewbox-ctl.sh" status | grep -q '^homehook=no'; then
+  echo "WARNING: /opt/System/bin/mainmenu.sh is the stock one. The remote's Home button"
+  echo "         (and Control4 room-on) would close the Chew Box home screen. Re-apply the Braun hook."
+fi
 echo "Installed. Reboot once (sudo reboot) so the new launcher speed flags take effect."

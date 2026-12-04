@@ -12,12 +12,14 @@
 #   chewbox-ctl.sh thumbs                  build small poster copies in the background
 #   chewbox-ctl.sh library                 whole video library as JSON (season/episode, length, resume point)
 #   chewbox-ctl.sh startover <id>          forget the saved position of library item <id>, then play it
+#   chewbox-ctl.sh play <id>               play library item <id> alone (no auto-play of the next episode)
+#   chewbox-ctl.sh front                   bring the Chew Box home screen in front of the MythTV menu
 #   chewbox-ctl.sh boot                    re-apply saved settings, then build thumbnails
 #
 # Every set command prints the full status afterwards, so callers need one request.
 
 export PATH=/opt/System/bin:/usr/local/bin:/usr/bin:/bin:$PATH
-VERSION=1.2.0
+VERSION=1.3.0
 STATE=${CHEWBOX_STATE:-/home/mythtv/.chewbox}
 SYSCPU=${CHEWBOX_SYSCPU:-/sys/devices/system/cpu}
 THUMBS=${CHEWBOX_THUMBS:-/home/mythtv/braun/thumbs}
@@ -171,13 +173,41 @@ json.dump({"items": items, "full": True}, sys.stdout, separators=(",", ":"))
 
 # Start over: clear the item's saved position with the box's own tool, then
 # play it the way api://play.movies does.
+# The position MythTV itself resumes from is a second copy in filemarkup
+# (type 2 = bookmark), keyed by file name; bookmark-manage.sh -c leaves that
+# one behind for library items, so it is removed here first. The file names
+# are matched inside SQL (never pasted into the command).
 startover() {
   local id="$1" hash
   [[ "$id" =~ ^[0-9]{1,9}$ ]] || { echo "startover=bad-id"; return 2; }
+  Mysql "delete from filemarkup where type='2' and filename in (select filename from videometadata where intid=$id)" >/dev/null 2>&1
+  Mysql "delete from filemarkup where type='2' and filename in (select substring_index(substring_index(b.data,'@@@',4),'@@@',-1) from bookmarkdb b, videometadata v where v.intid=$id and b.signature=v.hash and b.type='Video')" >/dev/null 2>&1
   hash=$(Mysql -N "select hash from videometadata where intid=$id" 2>/dev/null | head -1 | tr -dc 'A-Za-z0-9')
   [ -n "$hash" ] && bookmark-manage.sh -c "$hash" >/dev/null 2>&1
   nohup movie-play -i "$id" >/dev/null 2>&1 &
   echo "startover=$id"
+}
+
+# Play one item and stop there. The box normally rolls on to the next episode
+# of a series by itself, which would fight a playlist.
+play_one() {
+  local id="$1"
+  [[ "$id" =~ ^[0-9]{1,9}$ ]] || { echo "play=bad-id"; return 2; }
+  nohup movie-play -i "$id" -noautonext >/dev/null 2>&1 &
+  echo "play=$id"
+}
+
+# After a video ends the box leaves the MythTV menu on top.
+front() {
+  DISPLAY=${DISPLAY:-:0} wmctrl -a "Modulus" >/dev/null 2>&1 && echo "front=ok" || echo "front=failed"
+}
+
+# key.home / play.stop run the box's mainmenu.sh. Stock, that script closes
+# every Chrome window, the home screen included; it needs the Braun hook.
+homehook_state() {
+  local f=${CHEWBOX_MAINMENU:-/opt/System/bin/mainmenu.sh}
+  [ -r "$f" ] || { echo n/a; return; }
+  grep -qi 'braun' "$f" && echo yes || echo no
 }
 
 print_status() {
@@ -185,6 +215,7 @@ print_status() {
   echo "upscale=$(upscale_state)"
   echo "perf=$(perf_state)"
   echo "thumbs=$(thumbs_count)"
+  echo "homehook=$(homehook_state)"
 }
 
 toggle_of() { [ "$1" = on ] && echo off || echo on; }
@@ -199,12 +230,14 @@ case "$1 $2" in
   "thumbs-run ")     thumbs_run ;;
   "library ")        library ;;
   "startover "*)     startover "$2" ;;
+  "play "*)          play_one "$2" ;;
+  "front ")          front ;;
   "boot ")
     [ "$(saved upscale)" = on ] && upscale_set on
     [ "$(saved perf)" = on ] && perf_set on
     thumbs_start
     print_status ;;
   *)
-    echo "usage: $(basename "$0") status | upscale on|off|toggle | perf on|off|toggle | thumbs | library | boot" >&2
+    echo "usage: $(basename "$0") status | upscale on|off|toggle | perf on|off|toggle | thumbs | library | startover <id> | play <id> | front | boot" >&2
     exit 2 ;;
 esac

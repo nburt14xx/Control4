@@ -30,7 +30,9 @@ http.createServer((req, res) => {
       else if (cmd === CTL + ' perf on') { state.perf = 'on'; out = status(); }
       else if (cmd === CTL + ' perf off') { state.perf = 'off'; out = status(); }
       else if (cmd === CTL + ' thumbs') out = 'thumbs_build=started\n' + status();
-      else if (/^\/home\/mythtv\/bin\/chewbox-ctl\.sh startover \d+$/.test(cmd)) out = 'startover=' + cmd.split(' ').pop() + '\n';
+      else if (/^\/home\/mythtv\/bin\/chewbox-ctl\.sh play \d+$/.test(cmd)) out = 'play=' + cmd.split(' ').pop() + '\n';
+      else if (cmd === CTL + ' front') out = 'front=ok\n';
+      else if (/^\/home\/mythtv\/bin\/chewbox-ctl\.sh startover \d+$/.test(cmd)) { const id = cmd.split(' ').pop(); const it = items.find(i => i.intid === id); if (it) it.resume = 0; out = 'startover=' + id + '\n'; }
 
       setTimeout(() => { res.writeHead(200, { 'Content-Type': 'text/plain' }); res.end(out); }, state.delay);
     });

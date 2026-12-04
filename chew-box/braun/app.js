@@ -6,7 +6,7 @@
 'use strict';
 
 /* ---------- CONFIG ---------- */
-const UI_VERSION = '1.2.0';
+const UI_VERSION = '1.3.0';
 const ROOM = 'LIVING ROOM';
 const RECENT_COUNT = 10;        // cards in Continue Watching
 const API_BASE = '';            // '' = same origin. Remote dev: 'http://192.168.1.72:6555'
@@ -23,16 +23,19 @@ const BOX_CMDS = {
   thumbs: CTL + ' thumbs',
   library: CTL + ' library',
   startover: CTL + ' startover',     // + numeric library id
+  playone: CTL + ' play',            // + numeric library id (plays it alone: no auto next episode)
+  front: CTL + ' front',             // bring this screen back in front of the MythTV menu
 };
 
-// Streaming apps. `app` = exact name the launcher expects (api://play.app:<app>).
+// Streaming apps. `app` = a word found in the launcher's file name on the box
+// (modulus-Disney+.sh -> 'Disney'); letters and digits only (api://play.app:<app>).
 // `bg` + `logo` render the brand tile. Order is user-editable (Arrange).
 const APPS = [
   { key:'netflix',   label:'Netflix',     app:'Netflix',      bg:'#E50914',
     logo:'<svg viewBox="0 0 120 34"><text x="2" y="28" font-family="Arial" font-weight="800" font-size="26" letter-spacing="-1" fill="#fff">NETFLIX</text></svg>' },
   { key:'hulu',      label:'Hulu',        app:'Hulu',         bg:'#1CE783',
     logo:'<svg viewBox="0 0 120 40"><text x="2" y="33" font-family="Arial" font-weight="900" font-size="38" letter-spacing="-1.5" fill="#0b2e1c">hulu</text></svg>' },
-  { key:'paramount', label:'Paramount+',  app:'Paramountplus',bg:'#0064FF',
+  { key:'paramount', label:'Paramount+',  app:'Paramount',    bg:'#0064FF',
     logo:'<svg viewBox="0 0 150 46"><path d="M18 8l9 15H9z" fill="#fff"/><text x="0" y="42" font-family="Arial" font-weight="700" font-size="20" fill="#fff">Paramount+</text></svg>' },
   { key:'appletv',   label:'Apple TV+',   app:'AppleTV',      bg:'#0b0b0d',
     logo:'<svg viewBox="0 0 120 46"><path d="M20 14c1.4 0 2.9-.9 4.4-.9 1.9.1 3.3.8 4.3 2-3.8 2.3-3.2 7.6.7 9.1-.7 2-1.7 3.9-3.2 5.2-.9.8-1.9 1.6-3.1 1.6-1.2 0-1.7-.7-3.1-.7s-2 .7-3.1.7c-1.2 0-2.2-.9-3.1-1.8-2.5-2.7-3.5-7.3-1.5-10.5.9-1.4 2.5-2.3 4.1-2.3 1.3 0 2.5.9 3.1.9zm2.6-2c.7-.9 1.2-2.1 1.1-3.3-1.1.1-2.3.7-3 1.6-.6.7-1.2 1.9-1.1 3.1 1.1.1 2.3-.5 3-1.4z" fill="#fff"/><text x="36" y="30" font-family="Arial" font-weight="700" font-size="24" fill="#fff">tv+</text></svg>' },
@@ -40,7 +43,7 @@ const APPS = [
     logo:'<svg viewBox="0 0 110 44"><text x="2" y="36" font-family="Arial" font-weight="900" font-size="42" letter-spacing="-2.5" fill="#fff">max</text></svg>' },
   { key:'prime',     label:'Prime Video', app:'Amazon',       bg:'#0f171e',
     logo:'<svg viewBox="0 0 150 46"><text x="2" y="28" font-family="Arial" font-weight="700" font-size="22" fill="#1399ff">prime</text><text x="66" y="28" font-family="Arial" font-weight="300" font-size="22" fill="#eaf4ff">video</text><path d="M4 35 Q40 46 84 36" stroke="#36c6ff" stroke-width="3.5" fill="none" stroke-linecap="round"/></svg>' },
-  { key:'disney',    label:'Disney+',     app:'Disneyplus',   bg:'#0c1a55',
+  { key:'disney',    label:'Disney+',     app:'Disney',       bg:'#0c1a55',
     logo:'<svg viewBox="0 0 150 44"><text x="0" y="32" font-family="Georgia,serif" font-style="italic" font-weight="700" font-size="34" fill="#fff">Disney</text><text x="116" y="20" font-family="Arial" font-weight="700" font-size="20" fill="#fff">+</text></svg>' },
   { key:'youtube',   label:'YouTube',     app:'YouTube',      bg:'#ffffff',
     logo:'<svg viewBox="0 0 150 34"><rect x="0" y="2" width="44" height="30" rx="7" fill="#FF0000"/><path d="M17 9l14 8-14 8z" fill="#fff"/><text x="52" y="26" font-family="Arial" font-weight="700" font-size="23" fill="#1a1a1a">YouTube</text></svg>' },
@@ -230,6 +233,8 @@ function artImg(file, alt, onFail, eager) {
 /* ---------- LIBRARY (one call, series collapsed, cached) ---------- */
 let LIBRARY_CACHE = null, ENTRY_BY_KEY = new Map(), WALL_FILTER = 'all', EP_CACHE = {};
 let LIB_SOURCE = 'none', LIB_REFRESHING = null, LIB_CHECKED_AT = 0;
+let LIB_PULLED_AT = 0;                   // last time the full list (with resume points) was fetched
+const RESUME_MAX_AGE = 60 * 1000;        // resume points change whenever something is watched
 const LIB_KEY = 'braun.lib.v3', EP_KEY = 'braun.ep.v3';
 function cleanTitle(t) {
   t = (t || '').trim().replace(/^\d{4,}\s+/, '');
@@ -300,8 +305,10 @@ function refreshLibrary(force) {
     let hash = '';
     try { hash = ((await api('state.movies', { timeout: 5000 })).match(/state\.movies=(\w+)/) || [])[1] || ''; } catch (_) {}
     const saved = readStore(LIB_KEY);
-    const fresh = saved && saved.hash && saved.hash === hash && (Date.now() - (saved.at || 0)) < LIB_MAX_AGE;
-    if (!force && fresh && LIBRARY_CACHE) return false;
+    const sameLib = !!(saved && saved.hash && saved.hash === hash && (Date.now() - (saved.at || 0)) < LIB_MAX_AGE);
+    // Same titles as last time: only the resume points can have moved, and
+    // those are worth one request a minute at most.
+    if (!force && sameLib && LIBRARY_CACHE && (!saved.full || Date.now() - LIB_PULLED_AT < RESUME_MAX_AGE)) return false;
     let raw = null, full = false;
     try {                       // one request with season/episode (chewbox-ctl.sh)
       const j = JSON.parse((await boxcmd('library', { timeout: 12000 })).trim());
@@ -314,6 +321,13 @@ function refreshLibrary(force) {
       } catch (_) {}
     }
     if (!raw) return false;
+    LIB_PULLED_AT = Date.now();
+    if (!force && sameLib && LIBRARY_CACHE) {      // titles unchanged: keep art URLs and episode lists
+      if (JSON.stringify(raw) === JSON.stringify(saved.raw)) return false;
+      writeStore(LIB_KEY, { hash: saved.hash, at: saved.at, full, raw });
+      useLibrary(raw, full, full ? 'box (fast)' : 'box');
+      return true;
+    }
     if (force) hash = hash + '.' + Date.now().toString(36);   // new art URLs too
     ART_BUST = hash || Date.now().toString(36);
     writeStore(LIB_KEY, { hash: ART_BUST, at: Date.now(), full, raw });
@@ -598,12 +612,14 @@ async function playItem(id) {
   closeAllOverlays();
   overlay('Starting playback…');
   try { await api('play.movies:' + id); } catch (_) {}
+  LIB_PULLED_AT = 0;                               // its resume point is about to change
   setTimeout(hideOverlay, 4000);
 }
 async function startOver(id) {
   closeAllOverlays();
   overlay('Starting from the beginning…');
   try { await boxcmd('startover', { arg: id }); } catch (_) {}
+  LIB_PULLED_AT = 0;                               // its resume point just changed
   setTimeout(hideOverlay, 4000);
 }
 
@@ -742,8 +758,18 @@ function playPlaylist(arg) {
   closeAllOverlays();
   PLQ = { plid, idx: i, saw: false, startedAt: Date.now(), timer: setInterval(watchPlayback, 4000) };
   overlay(pl.name + ' · ' + (i + 1) + ' of ' + pl.items.length);
-  api('play.movies:' + pl.items[i].id).catch(() => {});
+  playAlone(pl.items[i].id);
+  LIB_PULLED_AT = 0;
   setTimeout(hideOverlay, 4000);
+}
+// The box rolls on to a show's next episode by itself; a playlist item must
+// not, so it is started through the helper (plain play if that is missing).
+async function playAlone(id) {
+  let ok = false;
+  if (/^\d{1,9}$/.test(String(id))) {
+    try { ok = /^play=\d+/m.test(await boxcmd('playone', { arg: id, timeout: 8000 })); } catch (_) {}
+  }
+  if (!ok) api('play.movies:' + id).catch(() => {});
 }
 function stopPlaylist(quiet) {
   if (PLQ) clearInterval(PLQ.timer);
@@ -758,6 +784,7 @@ async function watchPlayback() {
   if (!PLQ) return;
   if (/ is (active|paused) \((MFE|MAV|Mpv)\)/.test(t)) { PLQ.saw = true; return; }
   if (!PLQ.saw) { if (Date.now() - PLQ.startedAt > 90000) stopPlaylist(true); return; }
+  boxcmd('front', { timeout: 5000 }).catch(() => {});   // the box leaves its MythTV menu on top
   const pl = findPL(PLQ.plid);
   if (!pl || PLQ.idx + 1 >= pl.items.length) { stopPlaylist(true); toast('Playlist finished'); return; }
   showUpNext(pl, PLQ.idx + 1);
@@ -924,7 +951,7 @@ function setLite(on) {
   try { localStorage.setItem('braun.lite', on ? '1' : '0'); } catch (_) {}
 }
 function applyStatus(kv) {
-  ['upscale', 'perf', 'thumbs', 'version'].forEach(k => { if (kv[k] !== undefined) SETTINGS[k] = kv[k]; });
+  ['upscale', 'perf', 'thumbs', 'version', 'homehook'].forEach(k => { if (kv[k] !== undefined) SETTINGS[k] = kv[k]; });
   if (kv.thumbs !== undefined) {
     THUMBS_OK = (parseInt(kv.thumbs) || 0) > 0;
     try { localStorage.setItem('braun.thumbs', THUMBS_OK ? '1' : '0'); } catch (_) {}
@@ -951,6 +978,7 @@ async function loadSettings() {
 async function toggleSetting(name) {
   if (name === 'lite') { setLite(!isLite()); paintSettings(); toast(isLite() ? 'Reduce motion on' : 'Reduce motion off'); return; }
   if (!ONLINE) { toast('Chew Box is offline'); return; }
+  try { applyStatus(parseKV(await boxcmd('status', { timeout: 5000 }))); } catch (_) {}
   const cur = SETTINGS[name];
   if (cur === 'n/a') { toast(name === 'perf' ? 'This box has no CPU speed control' : 'Not available on this box'); return; }
   if (cur !== 'on' && cur !== 'off') { toast('Settings helper not installed yet'); return; }
@@ -969,6 +997,7 @@ function renderAbout() {
     ['Chew Box UI', UI_VERSION],
     ['Box', ONLINE ? ('online' + (BOX_VERSION ? ' · API ' + BOX_VERSION : '')) : 'offline (preview)'],
     ['Settings helper', SETTINGS.version || 'not installed'],
+    ...(SETTINGS.homehook === 'no' ? [['Home button', 'hook missing on the box: Home would close this screen']] : []),
     ['Library', (LIBRARY_CACHE ? LIBRARY_CACHE.length : 0) + ' titles · ' + LIB_SOURCE],
     ['Poster thumbnails', (parseInt(SETTINGS.thumbs) || 0) + ' ready'],
   ];
@@ -1083,6 +1112,16 @@ function move(dir) {
   });
   if (best >= 0) { curIdx = best; paintFocus(); }
 }
+// A text field keeps the remote's keys to itself. OK or Down leaves it and
+// lands on the first result, so the D-pad is never stuck in there.
+function leaveField(e, input, firstSel) {
+  if (e.key !== 'Enter' && e.key !== 'ArrowDown') return;
+  e.preventDefault(); e.stopPropagation();
+  input.blur();
+  rebuildFocus();
+  const i = FOCUSABLES.indexOf(document.querySelector(firstSel));
+  if (i >= 0) { curIdx = i; paintFocus(); }
+}
 function activate() { const el = FOCUSABLES[curIdx]; if (el) doAction(el); }
 
 document.addEventListener('keydown', (e) => {
@@ -1105,6 +1144,8 @@ document.addEventListener('keydown', (e) => {
     case 'ArrowRight': navKey('right', e.repeat); e.preventDefault(); break;
     case 'ArrowUp':    navKey('up', e.repeat);    e.preventDefault(); break;
     case 'ArrowDown':  navKey('down', e.repeat);  e.preventDefault(); break;
+    case 'PageDown': for (let i = 0; i < 3; i++) move('down'); e.preventDefault(); break;
+    case 'PageUp':   for (let i = 0; i < 3; i++) move('up');   e.preventDefault(); break;
     case 'Enter': case ' ': activate(); e.preventDefault(); break;
     case '0': case '1': case '2': case '3': case '4': case '5': case '6': case '7': case '8': case '9':
       if (!document.getElementById('view-search').hidden && !OVERLAY_STACK.length) { typeKey(e.key); e.preventDefault(); }
@@ -1161,12 +1202,12 @@ async function boot() {
   if (rinput) {
     const runFilter = debounce(() => filterWall(rinput.value), 120);
     rinput.addEventListener('input', runFilter);
-    rinput.addEventListener('keydown', (e) => { if (e.key === 'Enter') rinput.blur(); });
+    rinput.addEventListener('keydown', (e) => leaveField(e, rinput, '#rwall [data-nav]'));
   }
   const epinput = document.getElementById('epinput');
   if (epinput) {
     epinput.addEventListener('input', () => filterEpisodes(epinput.value));
-    epinput.addEventListener('keydown', (e) => { if (e.key === 'Enter') epinput.blur(); });
+    epinput.addEventListener('keydown', (e) => leaveField(e, epinput, '#eplist [data-nav]'));
   }
 
   const hadSaved = loadLibraryFromStore();

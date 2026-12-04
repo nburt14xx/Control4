@@ -17,6 +17,8 @@ Custom experience for the Modulus M2 media server ("Chew Box"). See
     Control4 driver: upscaler on/off, performance mode on/off, poster
     thumbnails, one-call library export (with resume points from the box's
     bookmarks), and "start over" (clears an item's bookmark, then plays it).
+    Also `play <id>` (one item, no auto next episode), `front` (home screen
+    back on top) and a `homehook=` status line (is `mainmenu.sh` hooked).
     Every setting change is reversible.
   - `install.sh` — installs the UI and scripts (touches only `~/braun`,
     `~/bin` and the `/.t/htsrv/braun` link; keeps `~/braun.prev`).
@@ -27,7 +29,7 @@ Custom experience for the Modulus M2 media server ("Chew Box"). See
 - `test/ui/` — `mock.js` (fake box API) and `run.js` (Playwright: drives the UI
   with arrow keys / OK / Back like the remote).
 
-## What the UI does (1.2.0)
+## What the UI does (1.3.0)
 
 - **Home**: apps (arrange with the D-pad), Continue Watching with progress
   bars, in-progress titles first; OK resumes where you left off.

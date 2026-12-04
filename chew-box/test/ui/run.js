@@ -57,6 +57,14 @@ const CTL = '/home/mythtv/bin/chewbox-ctl.sh';
   ok(/S01E03/.test(await page.locator('#cw .card', { hasText: 'The Bear' }).textContent()), 'series card shows the episode to continue');
   ok(await page.locator('#apps .tile.foc').count() === 1, 'first app focused at start');
 
+  // ---- app tiles send names the box's launcher can find
+  await setMock({ clearlog: 1 });
+  await page.locator('#apps .tile[data-arg="Paramount"]').click(); await page.waitForTimeout(200);
+  await page.evaluate(() => hideOverlay());
+  await page.locator('#apps .tile[data-arg="Disney"]').click(); await page.waitForTimeout(200);
+  await page.evaluate(() => hideOverlay());
+  { const log = (await mock()).log; ok(log.includes('api://play.app:Paramount') && log.includes('api://play.app:Disney'), 'Paramount+ and Disney+ tiles launch by file-name stem'); }
+
   // ---- Recordings: details sheet with Continue / Start over
   await setMock({ clearlog: 1 });
   await gotoMenu('Recordings');
@@ -72,6 +80,13 @@ const CTL = '/home/mythtv/bin/chewbox-ctl.sh';
   ok((await mock()).log.some(c => /^\/home\/mythtv\/bin\/chewbox-ctl\.sh startover \d+$/.test(c)), 'Start over sent to the box');
   ok(await page.locator('#sheet').isHidden(), 'sheet closes on play');
   await page.evaluate(() => hideOverlay());
+
+  // the filter field never traps the remote: OK (or Down) leaves it for the posters
+  await navTo('[data-action="focussearch"]'); await key('Enter');
+  ok(await page.evaluate(() => document.activeElement.id === 'rinput'), 'OK on the filter opens the field');
+  await key('Enter');
+  ok(await page.evaluate(() => document.activeElement.tagName !== 'INPUT' && !!document.querySelector('#rwall .foc')), 'OK again leaves the field and lands on a poster');
+  await key('PageDown'); ok(await page.evaluate(() => !!document.querySelector('.foc')), 'Page Down keeps a focused item');
 
   // series sheet -> Continue S01E03 + Episodes
   await page.locator('#rwall .poster[data-arg="the bear"]').click();
@@ -115,17 +130,18 @@ const CTL = '/home/mythtv/bin/chewbox-ctl.sh';
   await setMock({ clearlog: 1 });
   await page.locator('#plplayall').click();
   await page.waitForTimeout(200);
-  ok((await mock()).log.includes('api://play.movies:100'), 'Play all starts item 1');
+  ok((await mock()).log.includes(CTL + ' play 100'), 'Play all starts item 1 on its own (no auto next episode)');
   await page.evaluate(() => hideOverlay());
   await setMock({ pb: 'Video Playback is active (MFE)' });
   await page.waitForTimeout(4500);
   await setMock({ pb: 'Video Playback is stopped (MFE)' });
   await page.waitForSelector('#upnext:not([hidden])', { timeout: 9000 });
   ok(/Up next in \d+ · The Bear · S01E02/.test(await page.locator('#untext').textContent()), 'Up next offers item 2');
+  ok((await mock()).log.includes(CTL + ' front'), 'home screen asks to come back in front when the video ends');
   await setMock({ clearlog: 1, pb: 'Playback is stopped' });
   await key('Enter');                                                        // Play now
   await page.waitForTimeout(200);
-  ok((await mock()).log.includes('api://play.movies:101'), 'Play now starts item 2');
+  ok((await mock()).log.includes(CTL + ' play 101'), 'Play now starts item 2');
   await page.evaluate(() => { hideOverlay(); stopPlaylist(true); });
 
   // ---- Search with the on-screen keyboard
@@ -157,6 +173,11 @@ const CTL = '/home/mythtv/bin/chewbox-ctl.sh';
   await key('Enter');
   await page.waitForFunction(() => document.getElementById('sw-upscale').textContent === 'On');
   ok((await mock()).upscale === 'on', 'upscaler toggles'); await key('Enter');
+
+  // ---- resume points refresh without a library change (Start over was used above)
+  ok(await page.evaluate(() => refreshLibrary(false)), 'library re-read after watching, though the title list is unchanged');
+  ok(await page.evaluate(() => ENTRY_BY_KEY.get('oppenheimer').resume === 0), 'Start over cleared the resume point on screen');
+  ok(!(await page.evaluate(() => refreshLibrary(false))), 'no second re-read within a minute');
 
   // ---- reload: playlists and library survive, home paints from saved data
   await setMock({ delay: 2500 });

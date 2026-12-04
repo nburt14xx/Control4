@@ -5,8 +5,8 @@
   <name>Chew Box</name>
   <model>Chew Box (Modulus M2)</model>
   <created>2026-12-04 12:00</created>
-  <modified>2026-12-04 14:03</modified>
-  <version>3</version>
+  <modified>2026-12-04 14:45</modified>
+  <version>4</version>
   <search_type>chewbox:media_player</search_type>
   <identify_text>Enter the Chew Box IP address in Properties</identify_text>
   <small image_source="c4z">icons/device_sm.png</small>
@@ -218,7 +218,6 @@
           <item>Web Browser</item>
           <item>MythTV Search</item>
           <item>MythTV Recordings</item>
-          <item>Previous Channel</item>
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
@@ -251,7 +250,6 @@
           <item>Web Browser</item>
           <item>MythTV Search</item>
           <item>MythTV Recordings</item>
-          <item>Previous Channel</item>
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
@@ -284,7 +282,6 @@
           <item>Web Browser</item>
           <item>MythTV Search</item>
           <item>MythTV Recordings</item>
-          <item>Previous Channel</item>
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
@@ -317,7 +314,6 @@
           <item>Web Browser</item>
           <item>MythTV Search</item>
           <item>MythTV Recordings</item>
-          <item>Previous Channel</item>
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
@@ -350,7 +346,6 @@
           <item>Web Browser</item>
           <item>MythTV Search</item>
           <item>MythTV Recordings</item>
-          <item>Previous Channel</item>
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
@@ -383,7 +378,6 @@
           <item>Web Browser</item>
           <item>MythTV Search</item>
           <item>MythTV Recordings</item>
-          <item>Previous Channel</item>
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
@@ -416,7 +410,6 @@
           <item>Web Browser</item>
           <item>MythTV Search</item>
           <item>MythTV Recordings</item>
-          <item>Previous Channel</item>
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
@@ -449,7 +442,6 @@
           <item>Web Browser</item>
           <item>MythTV Search</item>
           <item>MythTV Recordings</item>
-          <item>Previous Channel</item>
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
@@ -482,7 +474,6 @@
           <item>Web Browser</item>
           <item>MythTV Search</item>
           <item>MythTV Recordings</item>
-          <item>Previous Channel</item>
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
@@ -515,7 +506,6 @@
           <item>Web Browser</item>
           <item>MythTV Search</item>
           <item>MythTV Recordings</item>
-          <item>Previous Channel</item>
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
@@ -548,7 +538,6 @@
           <item>Web Browser</item>
           <item>MythTV Search</item>
           <item>MythTV Recordings</item>
-          <item>Previous Channel</item>
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
@@ -581,7 +570,6 @@
           <item>Web Browser</item>
           <item>MythTV Search</item>
           <item>MythTV Recordings</item>
-          <item>Previous Channel</item>
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
@@ -620,7 +608,6 @@
           <item>Web Browser</item>
           <item>MythTV Search</item>
           <item>MythTV Recordings</item>
-          <item>Previous Channel</item>
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
@@ -653,7 +640,6 @@
           <item>Web Browser</item>
           <item>MythTV Search</item>
           <item>MythTV Recordings</item>
-          <item>Previous Channel</item>
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
@@ -686,7 +672,6 @@
           <item>Web Browser</item>
           <item>MythTV Search</item>
           <item>MythTV Recordings</item>
-          <item>Previous Channel</item>
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
@@ -719,7 +704,6 @@
           <item>Web Browser</item>
           <item>MythTV Search</item>
           <item>MythTV Recordings</item>
-          <item>Previous Channel</item>
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
@@ -752,7 +736,6 @@
           <item>Web Browser</item>
           <item>MythTV Search</item>
           <item>MythTV Recordings</item>
-          <item>Previous Channel</item>
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
@@ -785,7 +768,6 @@
           <item>Web Browser</item>
           <item>MythTV Search</item>
           <item>MythTV Recordings</item>
-          <item>Previous Channel</item>
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
@@ -818,7 +800,6 @@
           <item>Web Browser</item>
           <item>MythTV Search</item>
           <item>MythTV Recordings</item>
-          <item>Previous Channel</item>
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
@@ -851,7 +832,6 @@
           <item>Web Browser</item>
           <item>MythTV Search</item>
           <item>MythTV Recordings</item>
-          <item>Previous Channel</item>
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
@@ -884,7 +864,6 @@
           <item>Web Browser</item>
           <item>MythTV Search</item>
           <item>MythTV Recordings</item>
-          <item>Previous Channel</item>
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
@@ -917,7 +896,6 @@
           <item>Web Browser</item>
           <item>MythTV Search</item>
           <item>MythTV Recordings</item>
-          <item>Previous Channel</item>
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
@@ -950,7 +928,6 @@
           <item>Web Browser</item>
           <item>MythTV Search</item>
           <item>MythTV Recordings</item>
-          <item>Previous Channel</item>
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
@@ -983,7 +960,6 @@
           <item>Web Browser</item>
           <item>MythTV Search</item>
           <item>MythTV Recordings</item>
-          <item>Previous Channel</item>
           <item>Favorites</item>
           <item>Delete</item>
           <item>Tab</item>
@@ -1041,7 +1017,6 @@
               <item>Web Browser</item>
               <item>MythTV Search</item>
               <item>MythTV Recordings</item>
-              <item>Previous Channel</item>
               <item>Favorites</item>
               <item>Delete</item>
               <item>Tab</item>

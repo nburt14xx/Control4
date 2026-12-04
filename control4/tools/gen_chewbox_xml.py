@@ -16,14 +16,14 @@ from xml.sax.saxutils import escape
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(os.path.dirname(HERE), "chewbox", "driver.xml")
 NAME = "chewbox"            # folder name == .c4z name == controller://driver/<NAME>/
-VERSION = 3   # integer Composer compares on "Update Driver": bump with every release (1.2.0 = 3)
+VERSION = 4   # integer Composer compares on "Update Driver": bump with every release (1.3.0 = 4)
 
 # Everything a configurable key can do. "No action" first.
 ACTIONS = [
     "No action", "Stream Record", "Time Save", "Home", "Back", "Menu", "OK",
     "Info", "Guide", "Subtitles", "Page Up", "Page Down", "Skip Ahead",
     "Skip Back", "Play/Pause", "Stop", "Exit App", "Web Browser",
-    "MythTV Search", "MythTV Recordings", "Previous Channel", "Favorites",
+    "MythTV Search", "MythTV Recordings", "Favorites",
     "Delete", "Tab", "Toggle Upscaler",
 ]
 

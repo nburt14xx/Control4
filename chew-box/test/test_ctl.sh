@@ -23,6 +23,7 @@ case "$q" in
   *"profileid="*)
     v=$(echo "$q" | sed -n "s/.*set data='\([a-z0-9]*\)'.*/\1/p"); id=${q##*profileid=}
     sed -i "s/^$id [a-z0-9]*$/$id $v/" "$db" ;;
+  "delete from filemarkup where type='2' and filename in (select"*) echo del >>"$FAKEDB/fm.log" ;;
   *bookmarkdb*) [ -e "$FAKEDB/nobm" ] || cat "$FAKEDB/vm" ;;
   *"select hash from videometadata where intid="*) echo "abc123hash" ;;
   *videometadata*) sed 's/\x1f[^\x1f]*$/\x1f/' "$FAKEDB/vm" ;;
@@ -85,7 +86,28 @@ out=$(bash "$CTL" startover 1280); sleep 0.3
 check "startover answer" "$out" "startover=1280"
 check "bookmark cleared" "$(cat "$T/bm.log")" "-c abc123hash"
 check "played" "$(cat "$T/play.log")" "-i 1280"
+check "MythTV's own resume marks removed too" "$(wc -l <"$T/fm.log" | tr -d ' ')" 2
 bash "$CTL" startover "12; reboot" >/dev/null 2>&1; check "startover refuses junk" "$?" 2
+
+# ---- play one item without the box's auto-next-episode
+: >"$T/play.log"
+out=$(bash "$CTL" play 77); sleep 0.3
+check "play answer" "$out" "play=77"
+check "play uses -noautonext" "$(cat "$T/play.log")" "-i 77 -noautonext"
+bash "$CTL" play "7 -k" >/dev/null 2>&1; check "play refuses junk" "$?" 2
+
+# ---- front: raises the home screen window
+printf '#!/bin/bash\necho "$@" >>"$FAKEDB/wm.log"\n' >"$T/bin/wmctrl"; chmod +x "$T/bin/wmctrl"
+out=$(bash "$CTL" front);            check "front answer" "$out" "front=ok"
+check "front raises Modulus" "$(cat "$T/wm.log")" "-a Modulus"
+
+# ---- home hook check
+export CHEWBOX_MAINMENU="$T/mainmenu.sh"
+out=$(bash "$CTL" status);           check "no mainmenu" "$(kv "$out" homehook)" n/a
+echo 'chrome -k' >"$T/mainmenu.sh"
+out=$(bash "$CTL" status);           check "stock mainmenu" "$(kv "$out" homehook)" no
+echo '# braun hook' >>"$T/mainmenu.sh"
+out=$(bash "$CTL" status);           check "hooked mainmenu" "$(kv "$out" homehook)" yes
 
 # ---- thumbnails (only if ffmpeg exists here)
 if command -v ffmpeg >/dev/null 2>&1; then
