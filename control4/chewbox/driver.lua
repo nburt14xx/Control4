@@ -21,7 +21,7 @@
   its property, or ACTIONS["Stream Record"] here.
 ]]
 
-DRIVER_VERSION = "1.4.1"
+DRIVER_VERSION = "1.4.2"
 
 local PROXY_BINDING = 5002
 local NET_BINDING = 6001
@@ -45,6 +45,7 @@ local KEY_GAP_MS = 500
 local MOUSE_REPEAT_MS = 120       -- a held arrow moves the pointer this often
 local MOUSE_STREAK_MS = 300       -- plain arrow presses this close together count as one held key
 local MOUSE_SHOWN_MS = 700        -- the box shows the pointer this long after a move (it hides it after 1 s)
+local MOUSE_GLIDE_DELAY_MS = 300  -- a held arrow glides (helper 1.4.1 and later) once held this long
 
 CB = CB or {}   -- driver internals, global so the test harness can reach them
 
@@ -92,9 +93,11 @@ local FIXED = set({
 -- It lives in our own folder: /home/mythtv/bin is the box's /opt/System/bin.
 local CTL_PATH = "/home/mythtv/chewbox/bin/chewbox-ctl.sh"
 local CTL = set({ "ctl:status", "ctl:upscale on", "ctl:upscale off", "ctl:upscale toggle", "ctl:front", "ctl:rec",
-  "ctl:mythtv", "ctl:stop" })
+  "ctl:mythtv", "ctl:stop", "ctl:glide up", "ctl:glide down", "ctl:glide left", "ctl:glide right",
+  "ctl:glide stop" })
 -- helper commands whose answer is not the status list
-local CTL_NO_STATUS = set({ "ctl:front", "ctl:mythtv", "ctl:stop" })
+local CTL_NO_STATUS = set({ "ctl:front", "ctl:mythtv", "ctl:stop", "ctl:glide up", "ctl:glide down",
+  "ctl:glide left", "ctl:glide right", "ctl:glide stop" })
 
 -- The box's pointer (Mouse Mode): mouse.<direction> moves it 10 px, with
 -- 2x/4x/8x 20/40/80 px; mouse.click clicks the left button where it is;
@@ -232,6 +235,7 @@ local S = {
   apps = {},
   appsFallback = false, -- apps is the standard list: the box listed none
   mouse = false,        -- Mouse Mode: the arrows move the box's pointer, OK clicks
+  ctlVersion = nil,     -- the helper's "version=" ("1.4.1"); nil until it answers
 }
 CB.S = S
 
@@ -565,6 +569,8 @@ end
 
 -- chewbox-ctl.sh answers with key=value lines, e.g. "upscale=on".
 function CB.ApplyCtl(body)
+  local ver = (body or ""):match("version=(%d+%.%d+%.%d+)")
+  if ver then S.ctlVersion = ver end
   local up = (body or ""):match("upscale=(%S+)")
   local shown
   if up == "on" then shown = "On"
@@ -870,8 +876,14 @@ function CB.Play() return sendTransport("key.play", "playing") end
 function CB.Pause() return sendTransport("key.pause", "paused") end
 
 local function stopHold()
-  if hold then hold.timer = stopTimer(hold.timer) end
+  local h = hold
   hold = nil
+  if not h then return end
+  h.timer = stopTimer(h.timer)
+  if h.glide then
+    CB.Send("ctl:glide stop")
+    if CB.MouseMoved then CB.MouseMoved() end
+  end
 end
 
 -- Some navigators send both START_UP and a plain UP for one tap. Whichever
@@ -927,11 +939,28 @@ local MOUSE_END = set({ "CANCEL", "BACK", "EXIT" })
 local MOUSE_CENTER = "mouse.setxy?960,540"
 
 local mouseShown, mouseShownTimer = false, nil
-local function mouseSend(req)
-  CB.Send(req)
+local function mouseMoved()
   mouseShown = true
   mouseShownTimer = stopTimer(mouseShownTimer)
   mouseShownTimer = startTimer(MOUSE_SHOWN_MS, function() mouseShown = false end)
+end
+CB.MouseMoved = mouseMoved
+local function mouseSend(req)
+  CB.Send(req)
+  mouseMoved()
+end
+
+-- A held arrow glides: the helper (1.4.1 and later) moves the pointer a few
+-- pixels about 60 times a second, faster the longer it is held, until the
+-- arrow is let go ("ctl:glide stop"). Older helpers don't know "glide": the
+-- pointer then steps (the box's mouse.<direction>4x / 8x, one request at a time).
+function CB.CanGlide()
+  local a, b, c = tostring(S.ctlVersion or ""):match("^(%d+)%.(%d+)%.(%d+)$")
+  if not a then return false end
+  a, b, c = tonumber(a), tonumber(b), tonumber(c)
+  if a ~= 1 then return a > 1 end
+  if b ~= 4 then return b > 4 end
+  return c >= 1
 end
 
 -- A run of plain presses close together (a remote that repeats a held key
@@ -961,6 +990,17 @@ local function startMouseHold(cmd)
   noteTap("start", cmd)
   local h = { cmd = cmd, elapsed = 0, n = 0 }
   hold = h
+  if CB.CanGlide() then
+    h.timer = startTimer(MOUSE_GLIDE_DELAY_MS, function()
+      if hold ~= h then return end
+      h.glide = true
+      CB.Send("ctl:glide " .. MOUSE_DIR[cmd])
+      mouseMoved()
+      -- a lost STOP_x: the helper's glide ends by itself after 6 s, and this lets go
+      h.timer = startTimer(HOLD_MAX_MS, function() if hold == h then stopHold() end end)
+    end)
+    return
+  end
   h.timer = startTimer(HOLD_FIRST_DELAY_MS, function()
     if hold ~= h then return end
     h.timer = startTimer(MOUSE_REPEAT_MS, function()

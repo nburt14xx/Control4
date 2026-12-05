@@ -13,11 +13,17 @@ check() { if [ "$2" = "$3" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo
 mkdir -p "$T/bin"
 cat >"$T/bin/Mysql" <<'EOF'
 #!/bin/bash
-db="$FAKEDB/db"; [ "$1" = "-N" ] && shift; q="$1"
+db="$FAKEDB/db"; force=n
+while :; do case "$1" in -f) force=y; shift ;; -N) shift ;; *) break ;; esac; done
+q="$1"
 echo "$q" >>"$FAKEDB/sql.log"
+# the helper must skip the wrapper's endless wait (-f); a hung database is simulated too
+[ "$force" = y ] || echo "$q" >>"$FAKEDB/nof.log"
+[ -e "$FAKEDB/dbhang" ] && exec sleep 30
 # the real wrapper rewrites its table shortcut " v " to " videometadata ": such SQL would break
 case "$q" in *" v "*) echo "alias v" >>"$FAKEDB/badsql.log"; exit 1 ;; esac
 case "$q" in
+  *"information_schema.processlist where command='Killed'"*) cat "$FAKEDB/killed" 2>/dev/null || echo 0 ;;
   *"count(*)"*"data<>'bicubic'"*) awk '$2!="bicubic"' "$db" | wc -l ;;
   *"count(*)"*) wc -l <"$db" ;;
   "select profileid, data"*) tr ' ' '\t' <"$db" ;;
@@ -37,6 +43,8 @@ EOF
 chmod +x "$T/bin/Mysql"
 export PATH="$T/bin:$PATH" FAKEDB="$T" CHEWBOX_STATE="$T/state" CHEWBOX_SYSCPU="$T/cpu" \
        CHEWBOX_THUMBS="$T/thumbs" CHEWBOX_ARTDIR="$T/art"
+# the watch that every play starts (player-front) ends quickly here
+export CHEWBOX_PF_TRIES=4 CHEWBOX_PF_SECS=0.05
 printf '1 bilinear\n2 bilinear\n3 bicubic\n' >"$T/db"
 for c in 0 1; do mkdir -p "$T/cpu/cpu$c/cpufreq"; echo schedutil >"$T/cpu/cpu$c/cpufreq/scaling_governor"; done
 echo "performance schedutil powersave" >"$T/cpu/cpu0/cpufreq/scaling_available_governors"
@@ -148,13 +156,162 @@ check "nothing played, no bookmark touched" "$(cat "$T/play.log" "$T/fm.log")" "
 rm -f "$T/recording"
 
 # ---- front: raises the home screen window
-printf '#!/bin/bash\n[ "$1" = -l ] && { cat "$FAKEDB/wmlist" 2>/dev/null; exit 0; }\necho "$@" >>"$FAKEDB/wm.log"\n' >"$T/bin/wmctrl"; chmod +x "$T/bin/wmctrl"
-printf '#!/bin/bash\ncat "$FAKEDB/active" 2>/dev/null\n' >"$T/bin/xdotool"; chmod +x "$T/bin/xdotool"
+cat >"$T/bin/wmctrl" <<'EOF2'
+#!/bin/bash
+[ "$1" = -l ] && { cat "$FAKEDB/wmlist" 2>/dev/null; exit 0; }
+[ "$1" = -lp ] && { cat "$FAKEDB/wmlistp" 2>/dev/null; exit 0; }
+echo "$@" >>"$FAKEDB/wm.log"
+EOF2
+chmod +x "$T/bin/wmctrl"
+# getactivewindow alone: the window's number ($T/activeid); with getwindowname: its name ($T/active)
+cat >"$T/bin/xdotool" <<'EOF2'
+#!/bin/bash
+case "$*" in
+  getactivewindow) cat "$FAKEDB/activeid" 2>/dev/null ;;
+  "getactivewindow getwindowname") cat "$FAKEDB/active" 2>/dev/null ;;
+  *) echo "$*" >>"$FAKEDB/xdo.log" ;;
+esac
+EOF2
+chmod +x "$T/bin/xdotool"
 out=$(bash "$CTL" front);            check "front answer" "$out" "front=ok"
 check "front raises exactly Modulus" "$(cat "$T/wm.log")" "-F -a Modulus"
 : >"$T/wm.log"
 out=$(bash "$CTL" mythtv);           check "mythtv answer" "$out" "mythtv=ok"
 check "mythtv raises MythTV" "$(cat "$T/wm.log")" "-F -a MythTV Frontend"
+
+# ---- a library video in its own window (mythavtest, Mpv) is brought in front of the home screen
+MAV=0x04200007
+cat >"$T/ps" <<'EOF2'
+ 4242 /usr/bin/mythavtest --geometry 1920x1080+0+0 /home/mythtv/storage/Top/TV/Twin Peaks S01E01.mp4
+ 4300 /usr/bin/mpv --fs /opt/System/animations/please-wait.mp4
+EOF2
+printf '0x00c00003  0 4100 scooter Modulus\n%s  1 4242 scooter mythavtest\n0x04400002  1 4300 scooter please-wait.mp4 - mpv\n' "$MAV" >"$T/wmlistp"
+echo Modulus >"$T/active"; echo 12582915 >"$T/activeid"
+: >"$T/wm.log"
+out=$(bash "$CTL" front);            check "front over a playing video: left alone" "$out" "front=player"
+check "front over a playing video: nothing raised" "$(cat "$T/wm.log")" ""
+CHEWBOX_PF_TRIES=4 CHEWBOX_PF_SECS=0.05 CHEWBOX_PF_MAX=2 bash "$CTL" player-front
+check "player under the home screen: given the keyboard, at most PF_MAX times" "$(cat "$T/wm.log")" "-i -a $MAV
+-i -a $MAV"
+: >"$T/wm.log"; echo "MythTV Frontend" >"$T/active"
+CHEWBOX_PF_TRIES=1 CHEWBOX_PF_SECS=0.01 bash "$CTL" player-front
+check "player under MythTV's menu: given the keyboard" "$(cat "$T/wm.log")" "-i -a $MAV"
+: >"$T/wm.log"; echo "Possible issue detected with media" >"$T/active"
+CHEWBOX_PF_TRIES=3 CHEWBOX_PF_SECS=0.05 bash "$CTL" player-front
+check "a box dialog with the keyboard keeps it" "$(cat "$T/wm.log")" ""
+: >"$T/wm.log"; echo mythavtest >"$T/active"; echo $((MAV)) >"$T/activeid"
+s0=$(date +%s)
+CHEWBOX_PF_TRIES=400 CHEWBOX_PF_SECS=0.05 CHEWBOX_PF_HOLD=3 bash "$CTL" player-front
+s1=$(date +%s)
+check "player already has the keyboard: left alone" "$(cat "$T/wm.log")" ""
+[ $((s1 - s0)) -le 3 ]; check "player already has the keyboard: the watch ends ($((s1 - s0)) s)" "$?" 0
+# a window that names no process is found by its title, as the box itself does
+printf '0x00c00003  0 4100 scooter Modulus\n0x04200009  1 0 N/A mythavtest\n' >"$T/wmlistp"
+: >"$T/wm.log"; echo Modulus >"$T/active"; echo 1 >"$T/activeid"
+CHEWBOX_PF_TRIES=1 CHEWBOX_PF_SECS=0.01 bash "$CTL" player-front
+check "player found by its title" "$(cat "$T/wm.log")" "-i -a 0x04200009"
+# the box's animations play in Mpv too: not a player
+cat >"$T/ps" <<'EOF2'
+ 4300 /usr/bin/mpv --fs /opt/System/animations/please-wait.mp4
+EOF2
+printf '0x00c00003  0 4100 scooter Modulus\n0x04400002  1 4300 scooter please-wait.mp4 - mpv\n' >"$T/wmlistp"
+: >"$T/wm.log"
+CHEWBOX_PF_TRIES=2 CHEWBOX_PF_SECS=0.01 bash "$CTL" player-front
+check "an animation is not a player" "$(cat "$T/wm.log")" ""
+out=$(bash "$CTL" front);            check "front with only an animation" "$out" "front=ok"
+# a video in Mpv is one
+cat >"$T/ps" <<'EOF2'
+ 4400 /usr/bin/mpv --fs --title=mpv /home/mythtv/storage/Stream Recordings/Show.mkv
+EOF2
+printf '0x00c00003  0 4100 scooter Modulus\n0x04600002  1 4400 scooter mpv\n' >"$T/wmlistp"
+: >"$T/wm.log"
+CHEWBOX_PF_TRIES=1 CHEWBOX_PF_SECS=0.01 bash "$CTL" player-front
+check "a video in Mpv is brought in front" "$(cat "$T/wm.log")" "-i -a 0x04600002"
+# the watch ends when the video does
+cat >"$T/ps" <<'EOF2'
+ 4242 /usr/bin/mythavtest /x.mp4
+EOF2
+printf '%s  1 4242 scooter mythavtest\n' "$MAV" >"$T/wmlistp"
+echo "Some dialog" >"$T/active"
+s0=$(date +%s)
+CHEWBOX_PF_TRIES=400 CHEWBOX_PF_SECS=0.05 bash "$CTL" player-front & pf=$!
+sleep 0.4; rm -f "$T/ps" "$T/wmlistp"; wait $pf; s1=$(date +%s)
+[ $((s1 - s0)) -le 3 ]; check "the watch ends with the video ($((s1 - s0)) s)" "$?" 0
+# one watch at a time: a second play restarts the running one's count
+cat >"$T/ps" <<'EOF2'
+ 4242 /usr/bin/mythavtest /x.mp4
+EOF2
+printf '%s  1 4242 scooter mythavtest\n' "$MAV" >"$T/wmlistp"
+CHEWBOX_PF_TRIES=10 CHEWBOX_PF_SECS=0.05 bash "$CTL" player-front & pf=$!
+sleep 0.1
+s0=$(date +%s%N); bash "$CTL" player-front; s1=$(date +%s%N)
+[ $(( (s1 - s0) / 1000000 )) -le 300 ]; check "a second watch leaves at once" "$?" 0
+wait $pf
+rm -f "$T/state/playerfront.again"
+# open / play / startover start the watch
+echo Modulus >"$T/active"; echo 1 >"$T/activeid"; : >"$T/wm.log"
+out=$(CHEWBOX_PF_TRIES=6 CHEWBOX_PF_SECS=0.05 bash "$CTL" open 79); sleep 0.8
+check "open answer (watch started)" "$out" "open=79"
+check "open: the video's window brought in front" "$(sort -u "$T/wm.log")" "-i -a $MAV"
+: >"$T/wm.log"
+out=$(CHEWBOX_PF_TRIES=6 CHEWBOX_PF_SECS=0.05 bash "$CTL" play 79); sleep 0.8
+check "play: the video's window brought in front" "$(sort -u "$T/wm.log")" "-i -a $MAV"
+# the keep-alive loop: the home screen over a player's window gives it back, once per window
+: >"$T/wm.log"
+CHEWBOX_WATCH_SECS=0.1 timeout 1 bash "$CTL" watch
+check "watch: the player brought back once" "$(grep -c -- "-i -a $MAV" "$T/wm.log")" 1
+rm -f "$T/ps" "$T/wmlistp" "$T/active" "$T/activeid"; : >"$T/wm.log"
+
+# ---- Mouse Mode glide: one xdotool moving the pointer in small steps, ended by "glide stop"
+# (this fake xdotool keeps running, as the real one does through its steps)
+cat >"$T/bin/xdotool" <<'EOF2'
+#!/bin/bash
+case "$*" in
+  getactivewindow) cat "$FAKEDB/activeid" 2>/dev/null ;;
+  "getactivewindow getwindowname") cat "$FAKEDB/active" 2>/dev/null ;;
+  mousemove_relative*) echo "$*" >"$FAKEDB/glide.args"; for i in $(seq 1 300); do sleep 0.1; done ;;
+  *) echo "$*" >>"$FAKEDB/xdo.log" ;;
+esac
+EOF2
+chmod +x "$T/bin/xdotool"
+gpid() { cat "$T/state/glide.pid" 2>/dev/null; }
+# running, not just a finished process its parent has not collected yet (no init reaps here)
+alive() { [ -r "/proc/$1/stat" ] && ! awk '{ exit ($3 == "Z") ? 0 : 1 }' "/proc/$1/stat" 2>/dev/null; }
+s0=$(date +%s%N); out=$(bash "$CTL" glide right); s1=$(date +%s%N)
+check "glide answer" "$out" "glide=right"
+[ $(( (s1 - s0) / 1000000 )) -le 1000 ]; check "glide answers at once (the moving goes on in the background)" "$?" 0
+sleep 0.3
+p1=$(gpid); alive "$p1"; check "glide: xdotool running" "$?" 0
+a=$(cat "$T/glide.args")
+check "glide: 375 steps" "$(grep -o 'mousemove_relative' <<<"$a" | wc -l)" 375
+check "glide: slow first (3 px, 16 ms)" "${a:0:38}" "mousemove_relative -- 3 0 sleep 0.016 "
+check "glide: up to 22 px a step" "$(grep -o -- '-- [0-9-]* [0-9-]*' <<<"$a" | sort -u | tail -1)" "-- 9 0"
+check "glide: fastest step" "$(grep -o -- '-- [0-9-]* 0' <<<"$a" | awk '{print $2}' | sort -n | tail -1)" 22
+check "glide: speeds up in between (step 69 is 21 px)" "$(grep -o -- '-- [0-9-]* 0' <<<"$a" | sed -n 70p)" "-- 21 0"
+out=$(bash "$CTL" glide up); sleep 0.3
+check "glide up answer" "$out" "glide=up"
+alive "$p1"; check "a new glide ends the one before" "$?" 1
+check "glide up moves up" "$(grep -o -- '-- [0-9-]* [0-9-]*' "$T/glide.args" | sort -u | head -1 | awk '{print $2}')" 0
+check "glide up: negative y" "$(grep -o -- '-- 0 -22' "$T/glide.args" | head -1)" "-- 0 -22"
+p2=$(gpid)
+out=$(bash "$CTL" glide stop); sleep 0.3
+check "glide stop answer" "$out" "glide=stop"
+alive "$p2"; check "glide stop ends it" "$?" 1
+check "glide stop: no number left behind" "$(gpid)" ""
+check "glide stop with nothing gliding" "$(bash "$CTL" glide stop)" "glide=stop"
+# the saved number now belongs to another program: left alone
+sleep 30 & other=$!
+echo "$other" >"$T/state/glide.pid"
+bash "$CTL" glide stop >/dev/null
+alive "$other"; check "glide stop leaves another program alone" "$?" 0
+kill "$other" 2>/dev/null; wait "$other" 2>/dev/null
+out=$(bash "$CTL" glide sideways); rc=$?
+check "glide refuses a bad direction" "$out/$rc" "glide=bad-direction/2"
+check "glide with no direction" "$(bash "$CTL" glide)" "glide=bad-direction"
+CHEWBOX_GLIDE_FRAMES=3 bash "$CTL" glide left >/dev/null; sleep 0.3
+check "glide frames can be set" "$(cat "$T/glide.args")" "mousemove_relative -- -3 0 sleep 0.016 mousemove_relative -- -3 0 sleep 0.016 mousemove_relative -- -3 0 sleep 0.016"
+bash "$CTL" glide stop >/dev/null
+printf '#!/bin/bash\ncase "$*" in getactivewindow) cat "$FAKEDB/activeid" 2>/dev/null ;; "getactivewindow getwindowname") cat "$FAKEDB/active" 2>/dev/null ;; *) echo "$*" >>"$FAKEDB/xdo.log" ;; esac\n' >"$T/bin/xdotool"
 
 # ---- stream recordings from the process list
 cat >"$T/ps" <<'EOF2'
@@ -351,6 +508,32 @@ if command -v ffmpeg >/dev/null 2>&1; then
 else
   echo "(ffmpeg not installed: thumbnail test skipped)"
 fi
+
+# ---- the database: every question skips the wrapper's wait, and a hung database can't hang the helper
+check "every SQL call uses -f" "$(cat "$T/nof.log" 2>/dev/null | head -3)" ""
+cp "$T/db" "$T/db.keep"; touch "$T/dbhang"
+s0=$(date +%s); out=$(CHEWBOX_DB_SECS=1 bash "$CTL" status); s1=$(date +%s)
+check "status with a hung database: upscale" "$(kv "$out" upscale)" n/a
+check "status with a hung database: still answers" "$(kv "$out" version)" "$(sed -n 's/^VERSION=//p' "$CTL")"
+[ $((s1 - s0)) -le 12 ]; check "status with a hung database: within 12 s ($((s1 - s0)) s)" "$?" 0
+s0=$(date +%s); out=$(CHEWBOX_DB_SECS=1 CHEWBOX_LIB_DB_SECS=1 bash "$CTL" library); s1=$(date +%s)
+check "library with a hung database: empty list" "$out" '{"items":[],"full":true}'
+[ $((s1 - s0)) -le 9 ]; check "library with a hung database: within the home screen's 12 s ($((s1 - s0)) s)" "$?" 0
+rm -f "$T/dbhang"; cp "$T/db.keep" "$T/db"
+
+# ---- health: load, waiting database calls, stuck connections, screen mode
+printf '#!/bin/bash\nprintf "Screen 0: x\\nHDMI-1 connected\\n   1920x1080     60.00*+  50.00    24.00\\n"\n' >"$T/bin/xrandr"; chmod +x "$T/bin/xrandr"
+out=$(bash "$CTL" health)
+check "health load" "$(kv "$out" load | grep -c '^[0-9.]*$')" 1
+check "health dbwaiting" "$(kv "$out" dbwaiting | grep -c '^[0-9]*$')" 1
+check "health dbkilled" "$(kv "$out" dbkilled)" 0
+check "health screen" "$(kv "$out" screen)" "1920x1080@60.00"
+echo 2 >"$T/killed"
+out=$(bash "$CTL" health);  check "health sees stuck connections" "$(kv "$out" dbkilled)" 2
+rm -f "$T/killed"; touch "$T/dbhang"
+out=$(bash "$CTL" health);  check "health with a hung database" "$(kv "$out" dbkilled)" "?"
+rm -f "$T/dbhang"; rm -f "$T/bin/xrandr"
+out=$(bash "$CTL" health);  check "health without X" "$(kv "$out" screen)" "?"
 
 # ---- bad arguments are refused
 bash "$CTL" upscale sideways >/dev/null 2>&1; check "bad arg exit" "$?" 2

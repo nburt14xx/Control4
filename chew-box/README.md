@@ -3,7 +3,7 @@
 Custom experience for the Modulus M2 media server ("Chew Box"). See
 [`../docs/CHEW-BOX-ROADMAP.md`](../docs/CHEW-BOX-ROADMAP.md) for the plan and
 [`../docs/CHEW-BOX-HOME-RUNBOOK.md`](../docs/CHEW-BOX-HOME-RUNBOOK.md) for the
-at-home steps. Version 1.4.0.
+at-home steps. Version 1.4.1.
 
 ## Layout
 
@@ -69,7 +69,7 @@ node chew-box/test/ui/run.js                                   # needs Playwrigh
 
 CI runs the script tests, the driver tests and the UI tests.
 
-## What the helper does (`chewbox-ctl.sh` 1.4.0)
+## What the helper does (`chewbox-ctl.sh` 1.4.1)
 
 It lives in `/home/mythtv/chewbox/bin`, our own folder. (`~/bin` on the box
 is a link to the box's `/opt/System/bin`, which belongs to the box's
@@ -87,12 +87,36 @@ be switched back with the same command.
 | `startover <id>` | Forgets the item's saved position, then plays it. For an item that matches a MythTV TV recording, only that recording's bookmark is removed; its cut list and commercial marks stay. |
 | `play <id>` | Plays one item alone (no auto-play of the next episode). Used by playlists. |
 | `open <id>` | Plays an item the box's usual way (a series episode rolls on to the next one). |
-| `front` | Brings the Chew Box home screen in front of the MythTV menu. |
+| `front` | Brings the Chew Box home screen in front of the MythTV menu. While a library video plays in a window of its own (below) it answers `front=player` and raises nothing. |
 | `mythtv` | Brings MythTV's own window to the front (for MythTV screens opened from Control4). |
 | `rec` | Stream recordings running now, read from the process list: `recording=<App>:<n>,...` plus one `rec=` line each (app, seconds running, length, file name). Also `altplay=1` while a library video plays in the box's other player, Mpv (see `stop`), `appopen=1` while an app window is open (the box's status line calls an open app "stopped" once MythTV's music player has played), and `front=` for the window that has the keyboard: `app`, `mythtv`, `home`, `player` or `other` (empty without an answer from X). While a recording runs the box keeps MythTV in front and the app behind it, so remote keys belong to MythTV. |
 | `stop` | Ends a library video playing in the box's Mpv player with the box's own `movie-play -k`, then brings the home screen back in front once the box has finished (as after any other video); does nothing otherwise (`stop=alt` / `stop=none`). The box's Stop request only ends MythTV and its main player; Mpv plays .mkv files that have no index yet: a stream recording while it is being written or before the box has indexed it after its timer, or one that was cut off. The driver sends this with every Stop. |
 | `boot` | Re-applies saved settings, re-links `/braun`, clears a stale lock, builds thumbnails. The launcher runs it at login. |
 | `watch` | The keep-alive loop (below). Started by the launcher and the installer; only one copy runs. |
+| `health` | `load=`, `dbwaiting=` (the box's `Mysql` wrapper calls waiting), `dbkilled=` (database connections stuck in "Killed"), `screen=` (mode and rate). Safe to run while the box is overloaded: each check gives up after a few seconds (`?`). Healthy: a load of a few, `dbwaiting` 0-2, `dbkilled=0`, `screen=1920x1080@60.00` at the menus. |
+| `glide up\|down\|left\|right\|stop` | Mouse Mode (driver 1.4.2): while an arrow is held, one `xdotool` glides the pointer a few pixels every 16 ms, slowly at first, up to about 1,400 px a second; `stop` (the arrow let go) ends it at once. It ends by itself after 6 s. |
+| `player-front` | Started by `play`, `open` and `startover` (below); not for callers. |
+
+**Library videos in their own window.** The box plays a library video in
+MythTV's own player only when it is a TV recording (`.ts`) or an episode in the
+Series or Stream Recordings folders. Everything else (films, and shows kept
+elsewhere, such as Twin Peaks) plays in `mythavtest` or in Mpv, in a window of
+its own that the box shows but never gives the keyboard. The home screen is a
+full-screen window, and the window manager keeps the full-screen window that
+has the keyboard on top: the video played behind the home screen (sound, no
+picture) and the remote's keys went to the home screen. So for two minutes
+after `play`, `open` or `startover` the helper watches for the player's window
+and gives it the keyboard (`wmctrl -i -a`), which brings it in front; only from
+the home screen, MythTV's menu or the bare desktop, never from one of the box's
+dialogs, and at most 10 times. It stops once the player has kept the keyboard
+for 10 s or the video ends.
+
+**Database calls.** Every database question goes through the box's `Mysql`
+wrapper with `-f` and a time limit (5 s; the library list 9 s, then 3 s for
+the plain list). Without `-f` the wrapper waits, with no limit, until no other
+query runs; a connection stuck in "Killed" made that wait endless, and on the
+box in Dec 2026 every caller piled up behind it (a load of 388, the box's
+command server and the Control4 driver no longer answering) until a reboot.
 
 `play`, `open` and `startover` answer `<verb>=recording` and do nothing while a
 stream recording runs. The box's player closes the open app before it starts,
@@ -113,12 +137,15 @@ The keep-alive loop checks every 10 seconds:
   is older than a minute and no recorder runs. The box sets it when a stream
   recording starts, and a recording that ends on its timer leaves it behind.
   It would stop library movies switching to 4K or to the film's frame rate;
+- a library video playing in a window of its own with the home screen over it
+  (a play the helper didn't start, such as the driver's): the video gets the
+  keyboard back, once per window, so a home screen brought up on purpose stays;
 - every 2 minutes: a saved upscaler "on" is put back after the box reset it;
 - every 10 minutes: if the Home hook was added with `apply-braun-hook.sh` and a
   box update brought back a stock `mainmenu.sh`, the hook is added again; the
   same for the app highlight (`apply-appnav.sh`, the box's `modbrowser`).
 
-## What the UI does (1.4.0)
+## What the UI does (1.4.1)
 
 - **Home**: apps (arrange with the D-pad), Continue Watching with progress
   bars, in-progress titles first; OK resumes where you left off.

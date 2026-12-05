@@ -251,6 +251,15 @@ with an empty body (seen). In order (code, `movie-play`):
      `autonextep=y`: a **season run** (below).
    - Movies and other files: the `mythavtest` wrapper (`forceexternal=y`), status `(MAV)`. Seen:
      `mythavtest -pt --geometry 1920x1080+0+0 "<path>"`, plus a spoken title and a cover-art splash.
+     This includes **shows kept outside the Series and Stream Recordings folders** (Twin Peaks).
+     The player's window starts hidden; once frames play the wrapper unhides it (`wmctrl -r mythavtest -b
+     remove,below,add,above`, then clears both) but **never gives it the keyboard**. Over the stock MythTV menu that
+     is enough. Over our home screen (a full-screen Chrome that has the keyboard) it was not: seen Dec 2026 with
+     Twin Peaks, the sound played with the home screen still in front and the remote's keys going to it, while
+     Close Enough (Series folder, MythTV's player, which movie-play brings in front with `winctl a Frontend`)
+     worked. The 1.4.1 helper gives the player's window the keyboard after every play it starts (README,
+     "Library videos in their own window"); the cause is inferred from the code (the box's check of the window
+     list and the keyboard while it happens: **box**).
    - An MKV with no index ("Non-indexed MKV file") plays in `Mpv` (status `(Mpv)`): a stream recording still being
      written, one the box has not finished indexing after its timer ended, or one that was cut off (a MythTV
      restart, a closed window). Seen on the box: a recording that ended on its timer was indexed within 5 minutes
@@ -443,11 +452,46 @@ What 1.4.0 does about all this (ours):
 - The `Mysql` wrapper: rewrites ` v ` to ` videometadata ` (never use `v` as an alias), **waits while any other
   query runs** (no limit; `-f` skips the wait, `-to <s>` caps the client), and can restart MariaDB after a
   temp-table error. `manage-db.sh` can roll the whole database back to a snapshot.
+- **Seen Dec 2026: the wait never ends when a connection is stuck.** Two MythTV connections sat in command `Killed`
+  (they never went away). Every `Mysql` call then waited forever: thousands of waiting processes, a load of 388,
+  `sudo`, `ps` and `pgrep` hanging, all 20 threads of the :6555 server busy (the Control4 driver showed the box
+  offline), MythTV's frontend not started. Only a reboot (`sudo reboot`; `systemctl reboot` asks for root's
+  password) cleared it. What leaves a connection in `Killed` is unknown. Since 1.4.1 the helper calls the wrapper
+  with `-f` and a time limit, so it never joins such a pile-up, and `chewbox-ctl.sh health` shows one
+  (`dbwaiting=`, `dbkilled=`).
 
 ## 10. Display and audio
 
 - Desktop 1920x1080 @ 60 Hz, 10-bit colour.
-- **This M2 switches library movies to 4K itself** (`switch4k=y`): every library movie, not only UHD ones, plays at
+- **The video chain (Dec 2026):** the box's HDMI goes into one of the four inputs of a Just Add Power Ultra (3G)
+  **747POE** rack encoder ("four 707POE encoders in one"), over the network to a Just Add Power receiver at the TV.
+  From its spec sheet (Jan-26): maximum input 4096x2160 60 fps 4:2:0 8-bit, 4K 30 fps 4:4:4 8-bit or 4:2:0 12-bit,
+  2560x1440 60, 1920x1080 120, 1920x1080 60 4:4:4 12-bit; **maximum output 4096x2160 30 fps 4:4:4 8-bit**; HDCP 2.2;
+  SDR, HDR10, HLG; all audio formats; EDID Default, Built-in, Custom or Captured; "visually lossless" compression,
+  50-300 Mbps on average. The 3G planning guide: 3G receivers have a scaler ("Watch 1080p sources in 4K with
+  built-in scaler on 3G Receivers"); the 1080p-only 2GΩ/3G receivers "cannot scale 4K sources to 1080p". So
+  **4K stops at 30 frames a second here, and 1080p60 is the chain's best smooth mode.**
+- The EDID the box sees is the encoder's own: "3G Ultra TX" (maker `JUS`; Xfce calls it "Arcus Technology Ltd"),
+  preferred **3840x2160 @ 30** (297 MHz), 24-75 Hz, at most 300 MHz, no deep colour; 1080p at 60, 50, 59.94, 24 and
+  23.98, 2160p at 24, 25 and 30. With no deep colour in the EDID, the 10-bit desktop goes out as 8-bit.
+- **Rate changes pass:** tested Dec 2026 on the right input, 23.98 Hz showed normally and 59.94 Hz after a few
+  seconds of black while the chain re-synced. (An evening's "no picture" that looked like a rate or HDCP problem
+  was the box plugged into the wrong Just Add Power input.)
+- `xinitcmds.sh` (X start-up) turns HDMI `Content Protection` on, `HDCP Type1`, every time X starts; the encoder is
+  HDCP 2.2, so that is fine. Its 60 Hz check (line 42) is flawed: every rate is on one line of `xrandr`.
+- **At boot and when the encoder's link comes back (hotplug), `xres` restores the mode from `~/.xresrc`** (seen: it
+  set 24 Hz at 22:05:55 and 22:17:52 while `~/.xresrc` said `fps=24.00`, left there by `stickyfps`). `xres` picks the
+  nearest rate on offer (30 at 1080p becomes 24.00) and writes its last command to `/tmp/.xrandr`. `xres -lock off`
+  has a bug (it goes on to restore a mode); remove `/tmp/.xrandrlock.0` instead.
+- **Settings for this chain (Dec 2026 plan; box settings tool `settings -set`, copy saved first):**
+  `fixedresfps` off (library videos play at their own rate: 23.98 for film), `stickyfps=n` (menus and the home
+  screen go back to 60 Hz after every video, and 24 Hz is no longer saved as the start-up rate), `switch4k=n` (no
+  upscaling of every video to 4K: 4K caps at 30 fps, so 60 fps TV would lose half its frames; the receiver or TV
+  scales), `mpswitch4k=y` (real 4K films, 24 fps, stay 4K), `stswitch4k=n`, `mfegui4k=n`, `~/.xresrc fps=60.00`.
+  Streaming apps ask for their own rate when they open (`xres $appfps`, modbrowser:2797): 60, or 23.98 when the
+  stream-recording quality `srecqual` is 6, 7 or 8. Which of these the box actually runs at while an app streams:
+  **box**.
+- **This M2 switches library movies to 4K itself** (`switch4k=y`, until the plan above): every library movie, not only UHD ones, plays at
   3840x2160 and the film's frame rate when the TV offers a 4K mode (code). DVDs (1080p, 59.94), stream recordings,
   series and trailers (1080p, 60) stay at 1080p. Apps stay at 1080p (`stswitch4k=n`). Which modes the TV offers:
   **box**.

@@ -19,8 +19,11 @@
 #   chewbox-ctl.sh play <id>               play library item <id> alone (no auto-play of the next episode)
 #   chewbox-ctl.sh open <id>               play library item <id> the box's usual way
 #                                          (play, open, startover answer <verb>=recording and do
-#                                          nothing while a stream recording runs)
+#                                          nothing while a stream recording runs; each starts
+#                                          player-front, which brings a video playing in a window
+#                                          of its own in front of the home screen: see player_wid)
 #   chewbox-ctl.sh front                   bring the Chew Box home screen in front of the MythTV menu
+#                                          (front=player, and nothing raised, while such a video plays)
 #   chewbox-ctl.sh mythtv                  bring MythTV's own window to the front (MythTV screens from Control4)
 #   chewbox-ctl.sh rec                     stream recordings running now (recording= and rec= lines),
 #                                          altplay= (a library video playing in the box's Mpv),
@@ -30,11 +33,15 @@
 #                                          key.stop doesn't); does nothing otherwise
 #   chewbox-ctl.sh boot                    re-apply saved settings, then build thumbnails
 #   chewbox-ctl.sh watch                   keep-alive loop started by braun-launch.sh (see watch_loop)
+#   chewbox-ctl.sh health                  load, database pile-up and screen mode (see health); safe
+#                                          while the box is overloaded
+#   chewbox-ctl.sh glide up|down|left|right|stop   Mouse Mode: glide the pointer while an arrow is
+#                                          held, until "stop" (the driver sends both; see glide)
 #
 # Every set command prints the full status afterwards, so callers need one request.
 
 export PATH=/opt/System/bin:$PATH:/usr/local/bin:/usr/bin:/bin
-VERSION=1.4.0
+VERSION=1.4.1
 STATE=${CHEWBOX_STATE:-/home/mythtv/.chewbox}
 SYSCPU=${CHEWBOX_SYSCPU:-/sys/devices/system/cpu}
 THUMBS=${CHEWBOX_THUMBS:-/home/mythtv/braun/thumbs}
@@ -52,6 +59,16 @@ saved() { cat "$STATE/$1" 2>/dev/null || echo off; }
 save()  { echo "$2" >"$STATE/$1" 2>/dev/null; }
 as_root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo -n "$@"; fi; }
 num() { tr -dc '0-9'; }
+# Every database question goes through db(). The box's Mysql wrapper first waits, with
+# no time limit, until no other query on its database is running. A connection stuck
+# in the "Killed" state makes that wait endless, and every caller piles up behind it:
+# on the box in Dec 2026 that reached a load of 388, and the box's command server
+# (20 workers), the home screen and the Control4 driver all stopped answering.
+# -f skips that wait (the database handles our few small queries alongside others);
+# the timeout caps a slow answer, so the helper always finishes.
+DB_SECS=${CHEWBOX_DB_SECS:-5}
+db_t() { local t=$1; shift; timeout -k 1 "$t" Mysql -f "$@"; }
+db() { db_t "$DB_SECS" "$@"; }
 
 # ---------------------------------------------------------------- upscaler
 # MythTV picks its video scaler from the playback profiles in the database
@@ -62,8 +79,8 @@ num() { tr -dc '0-9'; }
 # affected; the TV upscales those.
 upscale_state() {
   local total other
-  total=$(Mysql -N "select count(*) from displayprofiles where value='pref_upscale'" 2>/dev/null | num)
-  other=$(Mysql -N "select count(*) from displayprofiles where value='pref_upscale' and data<>'bicubic'" 2>/dev/null | num)
+  total=$(db -N "select count(*) from displayprofiles where value='pref_upscale'" 2>/dev/null | num)
+  other=$(db -N "select count(*) from displayprofiles where value='pref_upscale' and data<>'bicubic'" 2>/dev/null | num)
   if [ -z "$total" ] || [ "$total" = 0 ]; then echo n/a
   elif [ "$other" = 0 ]; then echo on
   else echo off; fi
@@ -74,19 +91,19 @@ upscale_set() {
     on)
       # remember the box's own values once, so "off" can put them back exactly
       if [ ! -s "$STATE/upscale.backup" ]; then
-        Mysql -N "select profileid, data from displayprofiles where value='pref_upscale'" \
+        db -N "select profileid, data from displayprofiles where value='pref_upscale'" \
           >"$STATE/upscale.backup" 2>/dev/null
       fi
-      Mysql "update displayprofiles set data='bicubic' where value='pref_upscale'" >/dev/null 2>&1
+      db "update displayprofiles set data='bicubic' where value='pref_upscale'" >/dev/null 2>&1
       ;;
     off)
       # profiles the backup doesn't know (e.g. re-created by a box update) go to the stock value...
-      Mysql "update displayprofiles set data='bilinear' where value='pref_upscale' and data='bicubic'" >/dev/null 2>&1
+      db "update displayprofiles set data='bilinear' where value='pref_upscale' and data='bicubic'" >/dev/null 2>&1
       # ...and the ones it does know get their original value back
       if [ -s "$STATE/upscale.backup" ]; then
         while read -r id data; do
           [[ "$id" =~ ^[0-9]+$ && "$data" =~ ^[a-z0-9]+$ ]] || continue
-          Mysql "update displayprofiles set data='$data' where value='pref_upscale' and profileid=$id" >/dev/null 2>&1
+          db "update displayprofiles set data='$data' where value='pref_upscale' and profileid=$id" >/dev/null 2>&1
         done <"$STATE/upscale.backup"
       fi
       ;;
@@ -181,9 +198,10 @@ LIB_BM="ifnull((select data from bookmarkdb b where b.signature=videometadata.ha
 
 library() {
   local rows
-  rows=$(Mysql -N "select concat_ws(char(31), $LIB_COLS, $LIB_BM) $LIB_FROM" 2>/dev/null)
+  # the home screen waits 12 s for this answer: up to 9 s for the full list, 3 s for the plain one
+  rows=$(db_t "${CHEWBOX_LIB_DB_SECS:-9}" -N "select concat_ws(char(31), $LIB_COLS, $LIB_BM) $LIB_FROM" 2>/dev/null)
   # no bookmark table yet (or other trouble): same list without resume points
-  [ -n "$rows" ] || rows=$(Mysql -N "select concat_ws(char(31), $LIB_COLS, '') $LIB_FROM" 2>/dev/null)
+  [ -n "$rows" ] || rows=$(db_t 3 -N "select concat_ws(char(31), $LIB_COLS, '') $LIB_FROM" 2>/dev/null)
   printf '%s\n' "$rows" | python3 -c '
 import json, sys
 def num(v):
@@ -235,16 +253,17 @@ startover() {
   local id="$1" hash recid
   [[ "$id" =~ ^[0-9]{1,9}$ ]] || { echo "startover=bad-id"; return 2; }
   recording_now && { echo "startover=recording"; return 0; }
-  Mysql "delete from filemarkup where type='2' and filename in (select filename from videometadata where intid=$id)" >/dev/null 2>&1
-  Mysql "delete from filemarkup where type='2' and filename in (select substring_index(substring_index(b.data,'@@@',4),'@@@',-1) from bookmarkdb b, videometadata vm where vm.intid=$id and b.signature=vm.hash and b.type='Video')" >/dev/null 2>&1
-  recid=$(Mysql -N "select recordedid from recorded where (title,season,episode) in (select title,season,episode from videometadata where intid=$id) limit 1" 2>/dev/null | head -1 | num)
+  db "delete from filemarkup where type='2' and filename in (select filename from videometadata where intid=$id)" >/dev/null 2>&1
+  db "delete from filemarkup where type='2' and filename in (select substring_index(substring_index(b.data,'@@@',4),'@@@',-1) from bookmarkdb b, videometadata vm where vm.intid=$id and b.signature=vm.hash and b.type='Video')" >/dev/null 2>&1
+  recid=$(db -N "select recordedid from recorded where (title,season,episode) in (select title,season,episode from videometadata where intid=$id) limit 1" 2>/dev/null | head -1 | num)
   if [ -n "$recid" ]; then
-    Mysql "delete from recordedmarkup where type='2' and (chanid,starttime) in (select chanid,starttime from recorded where recordedid=$recid)" >/dev/null 2>&1
+    db "delete from recordedmarkup where type='2' and (chanid,starttime) in (select chanid,starttime from recorded where recordedid=$recid)" >/dev/null 2>&1
   else
-    hash=$(Mysql -N "select hash from videometadata where intid=$id" 2>/dev/null | head -1 | tr -dc 'A-Za-z0-9')
+    hash=$(db -N "select hash from videometadata where intid=$id" 2>/dev/null | head -1 | tr -dc 'A-Za-z0-9')
     [ -n "$hash" ] && bookmark-manage.sh -c "$hash" >/dev/null 2>&1
   fi
   nohup movie-play -i "$id" >/dev/null 2>&1 &
+  player_front_start
   echo "startover=$id"
 }
 
@@ -255,6 +274,7 @@ play_one() {
   [[ "$id" =~ ^[0-9]{1,9}$ ]] || { echo "play=bad-id"; return 2; }
   recording_now && { echo "play=recording"; return 0; }
   nohup movie-play -i "$id" -noautonext >/dev/null 2>&1 &
+  player_front_start
   echo "play=$id"
 }
 # Play one item the box's usual way (a series episode rolls on to the next one,
@@ -264,14 +284,149 @@ open_item() {
   [[ "$id" =~ ^[0-9]{1,9}$ ]] || { echo "open=bad-id"; return 2; }
   recording_now && { echo "open=recording"; return 0; }
   nohup movie-play -i "$id" >/dev/null 2>&1 &
+  player_front_start
   echo "open=$id"
 }
 
 # After a video ends the box leaves the MythTV menu on top. -F: the exact
-# title (the box has other windows with "Modulus" in their names).
+# title (the box has other windows with "Modulus" in their names). Never over a
+# video that is still playing in its own window (see player_wid): the home
+# screen would hide it and take the remote's keys ("front=player").
 front() {
-  DISPLAY=${DISPLAY:-:0} wmctrl -F -a "Modulus" >/dev/null 2>&1 && echo "front=ok" || echo "front=failed"
+  export DISPLAY=${DISPLAY:-:0}
+  [ -n "$(player_wid)" ] && { echo "front=player"; return 0; }
+  wmctrl -F -a "Modulus" >/dev/null 2>&1 && echo "front=ok" || echo "front=failed"
 }
+
+# ------------------------------------------- a library video's own window
+# movie-play plays a library video in MythTV's own player only when it is a TV
+# recording (.ts) or an episode in the Series or Stream Recordings folders
+# (.mkv), and brings MythTV in front itself for those. Everything else (films,
+# and shows kept in other folders, such as Twin Peaks) plays in mythavtest, or in
+# Mpv, in a window of its own: movie-play shows that window ("unhiding playback
+# window") but never gives it the keyboard. The home screen is a full-screen
+# window, and the box's window manager keeps the full-screen window that has the
+# keyboard above all others. Seen on the box with Twin Peaks: the sound played,
+# the home screen stayed in front, and the remote's keys went to the home screen.
+# Giving the player's window the keyboard (wmctrl -a) brings it in front and
+# sends the keys to it. Only taken from the home screen, MythTV's menu or the
+# bare desktop: one of the box's dialogs that has the keyboard keeps it.
+PF_TRIES=${CHEWBOX_PF_TRIES:-240}     # looks, one every PF_SECS: 2 minutes
+PF_SECS=${CHEWBOX_PF_SECS:-0.5}
+PF_HOLD=${CHEWBOX_PF_HOLD:-20}        # done once the player has kept the keyboard this many looks
+PF_MAX=${CHEWBOX_PF_MAX:-10}          # brought forward at most this often per play
+# mythavtest, or Mpv started for a video (not the box's animations, sounds or a
+# background encode: see altplay_now)
+player_pids() {
+  ps -ww -eo pid=,args= 2>/dev/null | awk '
+    $2 ~ /(^|\/)mythavtest$/ { print $1; next }
+    $2 ~ /(^|\/)mpv$/ && $0 !~ /\/opt\/System\/animations|\/opt\/System\/sounds\/|h264_qsv/ { print $1 }'
+}
+# its window (wmctrl -lp: id, desktop, process, host, title); by title when the
+# window names no process: the box itself finds mythavtest's window by its title
+player_wid() {
+  local pids
+  pids=$(player_pids | tr '\n' ' ')
+  [ -n "$pids" ] || return 0
+  timeout 3 wmctrl -lp 2>/dev/null | awk -v pids=" $pids" '
+    { t = $0; sub(/^[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+ +/, "", t) }
+    index(pids, " " $3 " ") { print $1; found = 1; exit }
+    t == "mythavtest" && m == "" { m = $1 }
+    END { if (!found && m != "") print m }'
+}
+# Started with every library play (open, play, startover); one copy runs, and a
+# new play while it runs starts its count again.
+player_front_start() {
+  touch "$STATE/playerfront.again" 2>/dev/null
+  (setsid nohup bash "$(readlink -f "$0")" player-front 8>&- 9>&- >/dev/null 2>&1 &)
+}
+player_front_watch() {
+  exec 9>"$STATE/playerfront.lock"
+  flock -n 9 || exit 0
+  export DISPLAY=${DISPLAY:-:0}
+  local i=0 acts=0 held=0 seen=0 w a an
+  while [ "$i" -lt "$PF_TRIES" ]; do
+    sleep "$PF_SECS"; i=$((i + 1))
+    if [ -e "$STATE/playerfront.again" ]; then
+      rm -f "$STATE/playerfront.again"; i=0 acts=0 held=0 seen=0
+    fi
+    w=$(player_wid)
+    if [[ ! "$w" =~ ^0x[0-9a-fA-F]+$ ]]; then
+      [ "$seen" = 1 ] && [ -z "$(player_pids)" ] && break    # the video ended
+      continue
+    fi
+    seen=1
+    a=$(timeout 3 xdotool getactivewindow 2>/dev/null)
+    if [ -n "$a" ] && [ "$((w))" = "$a" ]; then
+      held=$((held + 1)); [ "$held" -ge "$PF_HOLD" ] && break
+      continue
+    fi
+    held=0
+    an=$(timeout 3 xdotool getactivewindow getwindowname 2>/dev/null)
+    case "$an" in ""|Modulus|"MythTV Frontend"|Desktop) ;; *) continue ;; esac
+    [ "$acts" -lt "$PF_MAX" ] || continue
+    timeout 3 wmctrl -i -a "$w" >/dev/null 2>&1; acts=$((acts + 1))
+  done
+  rm -f "$STATE/playerfront.again"
+}
+# The keep-alive loop's look (plays the helper didn't start: the driver's, the
+# box's own): the home screen over a player's window gives it the keyboard back,
+# once per window, so a home screen brought up on purpose stays.
+player_cover_fix() {
+  local w
+  w=$(player_wid)
+  [[ "$w" =~ ^0x[0-9a-fA-F]+$ ]] || { PLAYER_LAST=""; return 0; }
+  [ "$w" = "${PLAYER_LAST:-}" ] && return 0
+  [ "$(timeout 3 xdotool getactivewindow getwindowname 2>/dev/null)" = Modulus ] || return 0
+  PLAYER_LAST=$w
+  timeout 3 wmctrl -i -a "$w" >/dev/null 2>&1
+  return 0
+}
+# ------------------------------------------------------------ Mouse Mode glide
+# A held arrow in the driver's Mouse Mode. The box's own pointer requests
+# (mouse.up4x and the like) jump 10 to 80 px each, one web request at a time, so
+# a held arrow moved the pointer in visible hops. "glide <direction>" starts one
+# xdotool that moves the pointer a few pixels every 16 ms (about 60 times a
+# second), slowly at first so a short hold stays precise, then up to about
+# 1400 px a second; "glide stop" (the arrow let go) ends it at once. It ends by
+# itself after GLIDE_FRAMES steps (6 s) should the "stop" never come. X keeps
+# the pointer on the screen.
+GLIDE_FRAMES=${CHEWBOX_GLIDE_FRAMES:-375}
+GLIDE_FRAME=${CHEWBOX_GLIDE_FRAME:-0.016}
+GLIDE_PID="$STATE/glide.pid"
+glide_stop() {
+  local p
+  p=$(cat "$GLIDE_PID" 2>/dev/null)
+  rm -f "$GLIDE_PID"
+  [[ "$p" =~ ^[0-9]+$ ]] || return 0
+  # only our own xdotool: the number may belong to another program by now
+  [ "$(cat "/proc/$p/comm" 2>/dev/null)" = xdotool ] && kill "$p" 2>/dev/null
+  return 0
+}
+glide() {
+  local dx=0 dy=0 i step args=()
+  case "$1" in
+    up) dy=-1 ;;
+    down) dy=1 ;;
+    left) dx=-1 ;;
+    right) dx=1 ;;
+    stop) glide_stop; echo "glide=stop"; return 0 ;;
+    *) echo "glide=bad-direction"; return 2 ;;
+  esac
+  glide_stop
+  # 3 px a step for the first 10 (160 ms), then faster over a second, to 22
+  for ((i = 0; i < GLIDE_FRAMES; i++)); do
+    if [ "$i" -lt 10 ]; then step=3
+    elif [ "$i" -lt 70 ]; then step=$((3 + (i - 10) * 19 / 60))
+    else step=22
+    fi
+    args+=(mousemove_relative -- $((dx * step)) $((dy * step)) sleep "$GLIDE_FRAME")
+  done
+  DISPLAY=${DISPLAY:-:0} setsid xdotool "${args[@]}" 8>&- 9>&- </dev/null >/dev/null 2>&1 &
+  echo $! >"$GLIDE_PID"
+  echo "glide=$1"
+}
+
 mythtv_front() {
   DISPLAY=${DISPLAY:-:0} wmctrl -F -a "MythTV Frontend" >/dev/null 2>&1 && echo "mythtv=ok" || echo "mythtv=failed"
 }
@@ -403,6 +558,29 @@ appnav_state() {
   grep -q 'CHEWBOX-APPNAV' "$MODBROWSER" && echo yes || echo no
 }
 
+# ---------------------------------------------------------------- health
+# A quick look at what took the box down in Dec 2026, safe to run while the box is
+# overloaded: it reads only /proc, asks the database one question without the
+# wrapper's wait (3 s at most) and asks X for the screen mode (3 s at most).
+#   load=<1-minute load>  dbwaiting=<Mysql calls waiting>  dbkilled=<connections stuck
+#   as "Killed" (? = no answer)>  screen=<mode@rate now, ? = no answer>
+# A healthy box: a load of a few, dbwaiting 0-2, dbkilled 0, screen 1920x1080@60.00.
+health() {
+  local l1 rest n=0 f c k r
+  read -r l1 rest </proc/loadavg
+  echo "load=${l1:-?}"
+  for f in /proc/[0-9]*/comm; do
+    { read -r c <"$f"; } 2>/dev/null || continue
+    [ "$c" = Mysql ] && n=$((n + 1))
+  done
+  echo "dbwaiting=$n"
+  k=$(db_t 3 -N "select count(*) from information_schema.processlist where command='Killed'" 2>/dev/null | num)
+  echo "dbkilled=${k:-?}"
+  r=$(DISPLAY=${DISPLAY:-:0} timeout -k 1 3 xrandr 2>/dev/null |
+      awk '/\*/ { for (i = 2; i <= NF; i++) if ($i ~ /\*/) { gsub(/[*+]/, "", $i); print $1 "@" $i; exit } }')
+  echo "screen=${r:-?}"
+}
+
 print_status() {
   echo "version=$VERSION"
   echo "upscale=$(upscale_state)"
@@ -514,6 +692,7 @@ watch_loop() {
   while :; do
     link_fix
     mfe_cover_fix
+    player_cover_fix
     kiosk_fix
     [ $((n % 6)) = 0 ] && xlock_fix
     [ $((n % 12)) = 0 ] && upscale_heal
@@ -543,10 +722,13 @@ case "$1 $2" in
   "play "*)          play_one "$2" ;;
   "open "*)          open_item "$2" ;;
   "front ")          front ;;
+  "player-front ")   player_front_watch ;;
   "mythtv ")         mythtv_front ;;
   "rec ")            rec_lines ;;
   "stop ")           stop_alt ;;
   "watch ")          watch_loop ;;
+  "health ")         health ;;
+  "glide "*)         glide "$2" ;;
   "boot ")
     link_fix
     xlock_fix
@@ -555,6 +737,6 @@ case "$1 $2" in
     thumbs_start
     print_status ;;
   *)
-    echo "usage: $(basename "$0") status | upscale on|off|toggle | perf on|off|toggle | thumbs | library | startover <id> | play <id> | open <id> | front | mythtv | rec | stop | boot | watch" >&2
+    echo "usage: $(basename "$0") status | upscale on|off|toggle | perf on|off|toggle | thumbs | library | startover <id> | play <id> | open <id> | front | mythtv | rec | stop | boot | watch | health | glide up|down|left|right|stop" >&2
     exit 2 ;;
 esac

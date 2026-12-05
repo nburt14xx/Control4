@@ -6,8 +6,8 @@
   <name>Chew Box</name>
   <model>Chew Box (Modulus M2)</model>
   <created>2026-12-04 12:00</created>
-  <modified>2026-12-05 02:25</modified>
-  <version>7</version>
+  <modified>2026-12-05 23:41</modified>
+  <version>8</version>
   <search_type>chewbox:media_player</search_type>
   <identify_text>Enter the Chew Box IP address in Properties</identify_text>
   <small image_source="c4z">icons/device_sm.png</small>

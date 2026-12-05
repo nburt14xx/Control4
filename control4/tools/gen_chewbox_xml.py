@@ -16,9 +16,10 @@ from xml.sax.saxutils import escape
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(os.path.dirname(HERE), "chewbox", "driver.xml")
 NAME = "chewbox"            # folder name == .c4z name == controller://driver/<NAME>/
-VERSION = 7   # integer Composer compares on "Update Driver": bump with every release (1.3.0 = 4, 1.4.0 = 5,
+VERSION = 8   # integer Composer compares on "Update Driver": bump with every release (1.3.0 = 4, 1.4.0 = 5,
               # 1.4.0 without <combo> = 6: a combo driver is its own proxy, so Composer made no media
-              # player device and no HDMI connections; seen in Composer Dec 2026; 1.4.1 Mouse Mode = 7)
+              # player device and no HDMI connections; seen in Composer Dec 2026; 1.4.1 Mouse Mode = 7;
+              # 1.4.2 Mouse Mode glide = 8)
 
 # Everything a configurable key can do. "No action" first.
 ACTIONS = [

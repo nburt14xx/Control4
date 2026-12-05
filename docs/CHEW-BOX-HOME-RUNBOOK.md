@@ -321,6 +321,12 @@ Play a movie 2 minutes, stop, go Home. Wait a minute.
 - **Fail, send:** `bash ~/chewbox/bin/chewbox-investigate.sh resume` (section 7) taken right after.
 - Repeat once with a TV episode. Start over on an episode plays on into the
   next episodes, as the box's own Play does.
+- Repeat with an episode from a show outside the Series folder (Twin Peaks)
+  and with a film (helper 1.4.1). Both play in the box's other player,
+  `mythavtest`. **Pass:** the picture comes up and the home screen goes
+  away within a few seconds, and the remote's Pause works on the video.
+  **Fail, send:** while it is stuck, `export DISPLAY=:0; wmctrl -lp; xdotool
+  getactivewindow getwindowname; tail -n 25 /.t/movie-play.log`.
 
 ## Stage 6. Playlists, Search, Movies
 
@@ -389,14 +395,19 @@ button I need to map: send me the list.
   keys with keys of its own a moment later (Alt+arrow for Left/Right/Scan in
   most apps, Ctrl+plus/minus for Page). A key sent in that moment could
   arrive with Alt held, and Alt+6 restarts the box.
-5. Mouse Mode (driver 1.4.1): in Netflix, on a page whose buttons the arrows
-   can't reach, press **#** (or the button you set to Mouse Mode in
-   **Playing: … key**). The pointer jumps to the middle of the screen; arrows
-   move it (hold for faster), OK clicks, Back ends Mouse Mode.
+5. Mouse Mode (driver 1.4.1; the glide needs driver 1.4.2 and helper 1.4.1):
+   in Netflix, on a page whose buttons the arrows can't reach, press **#**
+   (or the button you set to Mouse Mode in **Playing: … key**). The pointer
+   jumps to the middle of the screen; a tap moves it a little, a held arrow
+   glides it (slowly at first, then faster) until you let go; OK clicks,
+   Back ends Mouse Mode.
 - **Pass (Mouse Mode):** Lua shows `-> mouse.setxy?960,540`, then a
   `mouse.<arrow>2x` per tap; the pointer shows on the TV and the click lands
   where it points. If the pointer does not jump to the middle, say so: it
   then starts where it last was (the box may not let its API place it).
+- **Pass (glide):** Lua shows `-> /home/mythtv/chewbox/bin/chewbox-ctl.sh glide
+  right` about 0.3 s into a hold and `... glide stop` on release; the pointer
+  moves smoothly and stops within a hand's width of where you let go.
 6. Arrow-key highlight in apps (bundle 1.4.1, optional). On the box:
    `bash ~/chewbox/bin/apply-appnav.sh --check`, then without `--check`.
    It adds one Chrome flag to the box's app launcher (backup saved;
@@ -575,6 +586,18 @@ helper keeps its saved settings there.
 - Keep the home screen closed on purpose: `touch ~/.chewbox/kiosk-off`; `rm ~/.chewbox/kiosk-off` to resume.
 - Reload the home screen: `DISPLAY=:0 wmctrl -F -a Modulus && DISPLAY=:0 xdotool key F5`.
 - Home hook: `bash ~/chewbox/bin/apply-braun-hook.sh --check` / `--undo`.
-- Restart the box: `/opt/System/bin/boot r`.
+- Restart the box: `/opt/System/bin/boot r`, or `sudo reboot` when the box is
+  overloaded (`systemctl reboot` asks for root's password).
+- Is the box healthy? `bash ~/chewbox/bin/chewbox-ctl.sh health` (safe even
+  when it is overloaded). Healthy: a load of a few, `dbwaiting=` 0-2,
+  `dbkilled=0`, `screen=1920x1080@60.00` at the menus. `dbkilled=` above 0
+  with a high load and many `dbwaiting` is the database pile-up (reference,
+  section 9): only a reboot clears it.
+- The :6555 server answering? `curl -s -m 5 -d 'cmd=api://sys.svrversion'
+  http://localhost:6555/` prints its version. (`ss -ltn` may not list it.)
+  Restart it: `/opt/System/bin/httpsrv.sh r`.
+- Screen at 60 Hz now: `DISPLAY=:0 xrandr --output HDMI-1 --primary --mode
+  1920x1080 --rate 60`. No picture at all: first check which Just Add Power
+  input the box is plugged into.
 - A USB keyboard on the box: Alt+6 restarts it, Alt+F6 powers it off, Alt+8
   restarts its services. No page can block these.

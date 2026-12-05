@@ -975,6 +975,66 @@ test("Mouse Mode: a held arrow speeds up and stops on release, without piling up
   eq(CB.Holding(), nil)
 end)
 
+local GLIDE = "/home/mythtv/chewbox/bin/chewbox-ctl.sh glide "
+
+test("the glide requests are on the whitelist, exactly", function()
+  for _, d in ipairs({ "up", "down", "left", "right", "stop" }) do assert(CB.Allowed("ctl:glide " .. d), d) end
+  for _, r in ipairs({ "ctl:glide", "ctl:glide ul", "ctl:glide up;id", "ctl:glide up ", "ctl:glide UP" }) do
+    assert(not CB.Allowed(r), "should refuse: " .. r)
+  end
+end)
+
+test("the helper's version decides whether a held arrow glides", function()
+  for v, want in pairs({ ["1.4.1"] = true, ["1.4.2"] = true, ["1.5.0"] = true, ["2.0.0"] = true,
+                         ["1.4.0"] = false, ["1.3.9"] = false, ["0.9.9"] = false }) do
+    CB.ApplyCtl("version=" .. v .. "\nupscale=off\n")
+    eq(CB.CanGlide(), want, v)
+  end
+end)
+
+test("Mouse Mode with helper 1.4.1: a held arrow glides and stops on release", function()
+  CB.ApplyCtl("version=1.4.1\nupscale=off\n")
+  CB.SetMouseMode("On"); drain()
+  -- a tap: one step, no glide
+  ReceivedFromProxy(5002, "START_RIGHT", {}); answer("mouse.right2x")
+  advance(150); ReceivedFromProxy(5002, "STOP_RIGHT", {})
+  advance(2000)
+  eq(#unanswered(), 0); eq(count(sent(), GLIDE .. "right"), 0)
+  -- held: one step at once, the glide after 300 ms, nothing more until let go
+  local n = #fake.posts
+  ReceivedFromProxy(5002, "START_RIGHT", {}); answer("mouse.right2x")
+  advance(300); answer(GLIDE .. "right", "glide=right")
+  advance(2000)
+  eq(#fake.posts, n + 2, "no stepped moves while gliding")
+  ReceivedFromProxy(5002, "STOP_RIGHT", {}); answer(GLIDE .. "stop", "glide=stop")
+  eq(CB.Holding(), nil)
+  -- right after a glide OK clicks at once (the pointer is showing)
+  ReceivedFromProxy(5002, "ENTER", {}); answer("mouse.click")
+  -- another arrow while one glides: the first stops, the new one starts
+  ReceivedFromProxy(5002, "START_UP", {}); answer("mouse.up2x"); advance(300); answer(GLIDE .. "up")
+  ReceivedFromProxy(5002, "START_LEFT", {}); answer(GLIDE .. "stop"); answer("mouse.left2x")
+  advance(300); answer(GLIDE .. "left")
+  -- Mouse Mode off (Back) during a glide stops it
+  ReceivedFromProxy(5002, "CANCEL", {}); answer(GLIDE .. "stop")
+  eq(CB.S.mouse, false)
+  -- a lost STOP_x lets go after 8 s
+  CB.SetMouseMode("On"); drain()
+  ReceivedFromProxy(5002, "START_DOWN", {}); answer("mouse.down2x"); advance(300); answer(GLIDE .. "down")
+  advance(8000); answer(GLIDE .. "stop")
+  eq(CB.Holding(), nil)
+  eq(#unanswered(), 0)
+end)
+
+test("Mouse Mode with an older helper: a held arrow steps as before", function()
+  CB.ApplyCtl("version=1.4.0\nupscale=off\n")
+  CB.SetMouseMode("On"); drain()
+  ReceivedFromProxy(5002, "START_RIGHT", {}); answer("mouse.right2x")
+  advance(450 + 120); answer("mouse.right4x")
+  ReceivedFromProxy(5002, "STOP_RIGHT", {})
+  advance(1000); drain()
+  eq(count(sent(), GLIDE .. "right") + count(sent(), GLIDE .. "stop"), 0)
+end)
+
 test("Mouse Mode: plain presses close together (a repeating remote) speed up too", function()
   CB.SetMouseMode("On"); drain()
   for _ = 1, 10 do ReceivedFromProxy(5002, "DOWN", {}); drain(); advance(150) end
