@@ -9,8 +9,10 @@
 #                                               autostart entry for braun-launch.sh is pointed here)
 #   /.t/htsrv/braun                             the link the box's web server serves the page from
 # Copies that versions 1.3.0 and older put in /home/mythtv/bin are moved into the dated backup folder.
-# It never edits the box's own scripts. The Home-button hook is a separate, optional step:
+# It never edits the box's own scripts. The Home-button hook and the arrow-key highlight in apps
+# are separate, optional steps:
 #   bash ~/chewbox/bin/apply-braun-hook.sh      (see that file)
+#   bash ~/chewbox/bin/apply-appnav.sh          (see that file)
 set -e
 SRC=$(cd "$(dirname "$0")" && pwd)
 UI=${CHEWBOX_UI:-/home/mythtv/braun}
@@ -20,7 +22,7 @@ OLDBIN=${CHEWBOX_OLDBIN:-/home/mythtv/bin}
 HTSRV=${CHEWBOX_HTSRV:-/.t/htsrv}
 AUTOSTART=${CHEWBOX_AUTOSTART:-/home/mythtv/.config/autostart}
 UIFILES="index.html app.css app.js"
-SCRIPTS="chewbox-ctl.sh braun-launch.sh diagnostics.sh chewbox-investigate.sh apply-braun-hook.sh"
+SCRIPTS="chewbox-ctl.sh braun-launch.sh diagnostics.sh chewbox-investigate.sh apply-braun-hook.sh apply-appnav.sh"
 
 # ---- 1. check everything first, change nothing until all is in place
 for f in $UIFILES; do [ -s "$SRC/braun/$f" ] || { echo "STOP: bundle incomplete, braun/$f missing. Nothing changed."; exit 1; }; done
@@ -105,6 +107,10 @@ if "$BIN/chewbox-ctl.sh" status | grep -q '^homehook=no'; then
   echo "         (and Control4 room-on) would close the Chew Box home screen, or (newer box"
   echo "         versions) leave MythTV's menu in front of it."
   echo "         To add the hook: bash $BIN/apply-braun-hook.sh"
+fi
+if "$BIN/chewbox-ctl.sh" status | grep -q '^appnav=no'; then
+  echo "Optional: arrow keys that highlight links and buttons inside the apps:"
+  echo "          bash $BIN/apply-appnav.sh"
 fi
 echo "Installed (version $("$BIN/chewbox-ctl.sh" status | sed -n 's/^version=//p'))."
 echo "Restart the box once when convenient so the home screen starts from its new place."

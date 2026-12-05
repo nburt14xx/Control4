@@ -24,13 +24,20 @@ at-home steps. Version 1.4.0.
     `/opt/System/bin/mainmenu.sh`; `--check` only says what it would do,
     `--undo` puts the box's own copy back. A separate, optional step: the
     installer does not run it.
+  - `apply-appnav.sh` — arrow keys that highlight and press links and buttons
+    inside the streaming apps: adds Chrome's `--enable-spatial-navigation` to
+    the one stock flags line of the box's app launcher
+    (`/opt/System/bin/modbrowser`); `--check`, `--undo` and the backup work as
+    for the hook. Optional; the installer does not run it. Pages that use the
+    arrows themselves (video players, TV-style pages) keep them. The Control4
+    driver's Mouse Mode covers pages where that is not enough.
   - `install.sh` — installs or updates the UI and the scripts (see "Install /
     update").
   - `chewbox-investigate.sh` — read-only investigation for the runbook. Writes
     one file per run: `~/chewbox-investigation-<label>.txt`.
   - `diagnostics.sh` — read-only; display/GPU/codec/recording/audio/server
     facts. The investigation script runs it too.
-- `build-bundle.sh` — builds `dist/chewbox-bundle.tgz` (UI, the five scripts
+- `build-bundle.sh` — builds `dist/chewbox-bundle.tgz` (UI, the six scripts
   above in `bin/`, and `install.sh`).
 - `test/`
   - `test_ctl.sh` — tests `chewbox-ctl.sh` against a fake database, process
@@ -38,6 +45,8 @@ at-home steps. Version 1.4.0.
   - `test_hook.sh` — tests `apply-braun-hook.sh` (add, second run, undo,
     refusals) and what the hooked script does, with fake `ps`, `wmctrl`,
     `xdotool`, `chrome` and `sudo`.
+  - `test_appnav.sh` — tests `apply-appnav.sh` (add, second run, undo, a link,
+    refusals) on a stand-in for the box's `modbrowser`.
   - `test_install.sh` — tests `install.sh` in a fake home folder: an update
     over a 1.3.0 layout, a second run, and a bundle with a missing file.
   - `fixtures/mainmenu-standin.sh` — a stand-in for the box's `mainmenu.sh`,
@@ -53,11 +62,12 @@ Run the tests from the repo root:
 bash chew-box/test/test_ctl.sh
 bash chew-box/test/test_hook.sh
 bash chew-box/test/test_install.sh
+bash chew-box/test/test_appnav.sh
 node chew-box/test/ui/mock.js "$PWD/chew-box/braun" 8765 &   # then, once it is up:
 node chew-box/test/ui/run.js                                   # needs Playwright
 ```
 
-CI runs all three script tests, the driver tests and the UI tests.
+CI runs the script tests, the driver tests and the UI tests.
 
 ## What the helper does (`chewbox-ctl.sh` 1.4.0)
 
@@ -69,7 +79,7 @@ be switched back with the same command.
 
 | Command | What it does |
 |---|---|
-| `status` | `key=value` lines: `version`, `upscale`, `perf`, `thumbs`, `homehook` (is `mainmenu.sh` hooked), `recording`. It also puts a saved upscaler back and clears a stale screen-mode lock, unless `CHEWBOX_READONLY=1` is set (the investigation script sets it). |
+| `status` | `key=value` lines: `version`, `upscale`, `perf`, `thumbs`, `homehook` (is `mainmenu.sh` hooked), `appnav` (has the box's `modbrowser` the app highlight), `recording`. It also puts a saved upscaler back and clears a stale screen-mode lock, unless `CHEWBOX_READONLY=1` is set (the investigation script sets it). |
 | `upscale on\|off\|toggle` | MythTV upscaler: bicubic (on) or the box's own values (off). |
 | `perf on\|off\|toggle` | CPU governor: `performance` (on) or what it was before (off). |
 | `thumbs` | Builds 360-px poster copies in the background. |
@@ -105,7 +115,8 @@ The keep-alive loop checks every 10 seconds:
   It would stop library movies switching to 4K or to the film's frame rate;
 - every 2 minutes: a saved upscaler "on" is put back after the box reset it;
 - every 10 minutes: if the Home hook was added with `apply-braun-hook.sh` and a
-  box update brought back a stock `mainmenu.sh`, the hook is added again.
+  box update brought back a stock `mainmenu.sh`, the hook is added again; the
+  same for the app highlight (`apply-appnav.sh`, the box's `modbrowser`).
 
 ## What the UI does (1.4.0)
 
@@ -194,6 +205,7 @@ Use the `braun.prev-<date>` folder from the first 1.4.0 install (the one with
 ```bash
 P=/home/mythtv/braun.prev-<date>
 bash ~/chewbox/bin/apply-braun-hook.sh --undo    # only if the hook was added with it
+bash ~/chewbox/bin/apply-appnav.sh --undo        # only if the app highlight was added with it
 pkill -f 'chewbox-ctl.sh watch'                  # stop the keep-alive loop
 rm ~/.config/autostart/braun-home.desktop        # no home screen at login
 cp "$P"/index.html "$P"/app.css "$P"/app.js ~/braun/

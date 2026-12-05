@@ -397,6 +397,16 @@ button I need to map: send me the list.
   `mouse.<arrow>2x` per tap; the pointer shows on the TV and the click lands
   where it points. If the pointer does not jump to the middle, say so: it
   then starts where it last was (the box may not let its API place it).
+6. Arrow-key highlight in apps (bundle 1.4.1, optional). On the box:
+   `bash ~/chewbox/bin/apply-appnav.sh --check`, then without `--check`.
+   It adds one Chrome flag to the box's app launcher (backup saved;
+   `--undo` puts it back). Close the app and open it again (an app that
+   was already open keeps its old flags).
+- **Pass (highlight):** on a Netflix or Hulu page the arrows now move a
+  visible outline between its buttons and rows, and OK presses the one
+  outlined; inside the playing video the arrows do what they did before.
+  If `--check` says `not the stock script we know`, send me
+  `/opt/System/bin/modbrowser` (pscp, as with mainmenu.sh).
 
 **Inside apps, check and tell me what each does.** The box adds its own
 action to some keys while an app is open:

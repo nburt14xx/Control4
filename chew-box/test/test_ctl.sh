@@ -253,6 +253,14 @@ echo on >"$T/state/homehook"
 CHEWBOX_MAINMENU="$T/mm-stock.sh" CHEWBOX_WATCH_SECS=0.2 timeout 1 bash "$CTL" watch
 check "watch re-adds the hook after an update" "$(grep -c 'BRAUN-HOOK v2 begin' "$T/mm-stock.sh")" 1
 rm -f "$T/state/homehook"
+# ...and the arrow-key highlight in apps, the same way
+cp "$HERE/fixtures/modbrowser-standin.sh" "$T/mb-stock"
+CHEWBOX_MODBROWSER="$T/mb-stock" CHEWBOX_WATCH_SECS=0.2 timeout 1 bash "$CTL" watch
+check "watch leaves modbrowser alone without opt-in" "$(grep -c CHEWBOX-APPNAV "$T/mb-stock")" 0
+echo on >"$T/state/appnav"
+CHEWBOX_MODBROWSER="$T/mb-stock" CHEWBOX_WATCH_SECS=0.2 timeout 1 bash "$CTL" watch
+check "watch re-adds the app flag after an update" "$(grep -c 'CHEWBOX-APPNAV v1' "$T/mb-stock")" 1
+rm -f "$T/state/appnav"
 
 # ---- a new MythTV window that covers the home screen (late at boot, MythTV restart)
 printf '#!/bin/bash\ncat "$FAKEDB/pbstat"\n' >"$T/bin/playback-stat.sh"; chmod +x "$T/bin/playback-stat.sh"
@@ -326,6 +334,12 @@ echo 'chrome -k' >"$T/mainmenu.sh"
 out=$(bash "$CTL" status);           check "stock mainmenu" "$(kv "$out" homehook)" no
 echo '# braun hook' >>"$T/mainmenu.sh"
 out=$(bash "$CTL" status);           check "hooked mainmenu" "$(kv "$out" homehook)" yes
+export CHEWBOX_MODBROWSER="$T/modbrowser"
+out=$(bash "$CTL" status);           check "no modbrowser" "$(kv "$out" appnav)" n/a
+cp "$HERE/fixtures/modbrowser-standin.sh" "$T/modbrowser"
+out=$(bash "$CTL" status);           check "stock modbrowser" "$(kv "$out" appnav)" no
+bash "$HERE/../scripts/apply-appnav.sh" --quiet "$T/modbrowser"
+out=$(bash "$CTL" status);           check "modbrowser with the flag" "$(kv "$out" appnav)" yes
 
 # ---- thumbnails (only if ffmpeg exists here)
 if command -v ffmpeg >/dev/null 2>&1; then

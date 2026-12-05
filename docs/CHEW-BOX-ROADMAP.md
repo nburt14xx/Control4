@@ -48,7 +48,8 @@ The at-home order is in [`CHEW-BOX-HOME-RUNBOOK.md`](CHEW-BOX-HOME-RUNBOOK.md): 
 - [ ] *Later:* after a recording starts, offer to bring the Chew Box home screen to the front instead of MythTV's app list.
 - [ ] *Later:* a way to end a recording early (the box offers none after a dialog start); part of one-press Record.
 - [x] *Driver 1.4.1:* **Mouse Mode** for app pages built for a mouse (the arrows scroll them but never reach their buttons): bind it to a spare button (default **#**); arrows move the box's pointer (faster when held), OK clicks, Back ends it. Ends by itself on room off and when an app opens or closes; not while the recorded app is in front. *Check on the box:* the pointer jumps to the middle (the box's `mouse.setxy` may lack the screen), shows while moving, and the click lands.
-- [ ] *Next:* picking a recorded show or a Continue Watching item starts it behind the home screen, and the menu stays in front (Dec 5). Window state asked for while it is stuck.
+- [x] *Bundle 1.4.1 (optional step):* **arrow-key highlight in apps**: `apply-appnav.sh` adds Chrome's `--enable-spatial-navigation` to the box's app launcher (`modbrowser`, one stock line, backup and `--undo`, re-added by the keep-alive loop after a box update). The arrows then move a highlight between a page's links and buttons, OK presses it; pages that use the arrows keep them. *Check on the box:* the live `modbrowser` has the stock line (`--check`), and the highlight shows in Netflix and Hulu.
+- [ ] *Next:* picking a recorded show or a Continue Watching item starts it behind the home screen, and the menu stays in front (Dec 5: Twin Peaks played audio only; Close Enough came up). Window state asked for while it is stuck.
 
 ---
 

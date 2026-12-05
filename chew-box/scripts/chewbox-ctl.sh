@@ -42,6 +42,7 @@ ARTDIR=${CHEWBOX_ARTDIR:-$(readlink -f /.t/htsrv/video-metadata 2>/dev/null)}
 HTSRV=${CHEWBOX_HTSRV:-/.t/htsrv}
 UI=${CHEWBOX_UI:-/home/mythtv/braun}
 MAINMENU=${CHEWBOX_MAINMENU:-/opt/System/bin/mainmenu.sh}
+MODBROWSER=${CHEWBOX_MODBROWSER:-/opt/System/bin/modbrowser}
 XLOCKDIR=${CHEWBOX_XLOCKDIR:-/tmp}
 HERE=$(dirname "$(readlink -f "$0")")
 LAUNCH=${CHEWBOX_LAUNCH:-$HERE/braun-launch.sh}
@@ -395,6 +396,12 @@ homehook_state() {
   [ -r "$MAINMENU" ] || { echo n/a; return; }
   grep -qi 'braun' "$MAINMENU" && echo yes || echo no
 }
+# The arrow keys move a highlight between links and buttons in the streaming apps once
+# apply-appnav.sh has added Chrome's spatial navigation to the box's app launcher (modbrowser).
+appnav_state() {
+  [ -r "$MODBROWSER" ] || { echo n/a; return; }
+  grep -q 'CHEWBOX-APPNAV' "$MODBROWSER" && echo yes || echo no
+}
 
 print_status() {
   echo "version=$VERSION"
@@ -402,6 +409,7 @@ print_status() {
   echo "perf=$(perf_state)"
   echo "thumbs=$(thumbs_count)"
   echo "homehook=$(homehook_state)"
+  echo "appnav=$(appnav_state)"
   rec_lines | grep '^recording='
 }
 
@@ -423,7 +431,8 @@ print_status() {
 #  - every 2 minutes, puts a saved upscaler "on" back after the box reset it;
 #  - every 10 minutes, if the Home hook was added with apply-braun-hook.sh and a
 #    box update has since brought back a stock mainmenu.sh, adds it again (that
-#    script only edits a stock copy it recognises, and saves it first).
+#    script only edits a stock copy it recognises, and saves it first); the same for the
+#    arrow-key highlight in apps (apply-appnav.sh, the box's modbrowser).
 link_ok() { [ "$(readlink "$HTSRV/braun" 2>/dev/null)" = "$UI" ]; }
 link_fix() { [ -d "$HTSRV" ] && [ -d "$UI" ] && ! link_ok && ln -sfn "$UI" "$HTSRV/braun" 2>/dev/null; return 0; }
 mfe_wid() { wmctrl -l 2>/dev/null | awk '{ t=$0; sub(/^[^ ]+ +[^ ]+ +[^ ]+ +/, "", t) } t == "MythTV Frontend" { print $1; exit }'; }
@@ -510,6 +519,9 @@ watch_loop() {
     [ $((n % 12)) = 0 ] && upscale_heal
     if [ $((n % 60)) = 0 ] && [ "$(saved homehook)" = on ] && [ "$(homehook_state)" = no ]; then
       bash "$HERE/apply-braun-hook.sh" --quiet "$MAINMENU" >/dev/null 2>&1
+    fi
+    if [ $((n % 60)) = 0 ] && [ "$(saved appnav)" = on ] && [ "$(appnav_state)" = no ]; then
+      bash "$HERE/apply-appnav.sh" --quiet "$MODBROWSER" >/dev/null 2>&1
     fi
     n=$((n + 1))
     sleep "${CHEWBOX_WATCH_SECS:-10}"

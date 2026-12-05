@@ -24,6 +24,7 @@ jobs:
           bash chew-box/test/test_ctl.sh
           bash chew-box/test/test_hook.sh
           bash chew-box/test/test_install.sh
+          bash chew-box/test/test_appnav.sh
       - name: Chew Box on-screen UI tests
         run: |
           npm install --no-save playwright
