@@ -31,8 +31,25 @@ Without it, recordings are read from the box's own status line, which is less re
 <tr><td>Scan Fwd / Rev</td><td>Right / Left</td></tr>
 <tr><td>Page Up / Down, digits</td><td>Same key</td></tr>
 <tr><td>Record, Guide, Info, *, #, Red, Green, Yellow, Blue, Channel Up/Down, DVR</td>
-<td>Whatever its <b>Playing: … key</b> or <b>Menus: … key</b> property says. "Playing" applies while a streaming app is open or a video plays; "Menus" otherwise.</td></tr>
+<td>Whatever its <b>Playing: … key</b> or <b>Menus: … key</b> property says. "Playing" applies while a streaming app is open or a video plays; "Menus" otherwise. <b>#</b> defaults to <i>Mouse Mode</i> (below).</td></tr>
 </table>
+
+<h2>Mouse Mode</h2>
+<p>Some pages in the streaming apps are built for a mouse: the arrows scroll them, but never reach their buttons.
+<b>Mouse Mode</b> lets the remote work the box's pointer instead. Bind the <i>Mouse Mode</i> action to a spare
+button (it is the default for <b>#</b>; set it in both <b>Playing: … key</b>, which applies inside apps, and
+<b>Menus: … key</b>), or use the <b>Set Mouse Mode</b> command (On, Off, Toggle).</p>
+<ul>
+<li>Press it: the pointer jumps to the middle of the screen. The arrows move it (a tap moves it a little; hold
+for faster), <b>OK</b> clicks where it is.</li>
+<li><b>Back</b>, or the Mouse Mode button again, ends it. It also ends when the room turns off and when an app
+opens or closes. Every other button works as usual meanwhile.</li>
+<li>The box hides a pointer that hasn't moved for about a second; any arrow shows it again.</li>
+<li>Not while the app in front is the one being recorded (a pointer or a click would be in the recording):
+<i>Refused While Recording</i> fires instead. The box normally puts MythTV in front then, and Mouse Mode works there.</li>
+<li>The Status property ends in "Mouse Mode" while it is on; the MOUSE_MODE variable and the <i>Mouse Mode On</i> /
+<i>Mouse Mode Off</i> events let programming show it on a touchscreen.</li>
+</ul>
 
 <p><b>Inside streaming apps</b> the box itself adds an action to some keys, and brings the app window to the front:</p>
 <ul>
@@ -95,7 +112,7 @@ stream recording is running. An app whose recording has ended is closed, so the 
 
 <h2>Programming</h2>
 <p><b>Commands</b>: Launch App, Play Library Item (by library id), Run Action (any key action), Go Home,
-Stop Playback, Stream Record, Set Upscaler, Restart MythTV Frontend.</p>
+Stop Playback, Stream Record, Set Upscaler, Set Mouse Mode, Restart MythTV Frontend.</p>
 <ul>
 <li><b>Launch App</b>: names come from the box's list (Refresh App List). When the box lists none, a standard list
 stands in (Amazon, AppleTV, Disney, Hulu, Max, Netflix, Paramount, YouTube, YouTubeTV) and Installed Apps says so. Opening an app closes the open one. The
@@ -103,13 +120,13 @@ same app asked for twice within 5 seconds opens once.</li>
 <li><b>Play Library Item</b> plays the box's usual way: a series episode rolls on through the rest of its season.
 Stop ends that reliably; Back may not. Library ids can change if the box's library is reset.</li>
 <li><b>Run Action</b> "Web Browser" opens the box's web browser (not while a stream recording runs). Control4
-cannot type into it or move a pointer; Go Home, Exit App or Stop Playback close it. "MythTV Recordings" brings MythTV's own window to the front.</li>
+cannot type into it (Mouse Mode moves its pointer and clicks); Go Home, Exit App or Stop Playback close it. "MythTV Recordings" brings MythTV's own window to the front.</li>
 </ul>
 <p><b>Events</b>: Power On/Off, Playback Started/Paused/Stopped, App Opened/Closed, Recording Started/Stopped,
-Chew Box Online/Offline, Refused While Recording. Good for lighting scenes, e.g. dim on <i>App Opened</i>;
+Chew Box Online/Offline, Refused While Recording, Mouse Mode On/Off. Good for lighting scenes, e.g. dim on <i>App Opened</i>;
 use <i>Refused While Recording</i> to tell the room why nothing happened.</p>
 <p><b>Variables</b>: POWER_STATE, ONLINE, PLAYBACK_STATE (playing, paused, stopped, app, unknown),
-CURRENT_APP, RECORDING, RECORDING_APP, UPSCALER. CURRENT_APP and RECORDING_APP hold the box's own name for the app,
+CURRENT_APP, RECORDING, RECORDING_APP, UPSCALER, MOUSE_MODE. CURRENT_APP and RECORDING_APP hold the box's own name for the app,
 e.g. Netflix, Hulu, Disneyplus, Paramountplus, YouTubeTV, VoiceWebSearch (the web browser). Apps never report
 paused: PLAYBACK_STATE stays <i>app</i>.</p>
 
@@ -135,5 +152,5 @@ Set <b>Status Polling</b> to Off to stop; events and variables then stop updatin
 <li>Now-playing thumbnail.</li>
 </ul>
 
-<p>Driver version 1.4.0</p>
+<p>Driver version 1.4.1</p>
 </body></html>

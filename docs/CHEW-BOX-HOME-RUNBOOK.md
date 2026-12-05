@@ -389,6 +389,14 @@ button I need to map: send me the list.
   keys with keys of its own a moment later (Alt+arrow for Left/Right/Scan in
   most apps, Ctrl+plus/minus for Page). A key sent in that moment could
   arrive with Alt held, and Alt+6 restarts the box.
+5. Mouse Mode (driver 1.4.1): in Netflix, on a page whose buttons the arrows
+   can't reach, press **#** (or the button you set to Mouse Mode in
+   **Playing: … key**). The pointer jumps to the middle of the screen; arrows
+   move it (hold for faster), OK clicks, Back ends Mouse Mode.
+- **Pass (Mouse Mode):** Lua shows `-> mouse.setxy?960,540`, then a
+  `mouse.<arrow>2x` per tap; the pointer shows on the TV and the click lands
+  where it points. If the pointer does not jump to the middle, say so: it
+  then starts where it last was (the box may not let its API place it).
 
 **Inside apps, check and tell me what each does.** The box adds its own
 action to some keys while an app is open:

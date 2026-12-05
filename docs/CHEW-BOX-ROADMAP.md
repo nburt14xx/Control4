@@ -47,6 +47,8 @@ The at-home order is in [`CHEW-BOX-HOME-RUNBOOK.md`](CHEW-BOX-HOME-RUNBOOK.md): 
 - [ ] *Next:* MythTV restarted 9 s after a recording started and killed it (it has happened before). Capture paste: investigation sheet section E.
 - [ ] *Later:* after a recording starts, offer to bring the Chew Box home screen to the front instead of MythTV's app list.
 - [ ] *Later:* a way to end a recording early (the box offers none after a dialog start); part of one-press Record.
+- [x] *Driver 1.4.1:* **Mouse Mode** for app pages built for a mouse (the arrows scroll them but never reach their buttons): bind it to a spare button (default **#**); arrows move the box's pointer (faster when held), OK clicks, Back ends it. Ends by itself on room off and when an app opens or closes; not while the recorded app is in front. *Check on the box:* the pointer jumps to the middle (the box's `mouse.setxy` may lack the screen), shows while moving, and the click lands.
+- [ ] *Next:* picking a recorded show or a Continue Watching item starts it behind the home screen, and the menu stays in front (Dec 5). Window state asked for while it is stuck.
 
 ---
 
@@ -118,7 +120,7 @@ Built **from scratch**, with the **Kaleidescape driver as the only reference** (
 - [x] Transport: Play/Pause (won't toggle MythTV the wrong way), Stop, Skip, Scan, Page, digits. In apps Play, Pause and Stop are one toggle (see the checks below). Stop also ends a library video in the box's other player, Mpv, through the helper (`chewbox-ctl.sh stop`), and the home screen comes back after it.
 - [x] **Kaleidescape-style key bindings**: Record, Guide, Info, *, #, Red/Green/Yellow/Blue, Ch ±, DVR each have a "while playing" and an "in menus" property. **Record = Stream Record for now — change the property when one-button record lands.** Guide and Favorites are not sent into apps (in Chrome they open the find bar and a second window).
 - [x] Room select → shows Chew Box home (unless something's playing; the helper is asked too, because the box's status line can call a video in Mpv stopped). Room off → closes the app / stops MythTV, **never during a recording**. It asks the helper first, and closes an app whose recording ended on its timer (that app would keep the room silent).
-- [x] Programming: Launch App (list read from the box), Play Library Item, Run Action, Go Home, Stop Playback, Stream Record, Restart MythTV Frontend. Launch App, Play Library Item, Stop Playback and Run Action "Web Browser" are refused while a stream recording runs.
+- [x] Programming: Launch App (list read from the box), Play Library Item, Run Action, Go Home, Stop Playback, Stream Record, Set Upscaler, Set Mouse Mode, Restart MythTV Frontend. Launch App, Play Library Item, Stop Playback and Run Action "Web Browser" are refused while a stream recording runs.
 - [x] Events + variables for lighting/automation: Power, Playback Started/Paused/Stopped, App Opened/Closed, Recording Started/Stopped, Refused While Recording, Online/Offline.
 - [x] Safety: the `:6555` API runs its arguments through a shell, so the driver only sends a fixed whitelist of requests with checked arguments (tests try injection strings).
 

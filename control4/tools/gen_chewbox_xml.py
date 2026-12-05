@@ -16,9 +16,9 @@ from xml.sax.saxutils import escape
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(os.path.dirname(HERE), "chewbox", "driver.xml")
 NAME = "chewbox"            # folder name == .c4z name == controller://driver/<NAME>/
-VERSION = 6   # integer Composer compares on "Update Driver": bump with every release (1.3.0 = 4, 1.4.0 = 5,
+VERSION = 7   # integer Composer compares on "Update Driver": bump with every release (1.3.0 = 4, 1.4.0 = 5,
               # 1.4.0 without <combo> = 6: a combo driver is its own proxy, so Composer made no media
-              # player device and no HDMI connections; seen in Composer Dec 2026)
+              # player device and no HDMI connections; seen in Composer Dec 2026; 1.4.1 Mouse Mode = 7)
 
 # Everything a configurable key can do. "No action" first.
 ACTIONS = [
@@ -26,7 +26,7 @@ ACTIONS = [
     "Info", "Guide", "Subtitles", "Page Up", "Page Down", "Skip Ahead",
     "Skip Back", "Play/Pause", "Stop", "Exit App", "Web Browser",
     "MythTV Search", "MythTV Recordings", "Favorites",
-    "Delete", "Tab", "Toggle Upscaler",
+    "Delete", "Tab", "Toggle Upscaler", "Mouse Mode",
 ]
 
 # (key label, default while something plays, default while in menus)
@@ -35,7 +35,7 @@ BOUND_KEYS = [
     ("Guide",        "Guide",         "Home"),
     ("Info",         "Info",          "Info"),
     ("*",            "Subtitles",     "Menu"),
-    ("#",            "No action",     "No action"),
+    ("#",            "Mouse Mode",    "Mouse Mode"),
     ("Red",          "Exit App",      "Exit App"),
     ("Green",        "Home",          "Home"),
     ("Yellow",       "Skip Back",     "Page Up"),
@@ -58,7 +58,9 @@ EVENTS = [
     ("Chew Box Online", "When NAME answers again after being unreachable"),
     ("Chew Box Offline", "When NAME stops answering"),
     # new events go at the end: Composer programming refers to events by number
-    ("Refused While Recording", "When NAME did not open an app or the web browser, play a library item or stop playback, because a stream recording is running"),
+    ("Refused While Recording", "When NAME did not open an app or the web browser, play a library item, stop playback or use Mouse Mode, because a stream recording is running"),
+    ("Mouse Mode On", "When the remote starts working the NAME pointer (arrows move it, OK clicks, Back ends it)"),
+    ("Mouse Mode Off", "When the remote goes back to sending keys to NAME"),
 ]
 
 
@@ -136,6 +138,7 @@ def main():
         command("Stop Playback", "Stop playback and close the app on NAME"),
         command("Stream Record", "Start or stop a stream recording on NAME"),
         command("Set Upscaler", "Turn the NAME upscaler PARAM1", [("Mode", "LIST", ["On", "Off", "Toggle"])]),
+        command("Set Mouse Mode", "Turn Mouse Mode on NAME PARAM1", [("Mode", "LIST", ["On", "Off", "Toggle"])]),
         command("Restart MythTV Frontend", "Restart the MythTV frontend on NAME"),
     ]
     actions = [("Test Connection", "TEST_CONNECTION"), ("Refresh App List", "REFRESH_APPS"),

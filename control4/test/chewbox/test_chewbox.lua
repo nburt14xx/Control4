@@ -896,6 +896,129 @@ test("key.chanprev is gone (the box sends a lone Alt for it)", function()
 end)
 
 ------------------------------------------------------------------------------
+-- Mouse Mode: the remote works the box's pointer (pages that only answer a click)
+------------------------------------------------------------------------------
+local function count(list, v) local n = 0 for _, x in ipairs(list) do if x == v then n = n + 1 end end return n end
+local function inApp() CB.ApplyStatus(CB.ParsePlayback("Video Playback is active (App open: Netflix:0)")) end
+
+test("the pointer requests are on the whitelist, exactly", function()
+  for _, r in ipairs({ "mouse.click", "mouse.up", "mouse.left2x", "mouse.down4x", "mouse.right8x", "mouse.setxy?960,540" }) do
+    assert(CB.Allowed(r), r)
+  end
+  for _, r in ipairs({ "mouse.setxy?1,1", "mouse.setxy?960,540;id", "mouse.ul", "mouse.getxy", "mouse.up16x",
+    "mouse.click2", "mouse.", "mouse mode" }) do
+    assert(not CB.Allowed(r), "should refuse: " .. r)
+  end
+end)
+
+test("Mouse Mode: a bound button turns it on, the pointer goes to the middle and shows", function()
+  inApp()
+  Properties["Playing: Blue key"] = "Mouse Mode"
+  ReceivedFromProxy(5002, "PROGRAM_D", {})
+  eq(CB.S.mouse, true); eq(fake.vars.MOUSE_MODE, "1"); eq(fake.events[#fake.events], "Mouse Mode On")
+  answer("mouse.setxy?960,540"); answer("mouse.right"); answer("mouse.left")
+  assert(fake.props.Status:find("Mouse Mode"), fake.props.Status)
+  -- the arrows move the pointer, not the page, and Left is not the box's Back
+  for _, k in ipairs({ "UP", "LEFT" }) do ReceivedFromProxy(5002, k, {}); drain(); advance(400) end
+  eq(count(sent(), "mouse.up2x"), 1); eq(count(sent(), "mouse.left2x"), 1)
+  eq(count(sent(), "key.up") + count(sent(), "key.left"), 0)
+  -- OK clicks; right after a move no nudge first
+  ReceivedFromProxy(5002, "ENTER", {}); answer("mouse.click")
+  -- after a pause the pointer is nudged (shown, out of the hider's way) and then clicked
+  advance(1000)
+  ReceivedFromProxy(5002, "OK", {}); answer("mouse.right"); answer("mouse.left"); answer("mouse.click")
+  -- other keys work as usual
+  ReceivedFromProxy(5002, "PAUSE", {}); answer("key.pause")
+  -- Back ends it and sends nothing; then the arrows are keys again
+  ReceivedFromProxy(5002, "CANCEL", {})
+  eq(CB.S.mouse, false); eq(fake.vars.MOUSE_MODE, "0"); eq(fake.events[#fake.events], "Mouse Mode Off")
+  eq(#unanswered(), 0)
+  assert(not fake.props.Status:find("Mouse"), fake.props.Status)
+  ReceivedFromProxy(5002, "UP", {}); answer("key.up")
+end)
+
+test("Mouse Mode: the action again, Run Action and Set Mouse Mode", function()
+  CB.RunAction("Mouse Mode"); eq(CB.S.mouse, true); drain()
+  CB.RunAction("Mouse Mode"); eq(CB.S.mouse, false)
+  ExecuteCommand("Set Mouse Mode", { Mode = "On" }); eq(CB.S.mouse, true); drain()
+  ExecuteCommand("Set Mouse Mode", { Mode = "On" }); eq(#unanswered(), 0, "already on: nothing again")
+  ExecuteCommand("Run Action", { Action = "Mouse Mode" }); eq(CB.S.mouse, false)
+  ExecuteCommand("Set Mouse Mode", { Mode = "Toggle" }); eq(CB.S.mouse, true); drain()
+  ExecuteCommand("Set Mouse Mode", { Mode = "Off" }); eq(CB.S.mouse, false)
+  eq(CB.HandleCommand("Set Mouse Mode", { Mode = "sideways" }), false)
+end)
+
+test("Mouse Mode: a held arrow speeds up and stops on release, without piling up", function()
+  CB.SetMouseMode("On"); drain()
+  local before = #fake.posts
+  ReceivedFromProxy(5002, "START_RIGHT", {}); answer("mouse.right2x")
+  advance(450 + 120); answer("mouse.right4x")
+  advance(120); answer("mouse.right4x")
+  -- an unanswered step holds the next ones back
+  advance(120); local waiting = #unanswered(); advance(120 * 5)
+  eq(#unanswered(), waiting, "no pile-up")
+  drain()
+  for _ = 1, 6 do advance(120); drain() end
+  assert(count(sent(), "mouse.right8x") >= 1, "faster after a while")
+  ReceivedFromProxy(5002, "STOP_RIGHT", {})
+  local after = #fake.posts
+  advance(3000)
+  eq(#fake.posts, after, "stopped on release")
+  assert(after - before >= 6)
+  -- START_x plus a plain x for one tap is one step
+  ReceivedFromProxy(5002, "START_DOWN", {}); ReceivedFromProxy(5002, "DOWN", {}); ReceivedFromProxy(5002, "STOP_DOWN", {})
+  drain()
+  eq(count(sent(), "mouse.down2x"), 1)
+  -- a lost STOP_ ends the repeat by itself
+  ReceivedFromProxy(5002, "START_UP", {})
+  for _ = 1, 80 do advance(120); drain() end
+  eq(CB.Holding(), nil)
+end)
+
+test("Mouse Mode: plain presses close together (a repeating remote) speed up too", function()
+  CB.SetMouseMode("On"); drain()
+  for _ = 1, 10 do ReceivedFromProxy(5002, "DOWN", {}); drain(); advance(150) end
+  eq(count(sent(), "mouse.down2x"), 3); eq(count(sent(), "mouse.down4x"), 5); eq(count(sent(), "mouse.down8x"), 2)
+  -- a pause starts slow again
+  advance(500)
+  ReceivedFromProxy(5002, "DOWN", {}); drain()
+  eq(count(sent(), "mouse.down2x"), 4)
+  -- the box falling behind skips steps rather than queueing them
+  local n = #fake.posts
+  for _ = 1, 8 do ReceivedFromProxy(5002, "LEFT", {}) end
+  assert(#fake.posts - n <= 1 and CB.QueueLength() <= 3, "queue " .. CB.QueueLength())
+end)
+
+test("Mouse Mode ends when the room turns off or the window in front changes", function()
+  ReceivedFromProxy(5002, "ON", {}); drain("Playback is stopped")
+  CB.SetMouseMode("On"); drain()
+  ReceivedFromProxy(5002, "OFF", {}); drain()
+  eq(CB.S.mouse, false)
+  ReceivedFromProxy(5002, "ON", {}); drain("Playback is stopped")
+  inApp()
+  CB.SetMouseMode("On"); drain()
+  CB.ApplyStatus(CB.ParsePlayback("Playback is stopped"))     -- the app closed: the home screen is in front
+  eq(CB.S.mouse, false); eq(fake.events[#fake.events], "Mouse Mode Off")
+  ReceivedFromProxy(5002, "DOWN", {}); answer("key.down")
+end)
+
+test("Mouse Mode is not started, and ends, while the app in front is being recorded", function()
+  CB.Post("ctl:status"); answer(CTL .. "status", "recording=Netflix:0\n")
+  CB.ApplyStatus(CB.ParsePlayback("Video Playback is stopped (App open: Netflix:0, App Recording: Netflix:0)"))
+  CB.Post("ctl:rec"); answer(CTL .. "rec", "recording=Netflix:0\nappopen=1\nfront=app\n")
+  CB.SetMouseMode("On")
+  eq(CB.S.mouse, false); eq(fake.events[#fake.events], "Refused While Recording"); eq(#unanswered(), 0)
+  -- MythTV in front (the box's normal case): Mouse Mode works there
+  CB.Post("ctl:rec"); answer(CTL .. "rec", "recording=Netflix:0\nappopen=1\nfront=mythtv\n")
+  CB.SetMouseMode("On"); eq(CB.S.mouse, true); drain()
+  -- the recorded app comes back in front: the next pointer key ends Mouse Mode instead of moving or clicking
+  CB.Post("ctl:rec"); answer(CTL .. "rec", "recording=Netflix:0\nappopen=1\nfront=app\n")
+  ReceivedFromProxy(5002, "ENTER", {})
+  eq(CB.S.mouse, false); eq(#unanswered(), 0)
+  eq(fake.events[#fake.events], "Refused While Recording")
+end)
+
+------------------------------------------------------------------------------
 -- driver.xml and driver.lua agree
 ------------------------------------------------------------------------------
 test("every action in driver.xml is known to the driver, and back", function()
@@ -906,7 +1029,8 @@ test("every action in driver.xml is known to the driver, and back", function()
     item = item:gsub("&amp;", "&")
     listed[item] = true
     assert(CB.ACTIONS[item] ~= nil, "driver.lua lacks action " .. item)
-    if CB.ACTIONS[item] then assert(CB.Allowed(CB.ACTIONS[item]), "action not allowed: " .. item) end
+    local req = CB.ACTIONS[item]
+    if req then assert(CB.Allowed(req) or CB.LOCAL_ACTIONS[req], "action not allowed: " .. item) end
   end
   for name in pairs(CB.ACTIONS) do
     assert(listed[name] or name == "No action", "driver.xml lacks action " .. name)
@@ -918,7 +1042,7 @@ test("every action in driver.xml is known to the driver, and back", function()
   for _, req in pairs(CB.FIXED_KEYS) do assert(CB.Allowed(req), req) end
   for _, ev in ipairs({ "Power On", "Power Off", "Playback Started", "Playback Paused", "Playback Stopped",
     "App Opened", "App Closed", "Recording Started", "Recording Stopped", "Refused While Recording",
-    "Chew Box Online", "Chew Box Offline" }) do
+    "Chew Box Online", "Chew Box Offline", "Mouse Mode On", "Mouse Mode Off" }) do
     assert(xml:find("<name>" .. ev .. "</name>", 1, true), "event missing in xml: " .. ev)
   end
 end)

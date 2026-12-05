@@ -6,8 +6,8 @@
   <name>Chew Box</name>
   <model>Chew Box (Modulus M2)</model>
   <created>2026-12-04 12:00</created>
-  <modified>2026-12-05 01:54</modified>
-  <version>6</version>
+  <modified>2026-12-05 02:25</modified>
+  <version>7</version>
   <search_type>chewbox:media_player</search_type>
   <identify_text>Enter the Chew Box IP address in Properties</identify_text>
   <small image_source="c4z">icons/device_sm.png</small>
@@ -83,7 +83,17 @@
     <event>
       <id>12</id>
       <name>Refused While Recording</name>
-      <description>When NAME did not open an app or the web browser, play a library item or stop playback, because a stream recording is running</description>
+      <description>When NAME did not open an app or the web browser, play a library item, stop playback or use Mouse Mode, because a stream recording is running</description>
+    </event>
+    <event>
+      <id>13</id>
+      <name>Mouse Mode On</name>
+      <description>When the remote starts working the NAME pointer (arrows move it, OK clicks, Back ends it)</description>
+    </event>
+    <event>
+      <id>14</id>
+      <name>Mouse Mode Off</name>
+      <description>When the remote goes back to sending keys to NAME</description>
     </event>
   </events>
 
@@ -227,6 +237,7 @@
           <item>Delete</item>
           <item>Tab</item>
           <item>Toggle Upscaler</item>
+          <item>Mouse Mode</item>
         </items>
         <default>Stream Record</default>
         <readonly>false</readonly>
@@ -259,6 +270,7 @@
           <item>Delete</item>
           <item>Tab</item>
           <item>Toggle Upscaler</item>
+          <item>Mouse Mode</item>
         </items>
         <default>Guide</default>
         <readonly>false</readonly>
@@ -291,6 +303,7 @@
           <item>Delete</item>
           <item>Tab</item>
           <item>Toggle Upscaler</item>
+          <item>Mouse Mode</item>
         </items>
         <default>Info</default>
         <readonly>false</readonly>
@@ -323,6 +336,7 @@
           <item>Delete</item>
           <item>Tab</item>
           <item>Toggle Upscaler</item>
+          <item>Mouse Mode</item>
         </items>
         <default>Subtitles</default>
         <readonly>false</readonly>
@@ -355,8 +369,9 @@
           <item>Delete</item>
           <item>Tab</item>
           <item>Toggle Upscaler</item>
+          <item>Mouse Mode</item>
         </items>
-        <default>No action</default>
+        <default>Mouse Mode</default>
         <readonly>false</readonly>
       </property>
       <property>
@@ -387,6 +402,7 @@
           <item>Delete</item>
           <item>Tab</item>
           <item>Toggle Upscaler</item>
+          <item>Mouse Mode</item>
         </items>
         <default>Exit App</default>
         <readonly>false</readonly>
@@ -419,6 +435,7 @@
           <item>Delete</item>
           <item>Tab</item>
           <item>Toggle Upscaler</item>
+          <item>Mouse Mode</item>
         </items>
         <default>Home</default>
         <readonly>false</readonly>
@@ -451,6 +468,7 @@
           <item>Delete</item>
           <item>Tab</item>
           <item>Toggle Upscaler</item>
+          <item>Mouse Mode</item>
         </items>
         <default>Skip Back</default>
         <readonly>false</readonly>
@@ -483,6 +501,7 @@
           <item>Delete</item>
           <item>Tab</item>
           <item>Toggle Upscaler</item>
+          <item>Mouse Mode</item>
         </items>
         <default>Skip Ahead</default>
         <readonly>false</readonly>
@@ -515,6 +534,7 @@
           <item>Delete</item>
           <item>Tab</item>
           <item>Toggle Upscaler</item>
+          <item>Mouse Mode</item>
         </items>
         <default>Skip Ahead</default>
         <readonly>false</readonly>
@@ -547,6 +567,7 @@
           <item>Delete</item>
           <item>Tab</item>
           <item>Toggle Upscaler</item>
+          <item>Mouse Mode</item>
         </items>
         <default>Skip Back</default>
         <readonly>false</readonly>
@@ -579,6 +600,7 @@
           <item>Delete</item>
           <item>Tab</item>
           <item>Toggle Upscaler</item>
+          <item>Mouse Mode</item>
         </items>
         <default>Home</default>
         <readonly>false</readonly>
@@ -617,6 +639,7 @@
           <item>Delete</item>
           <item>Tab</item>
           <item>Toggle Upscaler</item>
+          <item>Mouse Mode</item>
         </items>
         <default>Stream Record</default>
         <readonly>false</readonly>
@@ -649,6 +672,7 @@
           <item>Delete</item>
           <item>Tab</item>
           <item>Toggle Upscaler</item>
+          <item>Mouse Mode</item>
         </items>
         <default>Home</default>
         <readonly>false</readonly>
@@ -681,6 +705,7 @@
           <item>Delete</item>
           <item>Tab</item>
           <item>Toggle Upscaler</item>
+          <item>Mouse Mode</item>
         </items>
         <default>Info</default>
         <readonly>false</readonly>
@@ -713,6 +738,7 @@
           <item>Delete</item>
           <item>Tab</item>
           <item>Toggle Upscaler</item>
+          <item>Mouse Mode</item>
         </items>
         <default>Menu</default>
         <readonly>false</readonly>
@@ -745,8 +771,9 @@
           <item>Delete</item>
           <item>Tab</item>
           <item>Toggle Upscaler</item>
+          <item>Mouse Mode</item>
         </items>
-        <default>No action</default>
+        <default>Mouse Mode</default>
         <readonly>false</readonly>
       </property>
       <property>
@@ -777,6 +804,7 @@
           <item>Delete</item>
           <item>Tab</item>
           <item>Toggle Upscaler</item>
+          <item>Mouse Mode</item>
         </items>
         <default>Exit App</default>
         <readonly>false</readonly>
@@ -809,6 +837,7 @@
           <item>Delete</item>
           <item>Tab</item>
           <item>Toggle Upscaler</item>
+          <item>Mouse Mode</item>
         </items>
         <default>Home</default>
         <readonly>false</readonly>
@@ -841,6 +870,7 @@
           <item>Delete</item>
           <item>Tab</item>
           <item>Toggle Upscaler</item>
+          <item>Mouse Mode</item>
         </items>
         <default>Page Up</default>
         <readonly>false</readonly>
@@ -873,6 +903,7 @@
           <item>Delete</item>
           <item>Tab</item>
           <item>Toggle Upscaler</item>
+          <item>Mouse Mode</item>
         </items>
         <default>Page Down</default>
         <readonly>false</readonly>
@@ -905,6 +936,7 @@
           <item>Delete</item>
           <item>Tab</item>
           <item>Toggle Upscaler</item>
+          <item>Mouse Mode</item>
         </items>
         <default>Page Up</default>
         <readonly>false</readonly>
@@ -937,6 +969,7 @@
           <item>Delete</item>
           <item>Tab</item>
           <item>Toggle Upscaler</item>
+          <item>Mouse Mode</item>
         </items>
         <default>Page Down</default>
         <readonly>false</readonly>
@@ -969,6 +1002,7 @@
           <item>Delete</item>
           <item>Tab</item>
           <item>Toggle Upscaler</item>
+          <item>Mouse Mode</item>
         </items>
         <default>Home</default>
         <readonly>false</readonly>
@@ -1026,6 +1060,7 @@
               <item>Delete</item>
               <item>Tab</item>
               <item>Toggle Upscaler</item>
+              <item>Mouse Mode</item>
             </items>
           </param>
         </params>
@@ -1045,6 +1080,21 @@
       <command>
         <name>Set Upscaler</name>
         <description>Turn the NAME upscaler PARAM1</description>
+        <params>
+          <param>
+            <name>Mode</name>
+            <type>LIST</type>
+            <items>
+              <item>On</item>
+              <item>Off</item>
+              <item>Toggle</item>
+            </items>
+          </param>
+        </params>
+      </command>
+      <command>
+        <name>Set Mouse Mode</name>
+        <description>Turn Mouse Mode on NAME PARAM1</description>
         <params>
           <param>
             <name>Mode</name>

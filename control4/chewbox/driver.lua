@@ -21,7 +21,7 @@
   its property, or ACTIONS["Stream Record"] here.
 ]]
 
-DRIVER_VERSION = "1.4.0"
+DRIVER_VERSION = "1.4.1"
 
 local PROXY_BINDING = 5002
 local NET_BINDING = 6001
@@ -41,6 +41,10 @@ local DEBUG_AUTO_OFF_MS = 2 * 60 * 60 * 1000
 -- that moment arrives with Alt held: Alt+6 restarts the box. So the next key
 -- waits this long after those.
 local KEY_GAP_MS = 500
+-- Mouse Mode (see "Mouse Mode" below)
+local MOUSE_REPEAT_MS = 120       -- a held arrow moves the pointer this often
+local MOUSE_STREAK_MS = 300       -- plain arrow presses this close together count as one held key
+local MOUSE_SHOWN_MS = 700        -- the box shows the pointer this long after a move (it hides it after 1 s)
 
 CB = CB or {}   -- driver internals, global so the test harness can reach them
 
@@ -92,9 +96,17 @@ local CTL = set({ "ctl:status", "ctl:upscale on", "ctl:upscale off", "ctl:upscal
 -- helper commands whose answer is not the status list
 local CTL_NO_STATUS = set({ "ctl:front", "ctl:mythtv", "ctl:stop" })
 
+-- The box's pointer (Mouse Mode): mouse.<direction> moves it 10 px, with
+-- 2x/4x/8x 20/40/80 px; mouse.click clicks the left button where it is;
+-- mouse.setxy?X,Y puts it at X,Y. Only these exact strings are sent.
+local MOUSE = set({ "mouse.click", "mouse.setxy?960,540" })
+for _, d in ipairs({ "up", "down", "left", "right" }) do
+  for _, sp in ipairs({ "", "2x", "4x", "8x" }) do MOUSE["mouse." .. d .. sp] = true end
+end
+
 local function Allowed(req)
   if type(req) ~= "string" or #req > 80 then return false end
-  if FIXED[req] or CTL[req] then return true end
+  if FIXED[req] or CTL[req] or MOUSE[req] then return true end
   local k = req:match("^key%.(.+)$")
   if k then return KEYS[k] == true end
   local app = req:match("^play%.app:(.+)$")
@@ -109,6 +121,8 @@ CB.Allowed = Allowed
 -- Action catalog for bindable keys and the "Run Action" command.
 -- Names must match the LIST items in driver.xml (tools/gen_chewbox_xml.py).
 ------------------------------------------------------------------------------
+local MOUSE_TOGGLE = "mouse mode"   -- the Mouse Mode action: handled by the driver, never sent
+CB.LOCAL_ACTIONS = { [MOUSE_TOGGLE] = true }
 local ACTIONS = {
   ["No action"]         = false,
   ["Stream Record"]     = "key.streamrecord",   -- TODO(record): one-button Record lands here
@@ -134,6 +148,7 @@ local ACTIONS = {
   ["Delete"]            = "key.delete",
   ["Tab"]               = "key.tab",
   ["Toggle Upscaler"]   = "ctl:upscale toggle",
+  ["Mouse Mode"]        = MOUSE_TOGGLE,
 }
 CB.ACTIONS = ACTIONS
 
@@ -216,6 +231,7 @@ local S = {
   statusText = "",
   apps = {},
   appsFallback = false, -- apps is the standard list: the box listed none
+  mouse = false,        -- Mouse Mode: the arrows move the box's pointer, OK clicks
 }
 CB.S = S
 
@@ -422,6 +438,7 @@ function CB.RefreshStatusText()
   elseif S.playback == "playing" then t = t .. ", playing"
   elseif S.playback == "paused" then t = t .. ", paused" end
   if S.recording then t = t .. ", recording" .. (S.recApp ~= "" and (" " .. S.recApp) or "") end
+  if S.mouse then t = t .. ", Mouse Mode" end
   CB.SetStatus(t)
 end
 
@@ -494,6 +511,8 @@ function CB.ApplyStatus(r)
     if not first then
       if S.app ~= "" then fire("App Opened") else fire("App Closed") end
     end
+    -- another window is in front now: the arrows go back to being keys
+    if S.mouse then CB.SetMouseMode("off") end
   end
   if prev.recording ~= S.recording then CB.RecordingChanged(first) end
   -- When a video ends the box leaves its old MythTV menu in front: bring the
@@ -816,6 +835,7 @@ function CB.RunAction(name)
   local req = ACTIONS[name]
   if req == nil then dbg("unknown action", name) return false end
   if req == false then return true end
+  if req == MOUSE_TOGGLE then return CB.SetMouseMode("toggle") end
   if NOT_IN_APPS[req] and CB.InApp() then dbg("not sent inside an app:", req) return false end
   if REC_UNSAFE[req] and recordingInApp() then dbg("not sent while the app is recording:", req) return true end
   if req == "key.stop" then return CB.SendStop() end
@@ -887,6 +907,132 @@ CB.StopHold = stopHold
 function CB.Holding() return hold and hold.cmd or nil end
 
 ------------------------------------------------------------------------------
+-- Mouse Mode. Some pages in the streaming apps only answer a click: the
+-- arrow keys scroll them but never reach their buttons. While Mouse Mode is
+-- on the remote works the box's pointer through its API: the arrows move it
+-- (a tap 20 px, faster while held), OK clicks, and Back ends Mouse Mode (so
+-- does the Mouse Mode action again). Every other key works as usual. It also
+-- ends when the room turns off or the window in front changes (an app opens
+-- or closes), and it is not started, and ends, while the app in front is the
+-- one being recorded: a pointer over it, or a click, would be in the recording.
+-- The box hides a pointer that has not moved for a second (unclutter), and a
+-- move shows it again: so a click after a pause first nudges the pointer
+-- (right and back), which shows where it lands and moves the hider's window
+-- out of the way of the click.
+------------------------------------------------------------------------------
+local MOUSE_DIR = { UP = "up", DOWN = "down", LEFT = "left", RIGHT = "right" }
+local MOUSE_CLICK = set({ "ENTER", "OK", "SELECT" })
+local MOUSE_END = set({ "CANCEL", "BACK", "EXIT" })
+-- the middle of the screen: apps run at 1920x1080 (the box's stswitch4k=n)
+local MOUSE_CENTER = "mouse.setxy?960,540"
+
+local mouseShown, mouseShownTimer = false, nil
+local function mouseSend(req)
+  CB.Send(req)
+  mouseShown = true
+  mouseShownTimer = stopTimer(mouseShownTimer)
+  mouseShownTimer = startTimer(MOUSE_SHOWN_MS, function() mouseShown = false end)
+end
+
+-- A run of plain presses close together (a remote that repeats a held key
+-- that way) speeds up like a held key does.
+local streak = { cmd = nil, n = 0, timer = nil }
+local function mouseStep(cmd)
+  if streak.cmd ~= cmd then streak.cmd, streak.n = cmd, 0 end
+  streak.n = streak.n + 1
+  streak.timer = stopTimer(streak.timer)
+  streak.timer = startTimer(MOUSE_STREAK_MS, function() streak.cmd, streak.n = nil, 0 end)
+  if CB.QueueLength() >= 3 then dbg("mouse: step skipped, the box is behind") return end
+  local speed = streak.n <= 3 and "2x" or (streak.n <= 8 and "4x" or "8x")
+  mouseSend("mouse." .. MOUSE_DIR[cmd] .. speed)
+end
+
+local function mouseClick()
+  if not mouseShown then
+    mouseSend("mouse.right")
+    mouseSend("mouse.left")
+  end
+  CB.Send("mouse.click")
+end
+
+local function startMouseHold(cmd)
+  stopHold()
+  if tap.plain == cmd then tap.plain = nil else mouseStep(cmd) end
+  noteTap("start", cmd)
+  local h = { cmd = cmd, elapsed = 0, n = 0 }
+  hold = h
+  h.timer = startTimer(HOLD_FIRST_DELAY_MS, function()
+    if hold ~= h then return end
+    h.timer = startTimer(MOUSE_REPEAT_MS, function()
+      if hold ~= h then return end
+      h.elapsed = h.elapsed + MOUSE_REPEAT_MS
+      if h.elapsed >= HOLD_MAX_MS then stopHold() return end   -- lost STOP_x
+      if CB.QueueLength() == 0 then                             -- never pile up
+        h.n = h.n + 1
+        mouseSend("mouse." .. MOUSE_DIR[cmd] .. (h.n <= 4 and "4x" or "8x"))
+      end
+    end, true)
+  end)
+end
+
+-- mode: "On", "Off" or "Toggle" (any case)
+function CB.SetMouseMode(mode)
+  local m = tostring(mode or ""):lower()
+  local on
+  if m == "on" then on = true
+  elseif m == "off" then on = false
+  elseif m == "toggle" then on = not S.mouse
+  else dbg("bad mouse mode", mode) return false end
+  if on == S.mouse then return true end
+  stopHold()
+  if on and recordingInApp() then
+    dbg("no Mouse Mode while the app in front records", S.recApp)
+    fire("Refused While Recording")
+    return true
+  end
+  S.mouse = on
+  streak.cmd, streak.n = nil, 0
+  setVar("MOUSE_MODE", on and "1" or "0")
+  fire(on and "Mouse Mode On" or "Mouse Mode Off")
+  if on then
+    -- to the middle of the screen, and shown there
+    CB.Send(MOUSE_CENTER)
+    mouseSend("mouse.right")
+    mouseSend("mouse.left")
+  end
+  CB.RefreshStatusText()
+  return true
+end
+
+-- A proxy command while Mouse Mode is on: true when handled here, nil when
+-- it goes on as usual.
+function CB.MouseCommand(cmd)
+  local base, stopped = cmd:match("^START_(.+)$"), cmd:match("^STOP_(.+)$")
+  local key = base or stopped or cmd
+  if not (MOUSE_DIR[key] or MOUSE_CLICK[key] or MOUSE_END[key]) then return nil end
+  if stopped then
+    if hold and hold.cmd == stopped then stopHold() end
+    return true
+  end
+  if recordingInApp() then
+    dbg("Mouse Mode ends: the app in front records", S.recApp)
+    CB.SetMouseMode("off")
+    fire("Refused While Recording")
+    return true
+  end
+  if base then
+    if MOUSE_DIR[base] then startMouseHold(base) end
+    return true                      -- START_ENTER and the like: the plain command follows
+  end
+  if MOUSE_END[cmd] then return CB.SetMouseMode("off") end
+  if MOUSE_CLICK[cmd] then mouseClick() return true end
+  if tap.start == cmd then tap.start = nil return true end   -- START_x already moved it
+  noteTap("plain", cmd)
+  mouseStep(cmd)
+  return true
+end
+
+------------------------------------------------------------------------------
 -- Power
 ------------------------------------------------------------------------------
 function CB.PowerOn()
@@ -920,6 +1066,7 @@ function CB.PowerOff()
   S.power = false
   setVar("POWER_STATE", "0")
   stopHold()
+  CB.SetMouseMode("off")
   if wasOn then fire("Power Off") end
   local mode = Properties["When Room Turns Off"] or ""
   if mode ~= "Leave Chew Box as is" then
@@ -952,6 +1099,10 @@ function CB.HandleProxyCommand(cmd, params)
 
   if cmd == "ON" then CB.PowerOn() return true end
   if cmd == "OFF" then CB.PowerOff() return true end
+  if S.mouse then
+    local handled = CB.MouseCommand(cmd)
+    if handled ~= nil then return handled end
+  end
   if recordingInApp() and NOT_WHILE_RECORDING[cmd:match("^START_(.+)$") or cmd] then
     dbg("not sent while the app is recording:", cmd)
     return true
@@ -1014,9 +1165,9 @@ function CB.HandleCommand(cmd, params)
     elseif a == "REFRESH_APPS" then
       CB.RefreshApps(function(ok) print("[Chew Box] apps: " .. (ok and table.concat(S.apps, ", ") or "refresh failed")) end)
     elseif a == "PRINT_STATUS" then
-      print(string.format("[Chew Box] url=%s online=%s power=%s playback=%s engine=%s app=%s recording=%s%s queue=%d",
+      print(string.format("[Chew Box] url=%s online=%s power=%s playback=%s engine=%s app=%s recording=%s%s mouse=%s queue=%d",
         tostring(CB.BaseURL()), tostring(S.online), tostring(S.power), S.playback, S.engine, S.app,
-        tostring(S.recording), S.recByHelper and " (from helper)" or "", CB.QueueLength()))
+        tostring(S.recording), S.recByHelper and " (from helper)" or "", tostring(S.mouse), CB.QueueLength()))
     end
     return true
   end
@@ -1031,6 +1182,7 @@ function CB.HandleCommand(cmd, params)
   if cmd == "Stop Playback" then return CB.StopPlayback() end
   if cmd == "Stream Record" then return CB.RunAction("Stream Record") end
   if cmd == "Set Upscaler" then return CB.SetUpscaler(params["Mode"]) end
+  if cmd == "Set Mouse Mode" then return CB.SetMouseMode(params["Mode"]) end
   if cmd == "Restart MythTV Frontend" then return CB.Send("sys.restart.MFE") end
   dbg("unknown command", cmd)
   return false
@@ -1088,6 +1240,7 @@ function OnDriverInit()
     C4:AddVariable("RECORDING", "0", "BOOL")
     C4:AddVariable("RECORDING_APP", "", "STRING")
     C4:AddVariable("UPSCALER", "0", "BOOL")
+    C4:AddVariable("MOUSE_MODE", "0", "BOOL")
   end
 end
 
