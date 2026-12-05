@@ -1,3 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
 <devicedata>
   <copyright>Chew Box driver. Written for the owner's own Modulus M2.</copyright>
   <creator>Chew Box</creator>
@@ -5,19 +6,18 @@
   <name>Chew Box</name>
   <model>Chew Box (Modulus M2)</model>
   <created>2026-12-04 12:00</created>
-  <modified>2026-12-05 01:19</modified>
-  <version>5</version>
+  <modified>2026-12-05 01:54</modified>
+  <version>6</version>
   <search_type>chewbox:media_player</search_type>
   <identify_text>Enter the Chew Box IP address in Properties</identify_text>
   <small image_source="c4z">icons/device_sm.png</small>
   <large image_source="c4z">icons/device_lg.png</large>
   <proxies qty="1">
-    <proxy proxybindingid="5002" name="Chew Box" image_source="c4z" small_image="icons/device_sm.png" large_image="icons/device_lg.png">media_player</proxy>
+    <proxy proxybindingid="5002" name="Chew Box" primary="True" image_source="c4z" small_image="icons/device_sm.png" large_image="icons/device_lg.png">media_player</proxy>
   </proxies>
   <driver>DriverWorks</driver>
   <control>lua_gen</control>
   <controlmethod>ip</controlmethod>
-  <combo>True</combo>
   <composer_categories>
     <category>Audio/Video</category>
   </composer_categories>
@@ -1133,6 +1133,8 @@
       <videosource>False</videosource>
       <classes>
         <class><classname>HDMI</classname></class>
+        <class><classname>STEREO</classname></class>
+        <class><classname>DIGITAL_COAX</classname></class>
         <class><classname>DIGITAL_OPTICAL</classname></class>
       </classes>
     </connection>

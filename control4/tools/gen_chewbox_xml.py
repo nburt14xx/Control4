@@ -16,7 +16,9 @@ from xml.sax.saxutils import escape
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(os.path.dirname(HERE), "chewbox", "driver.xml")
 NAME = "chewbox"            # folder name == .c4z name == controller://driver/<NAME>/
-VERSION = 5   # integer Composer compares on "Update Driver": bump with every release (1.3.0 = 4, 1.4.0 = 5)
+VERSION = 6   # integer Composer compares on "Update Driver": bump with every release (1.3.0 = 4, 1.4.0 = 5,
+              # 1.4.0 without <combo> = 6: a combo driver is its own proxy, so Composer made no media
+              # player device and no HDMI connections; seen in Composer Dec 2026)
 
 # Everything a configurable key can do. "No action" first.
 ACTIONS = [
@@ -139,7 +141,8 @@ def main():
     actions = [("Test Connection", "TEST_CONNECTION"), ("Refresh App List", "REFRESH_APPS"),
                ("Print Status", "PRINT_STATUS")]
 
-    xml = """<devicedata>
+    xml = """<?xml version="1.0" encoding="utf-8"?>
+<devicedata>
   <copyright>Chew Box driver. Written for the owner's own Modulus M2.</copyright>
   <creator>Chew Box</creator>
   <manufacturer>Chew Box</manufacturer>
@@ -153,12 +156,11 @@ def main():
   <small image_source="c4z">icons/device_sm.png</small>
   <large image_source="c4z">icons/device_lg.png</large>
   <proxies qty="1">
-    <proxy proxybindingid="5002" name="Chew Box" image_source="c4z" small_image="icons/device_sm.png" large_image="icons/device_lg.png">media_player</proxy>
+    <proxy proxybindingid="5002" name="Chew Box" primary="True" image_source="c4z" small_image="icons/device_sm.png" large_image="icons/device_lg.png">media_player</proxy>
   </proxies>
   <driver>DriverWorks</driver>
   <control>lua_gen</control>
   <controlmethod>ip</controlmethod>
-  <combo>True</combo>
   <composer_categories>
     <category>Audio/Video</category>
   </composer_categories>
@@ -235,6 +237,8 @@ def main():
       <videosource>False</videosource>
       <classes>
         <class><classname>HDMI</classname></class>
+        <class><classname>STEREO</classname></class>
+        <class><classname>DIGITAL_COAX</classname></class>
         <class><classname>DIGITAL_OPTICAL</classname></class>
       </classes>
     </connection>

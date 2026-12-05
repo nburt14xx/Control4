@@ -346,6 +346,11 @@ skip near its end).
 
 Composer Pro: add `chewbox.c4z`, add Chew Box to the room, bind HDMI video and
 audio ("Video - HDMI Out", "Audio - HDMI Out"), type the IP, set **Debug = Print**.
+- A Chew Box driver added before Dec 5 2026 has no media player device and no
+  HDMI connections (it was marked as its own proxy, "combo"), and updating it
+  doesn't add them: remove it from the project first, then add this one fresh.
+  In the tree it then shows with a **+** and a **Chew Box** media player under
+  it; the HDMI outputs are on that one (Connections, Control/AV).
 - Actions: **Test Connection** (prints `[Chew Box] test connection: OK` and
   the box's server version), **Refresh App List**.
 - **Pass:** Status property reads Online; Driver Version reads 1.4.0;

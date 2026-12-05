@@ -110,10 +110,14 @@ Continue / Start over, playlists and search, settings).
 
 ## F. Control4 driver
 
-Composer Pro: **Driver > Add or Update Driver or Agent**, pick `chewbox.c4z`.
-If the Chew Box driver is already in the project, this updates it; if not,
-add Chew Box to the room, bind HDMI video and audio, and type the IP
-(192.168.1.72). Set **Debug = Print**.
+Composer Pro: **Driver > Add or Update Driver or Agent**, pick `chewbox.c4z`
+(the one from Dec 5, 67,205 bytes). The Chew Box already in the project was
+built as its own proxy ("combo"), so Composer gave it no media player and no
+HDMI connections: remove it (System Design, right-click, Remove), then add
+Chew Box to the Media Room fresh. It shows with a **+** and a Chew Box media
+player under it. Type the IP (192.168.1.72), set **Debug = Print**, and in
+Connections > Control/AV select the media player under it and bind
+**Video - HDMI Out** and **Audio - HDMI Out** to what the box plugs into.
 - Actions: **Test Connection** (prints `[Chew Box] test connection: OK`),
   **Refresh App List**.
 - Status reads Online; Driver Version 1.4.0. Installed Apps most likely reads

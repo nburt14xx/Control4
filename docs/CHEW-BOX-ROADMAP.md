@@ -41,6 +41,7 @@ The at-home order is in [`CHEW-BOX-HOME-RUNBOOK.md`](CHEW-BOX-HOME-RUNBOOK.md): 
 **Found during investigation** (Dec 4 2026, all eight steps; details in the runbook's stage 1b):
 - [x] *Fixed now:* the box brings MythTV to the front when a recording starts and records the app behind it. The driver had treated that app as in front and held back Left/Right/Stop from MythTV; now the helper reports which window has the keyboard (`front=`) and the remote works MythTV during a recording.
 - [x] *Fixed now:* the box's app list (`get.apps:video`) came back with no apps; Launch App falls back to the standard list.
+- [x] *Fixed now (Composer):* the driver was marked `<combo>True</combo>` (its own proxy), so Composer made no media player device: no HDMI connections, the room couldn't select it, the remote did nothing. Built like the Shield Bridge driver now (no combo, primary proxy); an older instance must be removed and the driver added fresh.
 - [x] *Docs now:* a timer-ended recording is closed, indexed and plays in MythTV's own player (not Mpv); the timer ends on the minute (ask one minute more); with Just Add Power the box can't see the TVs go off.
 - [x] *Fixed now:* the Home hook knows the box's newer `mainmenu.sh` (mms-scripts 5.0.257, `chrome -k live`, which closes only apps and leaves MythTV in front): it keeps the box's own close and brings the home screen to the front.
 - [ ] *Next:* MythTV restarted 9 s after a recording started and killed it (it has happened before). Capture paste: investigation sheet section E.
