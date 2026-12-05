@@ -180,6 +180,18 @@ touch "$T/playing"
 check "rec: an app open" "$(kv "$(bash "$CTL" rec)" appopen)" 1
 rm -f "$T/playing"
 
+# ---- which window has the keyboard: a recording app is behind MythTV (seen on the box)
+frontcase() { printf '%s\n' "$2" >"$T/active"; check "rec: front for '$2'" "$(kv "$(bash "$CTL" rec)" front)" "$1"; }
+frontcase mythtv "MythTV Frontend"
+frontcase app    "Netflix0 - Google Chrome"
+frontcase app    "Netflix - Google Chrome"
+frontcase app    "VoiceWebSearch0 - Google Chrome"
+frontcase home   "Modulus"
+frontcase player "mythavtest"
+frontcase other  "Stream Recording"
+rm -f "$T/active"
+check "rec: front unknown when X gives no answer" "$(bash "$CTL" rec | grep -c '^front=$')" 1
+
 # ---- the box's other player (Mpv): reported by "rec", ended by "stop"
 check "rec: nothing in Mpv" "$(kv "$(bash "$CTL" rec)" altplay)" 0
 cat >"$T/ps" <<'EOF2'

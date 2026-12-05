@@ -5,7 +5,7 @@
   <name>Chew Box</name>
   <model>Chew Box (Modulus M2)</model>
   <created>2026-12-04 12:00</created>
-  <modified>2026-12-04 22:59</modified>
+  <modified>2026-12-05 01:19</modified>
   <version>5</version>
   <search_type>chewbox:media_player</search_type>
   <identify_text>Enter the Chew Box IP address in Properties</identify_text>

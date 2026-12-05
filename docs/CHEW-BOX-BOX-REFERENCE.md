@@ -175,8 +175,10 @@ open its wrapper (`modbrowser` waitloop) reacts to some of those keys **whicheve
   Favorites are not sent at all.
 - Page zoom: there is no zoom reset through the API (ctrl+0 is not an API key). Whether a zoom sticks to the app's
   profile for its next launch: **box**.
-- While a stream recording runs, the recorded app keeps the keyboard focus (seen), so keys go to it. The 1.4.0
-  driver then does not send Left/Right/Scan/Page/Play/Pause/Stop/Skip while an app is open, nor a bound key or
+- While a stream recording runs, the box keeps MythTV in front with the keyboard focus and the app behind it
+  (seen on the box; section 8), so keys go to MythTV and the 1.4.0 driver sends them as usual. Only while the
+  recording app itself is in front (the helper's `front=app`) does it hold back Left/Right/Scan/Page/Play/Pause/
+  Stop/Skip, and a bound key or
   Run Action that sends one of them (Page Up/Down, Skip Ahead/Back, Play/Pause; by default Ch ± and
   Yellow/Blue are bound to Skip or Page). Up/Down/OK/Back and digits still go (to answer an app's "Are you still
   watching?"). This needs the 1.4.0 helper: without it nothing is held back or refused, because the status line's
@@ -249,9 +251,10 @@ with an empty body (seen). In order (code, `movie-play`):
      `autonextep=y`: a **season run** (below).
    - Movies and other files: the `mythavtest` wrapper (`forceexternal=y`), status `(MAV)`. Seen:
      `mythavtest -pt --geometry 1920x1080+0+0 "<path>"`, plus a spoken title and a cover-art splash.
-   - An MKV that was never indexed plays in `Mpv` (status `(Mpv)`). That includes a stream recording that ended on
-     its timer (the box does not post-process it, section 8) or one still being written. mythavtest also retries
-     in Mpv when decoding fails in the first 20 s.
+   - An MKV with no index ("Non-indexed MKV file") plays in `Mpv` (status `(Mpv)`): a stream recording still being
+     written, one the box has not finished indexing after its timer ended, or one that was cut off (a MythTV
+     restart, a closed window). Seen on the box: a recording that ended on its timer was indexed within 5 minutes
+     and then played in mythavtest, `(MAV)`. mythavtest also retries in Mpv when decoding fails in the first 20 s.
 4. Output mode: section 10 (library movies go to 4K at the film's frame rate when the TV offers it).
 5. Restores the resume point (below) and plays.
 6. On exit: `xres -lock -d 0 hd` (back to 1080p; `hd 60` only when `stickyfps` is off) and `winctl a Frontend`:
@@ -284,12 +287,13 @@ Whether it ends a real Mpv playback cleanly: **box** (runbook stage 11).
 
 | Playing | Line |
 |---|---|
-| nothing, or MythTV at its main menu | `Playback is stopped` |
-| MythTV's player | `Playback is active (MFE)`, `Playback is paused (MFE)`, `LiveTV is active (MFE)`; in a MythTV screen with nothing playing `Video Playback is stopped (MFE)` |
+| nothing, or MythTV at its main menu | `Playback is stopped` (seen) |
+| MythTV's player | `Playback is active (MFE)`, `Playback is paused (MFE)`, `LiveTV is active (MFE)`; in a MythTV screen with nothing playing `Video Playback is stopped (MFE)` (seen, at its list of apps) |
 | mythavtest | `Video Playback is active (MAV)` (seen), `Video Playback is paused (MAV)` |
 | Mpv | `Video Playback is active (Mpv)` |
 | music in MythTV | `Music Playback is active (playing: Album/Song.mp3)` |
-| apps, recordings | sections 6 and 8 |
+| an app in front | `Video Playback is active (App open: Netflix:0)` (seen; the web browser: `VoiceWebSearch:0`) |
+| an app that records, behind MythTV | `Video Playback is stopped (App open: Netflix:0, App Recording: Netflix:0)` (seen; section 8) |
 
 - While the player starts and exits, the line is `Video Playback is ` with no state word, for a few seconds (seen).
   The driver ignores such a line and keeps what it knew; the UI's playlist watcher counts it as "not playing".
@@ -302,12 +306,15 @@ Whether it ends a real Mpv playback cleanly: **box** (runbook stage 11).
   room-on (default) would send Home and stop the video. So 1.4.0 asks the helper: its `rec` answer has
   `altplay=1` while a library video plays in Mpv (the same test as `stop`). The UI's playlist then waits for it, and
   room on sends no Home.
-- **Once MythTV's music player has played, an open app reads as stopped** (code, playback-stat.sh's last step):
-  when the last decoder line in the MythTV log is "Stopping decoder", every `stopped...` line becomes
-  `... is stopped (MFE)`, `stopped (App open: X, App Recording: Y)` included, until music plays again. The 1.4.0
-  helper's `rec` answer has `appopen=1` while an app window (`/tmp/chrome.*`) is open, and the driver then treats
-  the app as open (keys, room on/off, the recording guards). It asks the helper with every poll while an app is or
-  was open, and before every command that waits for a fresh answer.
+- **Once MythTV's music player has played, a recording app reads as stopped (MFE)** (code, playback-stat.sh's last
+  step): when the last decoder line in the MythTV log is "Stopping decoder", every `stopped...` line becomes
+  `... is stopped (MFE)`, `stopped (App open: X, App Recording: Y)` included, until music plays again. An app in
+  front reads `active (App open: ...)`, which that step leaves alone. The 1.4.0 helper's `rec` answer has
+  `recording=`, `appopen=1` while an app window (`/tmp/chrome.*`) is open, and `front=`: which window has the
+  keyboard (`app`, `mythtv`, `home`, `player`, `other`; from `xdotool getactivewindow getwindowname`). The driver
+  takes "an app is in front" from `front=` when it has one from the same poll, else from the status line. It asks
+  the helper with every poll while an app is or was open, a recording runs or the line mentions one, and before
+  every command that waits for a fresh answer.
 
 **Resume points** (code; the arithmetic seen):
 - At the end of a play `bookmark-manage.sh -s` saves the position into table `bookmarkdb` (type `Video`, keyed by
@@ -335,8 +342,19 @@ What a recording is (seen): `timeout <min>m /tmp/gsr-record.<App><n> -w <window>
 -ac aac -f 30 -cursor no -cr full -o "<file>" -a SRecord<App><n>.monitor`. HEVC + AAC in MKV, 30 fps by default
 (`srecqual` 0-8: ultra/very_high/high at 60/30/23.98 fps; read at app launch). Audio: the app's sound is moved into a
 private null sink `SRecord<App><n>`, so **the room goes silent while recording**; 2 or 6 channels depending on what
-Chrome outputs. The app window is put "below" the MythTV frontend but **keeps the keyboard focus**. Max 3 recordings.
-Refused with no sound from the app, or no connected HDMI output.
+Chrome outputs. Max 3 recordings. Refused with no sound from the app, or no connected HDMI output.
+
+**When the recording starts the box puts MythTV in front** (seen on the box, Dec 4 2026; code `startrec`: `winctl f
+Frontend; winctl b -w <app window>`): MythTV comes up at its list of apps (`stream_services.xml`) with the keyboard
+focus, and the app records behind it (gpu-screen-recorder captures the covered window: the file was whole). Then the
+box's launcher exits, key watcher included. So **the remote's keys reach MythTV, not the recorded app**, and the
+status line reads `Video Playback is stopped (App open: Netflix:0, App Recording: Netflix:0)`. To the person in the
+room the app seems to close when the recording starts. Earlier notes (from the fake box) said the app stays in
+front with the focus: wrong on the real box.
+
+The stop timer is an `at` job set to the minute: it fires at hh:mm:00 of start + duration, so a recording is short
+by the seconds past the minute it started (seen: "5" started at 19:41:51, stopped at 19:46:00, 4 min 8 s of video).
+Ask for one minute more than needed.
 
 Two ways to start:
 1. **Interactive** (`key.streamrecord`, ctrl+r): the box's dialogs. Seen, for Netflix:
@@ -357,8 +375,12 @@ Two ways to start:
    - Sends 4 Left keys first ("rewind"); for apps with click coordinates they become 4 Back clicks.
 
 How it ends (seen):
-- **Timer**: only the recorder stops. The app stays open, **the room stays silent** until the app is closed, the REC
-  marker and status line keep saying "recording", the file is not post-processed.
+- **Timer** (seen on the box): the `at` job runs `gsr-monitor.<App><n> appexit` ("'at' timeout reached => exiting
+  app"): the recorder stops, the box closes the app, the sound comes back to the room, and the file is indexed in the
+  background ("Indexing ... (in bg)"): length stored, seeking works, the library lists it, and it plays in
+  mythavtest. MythTV stays at its list of apps: `Video Playback is stopped (MFE)`. (In the fake box, which ran no
+  `at` jobs, only the recorder stopped and the app stayed open and silent: that was the simulation.) The screen-mode
+  lock the recording set stays behind (seen; section 10).
 - `modbrowser -n <App>:<n> stop` stops and post-processes, but **also kills every Chrome** (our home screen and any other
   app) and fails silently if the box already lost the recorder's pid.
 - Closing the app (play.stop, `app -k`, launching another app, ctrl+e "Yes" with a stale recorder pid) kills the
@@ -372,9 +394,16 @@ file), names only the last app, and misses recorders whose window closed. The re
 `timeout <n>m /tmp/gsr-record.<App><n> ... -o <file>` (one per recording; carries app, duration, file, elapsed time).
 
 Library: the row is inserted when recording starts (file still 0 bytes). The interactive (Edit) path files it
-correctly from the start. Nothing looks the file up again afterwards: the box's art and metadata clean-up
-(`dovidscan`) never ran in the fake box, neither at timer end nor on `modbrowser stop` (seen). In the code it only
-runs when the launcher itself stops the recording (ctrl+e "stop and exit"; code, not seen).
+correctly from the start. In the fake box nothing looked the file up again afterwards (`dovidscan` never ran). On
+the real box the file was indexed at the timer's end (above), and MythTV's video list showed "scanning" for a while
+before it played; whether art and metadata get added later: **box**.
+
+**MythTV restarted at a recording's start** (seen once, Dec 4 2026; cause unknown, the owner has seen such restarts
+before): 9 s after a 60-minute Netflix recording started, MythTV quit with nothing in its log (no crash, no
+signal). The box's start-up loop started it again, and its start-up script, as at every start, closed every Chrome
+window: it means to spare the one recording, but the app and the recorder went too, leaving a 0-byte file. A second
+recording right after worked. If it happens again, the frontend-restart capture in
+`docs/CHEW-BOX-INVESTIGATE-TONIGHT.md` (section E) collects the logs that would show why.
 
 What 1.4.0 does about all this (ours):
 - `chewbox-ctl.sh rec` lists recordings from the process list: `recording=<App>:<n>[,...]` (empty when none) and one
@@ -384,11 +413,15 @@ What 1.4.0 does about all this (ours):
 - While a recording runs, these are refused: opening an app (driver Launch App, UI tiles), the web browser
   (driver Run Action "Web Browser", the UI's Web button), library play (driver Play Library Item; helper `play`, `open`, `startover`)
   and the driver's Stop Playback. The driver fires
-  *Refused While Recording*. Exit App is still sent: a launcher that is still watching keys asks before it stops a
-  recording (code). After an interactive start that watcher has exited (seen), so Exit App most likely does
-  nothing then: **box**.
-- Room off asks the helper first: it leaves a running recording alone, and closes an app whose recording ended on
-  its timer (so the sound comes back).
+  *Refused While Recording*. Exit App is still sent, but once the recording has started the launcher that would
+  ask "stop and exit?" has exited (seen) and the key reaches MythTV: the box offers no early stop, a recording ends
+  on its timer.
+- Keys: while a recording runs behind MythTV the driver sends every key (they reach MythTV's menus) and uses the
+  Menus key bindings. The keys that would act on a recording (Left/Right, Scan, Page, Skip, Play, Pause, Stop) are
+  held back only while the helper says an app window has the keyboard (`front=app`): a recorded app brought back in
+  front.
+- Room off asks the helper first: it leaves a running recording alone, and closes an app still open after its
+  recording ended (the box normally closes it itself at the timer).
 - The installer does not reload the home screen while a recording runs.
 
 ## 9. The library database and artwork
@@ -488,6 +521,25 @@ is running, as stock.)
 Merged from all notes, duplicates removed. "inv. N" = section N of `chewbox-investigate.sh`; "runbook" = a check in
 `docs/CHEW-BOX-HOME-RUNBOOK.md`.
 
+**Answered on the box** (the investigation of Dec 4 2026: idle, movie, browser, app, recording, after, mpv, tvoff):
+- Where keys go during a recording: MythTV is in front with the focus, the app records behind it (section 8).
+- The recording window is titled `Netflix0 - Google Chrome`; with the app in front it read `Netflix - Google Chrome`.
+- `atd` runs and the stop job fires as mythtv; the timer ends the recording cleanly: app closed, sound back, file
+  indexed and seekable (section 8). The file: HEVC 1080p30 10-bit, AAC stereo 48 kHz, about 1.4 Mbit/s.
+- One recording: load about 4.7 on the 4 threads, graphics render engine about 40 %.
+- A screen-mode lock is left behind after a timer end (1.4.0's helper clears it).
+- With Just Add Power between the box and the TVs, turning the TVs off changes nothing the box can see: HDMI stays
+  connected, so recording works with the TVs off. (A TV wired straight to the box: still open.)
+- Status lines seen: section 7's table. mythavtest playing: `Video Playback is active (MAV)`, MythTV's location
+  `Watching Video (mythavtest)`; Stop on the box's remote returned to MythTV's details screen for the video.
+- `/home/mythtv/bin` is a link to `/opt/System/bin` (inv. 3); the live `mainmenu.sh` is unedited but a **newer**
+  stock version than the hook knows (md5 b092294500d2, package mms-scripts 5.0.257, 3802 bytes): its line reads
+  `  1) chrome -k live >/dev/null;;` where the hook looks for `  1) chrome -k >/dev/null;;`, so the hook refuses it
+  ("not the stock script we know") until it learns that version from the box's `mainmenu.sh` and `chrome`. What
+  `chrome -k live` closes is not known yet. The vendor updater is configured (pacman repo and cron).
+- The box's app list (`get.apps:video`) answered with its manifest name and no apps; the driver's Launch App then
+  offers a standard list.
+
 **Install, files, updates**
 - Is `/home/mythtv/bin` a link to `/opt/System/bin` on this unit, and may mythtv write there? (1.4.0 only needs it
   to move old copies out.) inv. 3.
@@ -504,8 +556,10 @@ Merged from all notes, duplicates removed. "inv. N" = section N of `chewbox-inve
   `~/.streamaccts/.stream-services` exist (custom apps reachable through the API)?
 
 **Home button, home screen, windows**
-- Does the live `mainmenu.sh` pass the hook's check (`bash ~/chewbox/bin/apply-braun-hook.sh --check`), or is an
-  earlier hand edit in it? inv. 2.
+- What does `chrome -k live` (the newer stock `mainmenu.sh`) close: every Chrome window, or only apps? Needs the
+  box's `/opt/System/bin/chrome`; the hook needs both files to recognise that version.
+- Why does `get.apps:video` list no apps (`app -l -json -type video` skips launchers without a logo in its icon
+  map)? `curl -s --data-urlencode "cmd=api://get.apps:video" http://localhost:6555/ | head -c 600`.
 - What does `key p 110 Home` (a stock line the hook attaches to) do: does the home screen receive a Home key on
   every Home press?
 - Reply time of Home and Stop Playback with spoken prompts on (a prompt can hold the reply; seen only with a
@@ -550,29 +604,23 @@ Merged from all notes, duplicates removed. "inv. N" = section N of `chewbox-inve
   page's address and title (Record pre-fill)? inv. 1.
 
 **Recording**
-- Real gpu-screen-recorder: is the file whole after the timer (SIGTERM) and after a stop (SIGINT)? What happens to
-  the file when the recorded window is closed (most loss paths end there)? Does a covered or "below" window still
-  record at full frame rate? investigation labels `recording` and `after`.
-- Does the box's window manager hide the recording window while it keeps the focus; where do remote keys go?
-- After an interactive start the launcher's key watcher has exited (seen): does Exit App still reach anything, and
-  does the box ask "stop and exit?"? runbook stage 11.
-- Is a real recording window still titled "... - Google Chrome" (so `app -k` counts and closes it)? Does
-  `srecord.sh s` print nothing on M2?
-- Does `atd` run, and do `at` jobs fire as mythtv?
+- What happens to the file when the recorded window is closed (most loss paths end there), and after a stop
+  (SIGINT)? Why did MythTV restart 9 s into the first test recording (section 8)?
+- Does `srecord.sh s` print nothing on M2?
 - `which titlecase`: without it a typed title is lost.
 - Does Chrome send 6 channels for any service (5.1 recordings, with HDMI set to 5.1)? inv. 6 during a recording.
-- Does a TV or receiver that is off still count as connected (`xrandr`, `/sys/class/drm/*/status`)? Recording
-  refuses otherwise. investigation label `tvoff`.
+- With a TV wired straight to the box (no Just Add Power), does a TV that is off still count as connected?
+  Recording refuses otherwise.
 - Does a spoken prompt during a recording affect the recording or the room's sound?
 - MariaDB `sql_mode` and the real type of `videometadata.contenttype` (for setting a recording's category later).
-- Load of one and two recordings; are the 60 fps levels sustainable? inv. 1.
+- Load of two recordings; are the 60 fps levels sustainable? inv. 1.
 - Do the box's scans ever add season, episode and art to a timer-ended `Title SxxEyy.mkv`?
 - Is the legacy SimpleScreenRecorder path really unused (no `/dev/shm/ssr-channel-*` during a recording)?
 - For a later one-press Record: does `nkill /tmp/gsr-monitor.<n>` match, and would a `modbrowser` started by our
   helper be killed as a stale instance by the next one?
 
 **Library playback and resume**
-- Exact `state.playback` lines while MythTV, mythavtest and Mpv really play and pause.
+- Exact `state.playback` lines while MythTV and Mpv play, and while any of them pauses.
 - Does the box's `Mpv` wrapper run as `/usr/bin/mpv` (a lone Mpv playback then reads "stopped")? Does the helper's
   `altplay=` see a real Mpv playback, and does Stop from Control4 (with the helper's `stop`) end it? runbook stage 11
   (Mpv check).
@@ -590,7 +638,6 @@ Merged from all notes, duplicates removed. "inv. N" = section N of `chewbox-inve
 - `mythfrontend --version`; does "Bicubic" show in Setup > Video > Playback Profiles?
 - After a reboot and after Restart MythTV Frontend, is the upscaler "on" again within ~2 minutes
   (`chewbox-ctl.sh status`, `/tmp/chewbox-boot.log`)? inv. 7.
-- Is a screen-mode lock ever left behind in practice (1.4.0 clears it)? inv. 6.
 - Sound server and routing: `pactl info`, sinks, `~/.config/.pulsechanpref`, `.pulsecurrent`, `.pulseprofiles`,
   MythTV's audio settings (MaxChannels, passthrough), `amixer` numid 5. Does `passthru=""` really give passthrough
   (needs an `hdmi:` ALSA device)? Is the spoken "playing ..." heard? inv. 6.

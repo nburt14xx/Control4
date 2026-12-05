@@ -79,8 +79,8 @@ be switched back with the same command.
 | `open <id>` | Plays an item the box's usual way (a series episode rolls on to the next one). |
 | `front` | Brings the Chew Box home screen in front of the MythTV menu. |
 | `mythtv` | Brings MythTV's own window to the front (for MythTV screens opened from Control4). |
-| `rec` | Stream recordings running now, read from the process list: `recording=<App>:<n>,...` plus one `rec=` line each (app, seconds running, length, file name). Also `altplay=1` while a library video plays in the box's other player, Mpv (see `stop`), and `appopen=1` while an app window is open (the box's status line calls an open app "stopped" once MythTV's music player has played). |
-| `stop` | Ends a library video playing in the box's Mpv player with the box's own `movie-play -k`, then brings the home screen back in front once the box has finished (as after any other video); does nothing otherwise (`stop=alt` / `stop=none`). The box's Stop request only ends MythTV and its main player; Mpv plays files that player can't index, such as a stream recording that ended on its timer. The driver sends this with every Stop. |
+| `rec` | Stream recordings running now, read from the process list: `recording=<App>:<n>,...` plus one `rec=` line each (app, seconds running, length, file name). Also `altplay=1` while a library video plays in the box's other player, Mpv (see `stop`), `appopen=1` while an app window is open (the box's status line calls an open app "stopped" once MythTV's music player has played), and `front=` for the window that has the keyboard: `app`, `mythtv`, `home`, `player` or `other` (empty without an answer from X). While a recording runs the box keeps MythTV in front and the app behind it, so remote keys belong to MythTV. |
+| `stop` | Ends a library video playing in the box's Mpv player with the box's own `movie-play -k`, then brings the home screen back in front once the box has finished (as after any other video); does nothing otherwise (`stop=alt` / `stop=none`). The box's Stop request only ends MythTV and its main player; Mpv plays .mkv files that have no index yet: a stream recording while it is being written or before the box has indexed it after its timer, or one that was cut off. The driver sends this with every Stop. |
 | `boot` | Re-applies saved settings, re-links `/braun`, clears a stale lock, builds thumbnails. The launcher runs it at login. |
 | `watch` | The keep-alive loop (below). Started by the launcher and the installer; only one copy runs. |
 
@@ -245,10 +245,14 @@ From a copy of the box's own scripts and a simulation of them; items marked
   (6 needs the HDMI output set to 5.1; check on the box).
 - With the box's Record dialogs, press **Edit** on the first dialog, not OK (OK
   fails for Netflix, Hulu, Tubi and closes every Chrome). Duration "1" means
-  1 hour. When the timer ends only the recorder stops: the app stays open and
-  the room stays silent until the app is closed. The box doesn't index a file
-  that ended on its timer, so it later plays in the box's other player (Mpv);
-  Stop from Control4 ends that through the helper's `stop`.
+  1 hour. Once it records, the box brings MythTV to the front (its list of
+  apps) and the app records behind it; remote keys then work MythTV. The
+  timer ends on the minute (a recording started at 7:31:52 for 5 minutes
+  stops at 7:36:00), so ask for a minute more. At the timer the box closes
+  the app, the sound comes back, and the file is indexed in the background;
+  it then plays in MythTV's own player (seen on the box). Before that, or if
+  a recording was cut off, it plays in the box's other player (Mpv); Stop
+  from Control4 ends that through the helper's `stop`.
 - **Graphics**: M2 boards have Intel Iris Xe or UHD 7xx graphics, which decode
   HEVC, VP9 and AV1 (check on the box with `vainfo`). The "no HEVC" limit in
   older notes belongs to the older Mx1 model.

@@ -13,9 +13,9 @@ box. "Check" = must be tested there.
 ## Short answer
 
 - **Background recording: yes, with limits.** Once a recording starts, the
-  box marks the app's window to stay behind MythTV (whether it really hides:
-  check) and moves its sound to a private sink, so the room is silent. But
-  the window keeps the keyboard focus, and the box's own "open an app" and
+  box brings MythTV to the front with the keyboard focus and keeps the app
+  recording behind it (seen on the box), and moves its sound to a private
+  sink, so the room is silent. But the box's own "open an app" and
   "play a video" first close the open app,
   the recorded one included. So for now, while something records, our home
   screen and Control4 open no other app or library video (1.4.0 refuses
@@ -46,20 +46,25 @@ box. "Check" = must be tested there.
      Ticket and Plex is that harmless; in other apps the box turns them into
      "Back" clicks or browser-history steps that can leave the video, and in
      the simulation some landed on another app that was recording.
-3. **Window and sound:** the window is flagged "below" and MythTV is raised,
-   but the app keeps the keyboard focus (seen; whether it is really hidden on
-   the box: check). The sound goes to its own sink; the box's `mon`/`unmon`
+3. **Window and sound:** the window is flagged "below" and MythTV is raised
+   with the keyboard focus (seen on the box, Dec 4 2026: MythTV at its list
+   of apps, the app recording behind it; in the simulation the app had kept
+   the focus). The sound goes to its own sink; the box's `mon`/`unmon`
    can play it into the room.
 4. **Up to 3 app windows at once**, each under its own Linux user on the
    box. The count includes apps merely open, so 2 background recordings is
    the practical ceiling if you still want to watch a third app.
-5. **The box does not finish a recording.** The only automatic end is the
-   recorder's own `timeout`, and it stops only the recorder: the app stays
-   open, the room stays silent, the REC mark and the status line stay, the
-   file gets no clean-up. The box's `at` job and its "page changed" watcher
-   quit at once (they need the app's debugging port, which the box loses),
-   and the box's own stop command closes every Chrome window. **The helper
-   owns the end:** its own timer runs its own Stop sequence.
+5. **How the box finishes a recording.** On the real box (Dec 4 2026) its
+   `at` job ran at the end minute: the recorder stopped, the app closed, the
+   sound came back and the file was indexed, then played in MythTV's own
+   player. The `at` job is set to the minute, so the end comes early by the
+   seconds past the start minute. (In the simulation the `at` job and the
+   "page changed" watcher quit at once and only the recorder's `timeout`
+   ended it, leaving the app open and the room silent.) The box's own stop
+   command closes every Chrome window, so nothing ends a recording early
+   safely. **The helper should still own the end** for queued jobs (exact
+   length, margin, its own Stop sequence), with the box's timer as a
+   backstop.
 6. **A display must be connected** (an HDMI output reporting "connected") or
    the box refuses to record.
 7. **The box's status line can't say what records** (it keeps old
@@ -123,9 +128,9 @@ box. "Check" = must be tested there.
 | Wrong thing recorded | The box can't tell a show from a login page, profile picker, ad break or "still watching?" prompt | After each job compare length, take a frame or two for the Queue screen, check the page link; flag doubtful ones rather than file them silently |
 | Someone uses the box mid-recording | Opening another app or a library video, Stop Playback, `app -k` close the recorded window (the recorder then runs on a dead window); opening the same app again can kill the recorder; Exit App's "stop and exit?" may act on an old recorder number | 1.4.0 already refuses these from our home screen and Control4. The box's own remote and menus are not covered: re-queue an interrupted job once |
 | Ends on the clock | Ads/buffering shift the ending | Our own timer with a margin; the box gets a longer length, so its `timeout` is only a backstop; trim later |
-| Room silent after the end | The box leaves the sound in the recording sink | The helper's Stop puts it back and closes only that app |
+| Ending on time | The box's `at` job ends on the minute (seen: closes the app, sound back, file indexed) | The helper's own timer for the exact length; its Stop puts the sound back and closes only that app |
 | File naming | The scripted start has no Season folder and overwrites a same-named file | The helper's Start picks a free name (`Title S01E03`) and fixes the library row |
-| TV/AVR off overnight | Recording needs an output that reports "connected" | Check whether "TV off" still counts as connected; otherwise an HDMI dummy plug |
+| TV/AVR off overnight | Recording needs an output that reports "connected" | With Just Add Power the box sees no change when the TVs go off (seen). A TV wired straight to the box: check; otherwise an HDMI dummy plug |
 | Two at once | The second start's Left presses go to whatever window has focus, and through the first app's wrapper | Only after one-at-a-time works, only with "harmless" apps, and only with the target window focused; measure load first |
 
 ## Order of work

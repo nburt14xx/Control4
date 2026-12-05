@@ -146,12 +146,13 @@ local GAP_AFTER = set({ "key.left", "key.right", "key.backward", "key.forward", 
 -- Held keys that repeat, except inside an app: there the box turns every
 -- press into Back/Forward or a zoom step (its own remote sends one per hold).
 local ONCE_IN_APPS = set({ "LEFT", "RIGHT", "SCAN_FWD", "SCAN_REV", "PAGE_UP", "PAGE_DOWN" })
--- While the app in front is being recorded these would act on the recording:
--- Left/Right/Scan/Page become the box's Back/Forward/zoom there, Play/Pause/
--- Stop pause the recorded stream, and Skip sends End/Home (a web player's jump
--- to the end or start). They are not sent then, from a button or from an
--- action bound to one. Up/Down/OK/Back and digits still are (to answer an
--- app's "Are you still watching?", say).
+-- While an app that is being recorded is in front these would act on the
+-- recording: Left/Right/Scan/Page become the box's Back/Forward/zoom there,
+-- Play/Pause/Stop pause the recorded stream, and Skip sends End/Home (a web
+-- player's jump to the end or start). They are not sent then, from a button or
+-- from an action bound to one. Up/Down/OK/Back and digits still are (to answer
+-- an app's "Are you still watching?", say). Normally the box hides the app
+-- behind MythTV once its recording starts: then these reach MythTV and are sent.
 local NOT_WHILE_RECORDING = set({ "LEFT", "RIGHT", "SCAN_FWD", "SCAN_REV", "PAGE_UP", "PAGE_DOWN",
   "PLAY", "PAUSE", "STOP", "PLAYPAUSE", "PLAY_PAUSE", "SKIP_FWD", "SKIP_REV" })
 local REC_UNSAFE = set({ "key.left", "key.right", "key.forward", "key.backward", "key.pgup", "key.pgdn",
@@ -210,8 +211,11 @@ local S = {
   recByHelper = false,    -- true once chewbox-ctl.sh reports recordings (it reads the process list)
   altPlay = false,        -- the helper's last "altplay=": a library video plays in the box's Mpv
   appOpen = false,        -- the helper's last "appopen=": an app window is open
+  front = nil,            -- the helper's "front=" (app | mythtv | home | player | other) from
+                          -- this poll round; nil when not asked or no answer (see CB.InApp)
   statusText = "",
   apps = {},
+  appsFallback = false, -- apps is the standard list: the box listed none
 }
 CB.S = S
 
@@ -428,6 +432,11 @@ end
 --   "Video Playback is stopped (App open: Hulu:0, App Recording: Hulu:0)"
 --   "Music Playback is active (playing: Album/Song.mp3)"
 --   "Playback is stopped"
+-- An app that records always reads "stopped" with "App open" and "App
+-- Recording": when its recording starts the box brings MythTV to the front (at
+-- its list of apps) and moves the app behind it, where it records. So that
+-- app is not on screen and the remote's keys reach MythTV, not the app (seen
+-- on the box). It is reported as no app, stopped, recording.
 ------------------------------------------------------------------------------
 function CB.ParsePlayback(txt)
   txt = (txt or ""):gsub("^%s+", ""):gsub("%s+$", "")
@@ -450,7 +459,11 @@ function CB.ParsePlayback(txt)
   elseif txt:find("playing: ", 1, true) then r.engine = "music"
   elseif r.app ~= "" then r.engine = "app" end
 
-  if r.app ~= "" then r.playback = "app" end
+  if r.app ~= "" and word == "stopped" then
+    r.app, r.engine = "", ""       -- recording behind MythTV (see above)
+  elseif r.app ~= "" then
+    r.playback = "app"
+  end
   return r
 end
 
@@ -512,6 +525,8 @@ function CB.ApplyRec(body)
   if alt then S.altPlay = alt == "1" end
   local open = (body or ""):match("appopen=(%d)")
   if open then S.appOpen = open == "1" end
+  local fr = (body or ""):match("front=(%a*)")
+  if fr then S.front = fr ~= "" and fr or nil end
   local list = (body or ""):match("recording=([^\r\n]*)")
   if not list then return nil end
   list = list:gsub("%s+$", "")
@@ -551,17 +566,19 @@ function CB.SetUpscaler(mode)
   return CB.Send("ctl:upscale " .. m)
 end
 
-function CB.InPlaybackMode()
-  return S.playback == "playing" or S.playback == "paused" or S.playback == "app"
+-- Is an app window in front (and so gets the remote's keys)? The helper says
+-- which window has the keyboard ("front=", asked in the same poll round as the
+-- status line). Without that answer the status line tells: an app in front
+-- reads "active (App open: ...)"; an app that records reads "stopped", and is
+-- behind MythTV (see CB.ParsePlayback). The helper is needed for the rare case
+-- of a recorded app brought back in front: the box's line still says "stopped".
+function CB.InApp()
+  if S.front ~= nil then return S.front == "app" end
+  return S.engine == "app"
 end
 
--- Is an app window in front (and so has the keyboard)? Usually the status line
--- says so. But once MythTV's music player has played, the box's status script
--- reports every "stopped" line as "Playback is stopped (MFE)", including the
--- line of an app that is recording or was recording: then the helper's
--- "appopen=" (from the process list) tells.
-function CB.InApp()
-  return S.engine == "app" or (S.recByHelper and S.appOpen and S.playback == "stopped")
+function CB.InPlaybackMode()
+  return S.playback == "playing" or S.playback == "paused" or S.playback == "app" or CB.InApp()
 end
 
 -- A stream recording runs, as the helper reads it from the process list.
@@ -600,14 +617,20 @@ function CB.PollOnce(cb)
     if ok then
       -- only an answer asked for after the last Play/Pause was acknowledged counts
       if idle and seq == keySent then S.expect = nil end
-      CB.ApplyStatus(CB.ParsePlayback(body))
+      local r = CB.ParsePlayback(body)
+      CB.ApplyStatus(r)
+      -- an older "front=" doesn't describe this status line: the helper's
+      -- answer below (when asked) gives a fresh one
+      S.front = nil
       -- recordings only start in an app, and outlive it until their timer ends;
       -- whoever waits for this poll (a command about to act) gets the helper's
       -- answer too. A failed answer leaves no stale "a video plays in Mpv".
       local waited = cb ~= nil or #pollWaiters > 0
-      if S.recByHelper and (waited or hadApp or S.app ~= "" or S.appOpen or S.recording) then
+      -- (the line's "App Recording" alone is not trusted, but worth asking about:
+      -- a recording app is behind MythTV, so no app shows in front then)
+      if S.recByHelper and (waited or hadApp or S.app ~= "" or S.appOpen or S.recording or r.recording) then
         CB.Post("ctl:rec", function(okRec)
-          if not okRec then S.altPlay = false end
+          if not okRec then S.altPlay, S.front = false, nil end
           done()
         end)
         return
@@ -650,13 +673,25 @@ function CB.ParseApps(body)
   return names
 end
 
+-- On the real box (Dec 2026) get.apps:video answered with the manifest's own
+-- name and no app in it. Then the names that found a launcher there stand in
+-- (the home screen's tiles, plus YouTube TV), so Launch App still offers a
+-- list; the box is asked again the next time Composer opens the list.
+CB.FALLBACK_APPS = { "Amazon", "AppleTV", "Disney", "Hulu", "Max", "Netflix", "Paramount", "YouTube", "YouTubeTV" }
+
 function CB.RefreshApps(cb)
   CB.Post("get.apps:video", function(ok, body)
     if ok then
       local list = CB.ParseApps(body)
       if #list > 0 then
-        S.apps = list
+        S.apps, S.appsFallback = list, false
         if C4.UpdateProperty then C4:UpdateProperty("Installed Apps", table.concat(list, ", ")) end
+      elseif #S.apps == 0 or S.appsFallback then
+        S.apps, S.appsFallback = {}, true
+        for i, n in ipairs(CB.FALLBACK_APPS) do S.apps[i] = n end
+        if C4.UpdateProperty then
+          C4:UpdateProperty("Installed Apps", "(the box listed none; standard list) " .. table.concat(S.apps, ", "))
+        end
       end
     end
     if cb then cb(ok) end
@@ -744,8 +779,9 @@ end
 
 -- "Stop Playback" closes an open app at once, with no question asked. During a
 -- stream recording that leaves the recorder running on a dead window, so it is
--- refused then (Exit App still works: the box itself asks before stopping a
--- recording).
+-- refused then. (The box offers no early stop either: its launcher, which would
+-- ask before Exit App ends a recording, exits once the recording has started.
+-- A recording ends on its timer.)
 function CB.StopPlayback()
   CB.PollOnce(function()
     if recConfirmed() then
@@ -767,9 +803,10 @@ function CB.BindingFor(label)
 end
 
 -- The box's Stop (key.stop) ends MythTV and its video player, not its other
--- player (Mpv), which plays files the first can't index: stream recordings
--- that ended on their timer among them. The helper ends that one the box's own
--- way (movie-play -k) when it plays, and does nothing otherwise.
+-- player (Mpv), which plays files the first can't index: a stream recording
+-- still being written or not yet indexed, or one that was cut off. The helper
+-- ends that one the box's own way (movie-play -k) when it plays, and does
+-- nothing otherwise.
 function CB.SendStop()
   if S.recByHelper then CB.Post("ctl:stop") end
   return CB.Send("key.stop")
@@ -890,14 +927,16 @@ function CB.PowerOff()
       if S.power then return end    -- the room came back on meanwhile
       if S.recording then
         dbg("room off: recording in progress, leaving playback alone")
-      elseif CB.InApp() then
-        CB.Send("play.stop")        -- closes the streaming app, back to the menu
+      elseif CB.InApp() or S.appOpen then
+        -- closes the streaming app, back to the menu; also one left open behind
+        -- MythTV after its recording ended (the box normally closes that itself)
+        CB.Send("play.stop")
       elseif CB.InPlaybackMode() or S.altPlay then
         CB.SendStop()               -- MythTV / video player stop (and Mpv)
       end
     end
-    -- a recording that ended on its timer leaves the app open and the room
-    -- silent until the app closes: ask the box, don't trust an old answer
+    -- a recording may have ended on its timer since the last poll (the box
+    -- then closes its app itself): ask the box, don't trust an old answer
     if S.recByHelper then CB.Post("ctl:rec", stop) else stop() end
   end
   CB.StartPolling()
@@ -1003,7 +1042,7 @@ end
 
 function GetCommandParamList(commandName, paramName)
   if commandName == "Launch App" and paramName == "App" then
-    if #S.apps == 0 then CB.RefreshApps() end
+    if #S.apps == 0 or S.appsFallback then CB.RefreshApps() end
     return S.apps
   end
   return {}

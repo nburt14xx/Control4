@@ -180,7 +180,7 @@ systemctl list-timers --no-pager 2>/dev/null | head -8
 crontab -l 2>/dev/null | grep -v '^#' | head -10
 
 line "7. LIBRARY, RESUME POINTS (Continue / Start over)"
-echo "--- the box's other player (movie-play hands it files MythTV can't index, e.g. a recording that ended on its timer) ---"
+echo "--- the box's other player (movie-play hands it .mkv files with no index, e.g. a recording still being written) ---"
 echo "Mpv: $(type -P Mpv 2>/dev/null)   mpv: $(type -P mpv 2>/dev/null)   $(grep -hE '^(speech|speechlvl)=' /home/mythtv/.scripts.cfg 2>/dev/null | tr '\n' ' ')"
 MPVW=$(type -P Mpv 2>/dev/null); [ -f "$MPVW" ] && { file "$MPVW" 2>/dev/null | cut -c1-140; grep -nE '/usr/bin/mpv|^ *exec ' "$MPVW" 2>/dev/null | head -6 | cut -c1-200; }
 echo "videos: $(sql 'select count(*) from videometadata' 1)   bookmarkdb rows: $(sql 'select count(*) from bookmarkdb' 1)   filemarkup bookmarks: $(sql "select count(*) from filemarkup where type='2'" 1)"

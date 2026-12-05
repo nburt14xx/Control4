@@ -848,8 +848,9 @@ function stopPlaylist(quiet) {
   if (!quiet) toast('Playlist stopped');
 }
 // The box's status line can call a video in its other player (Mpv) stopped:
-// stream recordings that ended on their timer play there. The helper's "rec"
-// answer has altplay=1 while one plays. One look at a time.
+// files the main player can't index play there (a stream recording still being
+// written or indexed, or one that was cut off). The helper's "rec" answer has
+// altplay=1 while one plays. One look at a time.
 let WATCHING = false;
 async function watchPlayback() {
   if (!PLQ || UPNEXT || WATCHING) return;

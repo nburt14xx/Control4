@@ -23,8 +23,9 @@
 #   chewbox-ctl.sh front                   bring the Chew Box home screen in front of the MythTV menu
 #   chewbox-ctl.sh mythtv                  bring MythTV's own window to the front (MythTV screens from Control4)
 #   chewbox-ctl.sh rec                     stream recordings running now (recording= and rec= lines),
-#                                          altplay= (a library video playing in the box's Mpv) and
-#                                          appopen= (an app window is open)
+#                                          altplay= (a library video playing in the box's Mpv),
+#                                          appopen= (an app window is open) and front= (which
+#                                          window has the keyboard: app, mythtv, home, player, other)
 #   chewbox-ctl.sh stop                    end a library video playing in the box's Mpv (the box's
 #                                          key.stop doesn't); does nothing otherwise
 #   chewbox-ctl.sh boot                    re-apply saved settings, then build thumbnails
@@ -286,6 +287,9 @@ mythtv_front() {
 #               says so too, until MythTV's music player has played: from then on
 #               it reports every "stopped" line as "Playback is stopped (MFE)",
 #               an app that is open (and recording) included.
+#   front=...   which window has the keyboard (see front_now). When a recording
+#               starts, the box puts MythTV in front and the recorded app behind
+#               it, so "appopen=1" alone doesn't mean the app is on screen.
 rec_lines() {
   local et a1 dur prog rest name app idx file list=""
   while read -r et a1 dur prog rest; do
@@ -304,14 +308,44 @@ rec_lines() {
   echo "recording=$list"
   if altplay_now; then echo "altplay=1"; else echo "altplay=0"; fi
   if pgrep -f '/tmp/chrome\.' >/dev/null 2>&1; then echo "appopen=1"; else echo "appopen=0"; fi
+  echo "front=$(front_now)"
+}
+
+# The window that has the keyboard now. The box's server sends every remote key
+# with xdotool, so keys reach this window. When a stream recording starts (its
+# Record dialogs), the box brings MythTV to the front, moves the recorded app
+# behind it, and its app launcher exits: from then on keys reach MythTV, not
+# the app being recorded (seen on the box: "MythTV Frontend" in front, at its
+# list of apps, while the "Netflix0 - Google Chrome" window recorded).
+#   app      a streaming app or the web browser: "<name> - Google Chrome"
+#   mythtv   "MythTV Frontend"
+#   home     the Chew Box home screen: "Modulus"
+#   player   MythTV's video player (mythavtest) or the box's Mpv
+#   other    anything else (the box's dialogs and messages)
+#   (empty)  no answer from the X server
+front_now() {
+  local w
+  w=$(DISPLAY=${DISPLAY:-:0} timeout 3 xdotool getactivewindow getwindowname 2>/dev/null) || return 0
+  case "$w" in
+    "") ;;
+    "MythTV Frontend") echo mythtv ;;
+    Modulus) echo home ;;
+    *" - Google Chrome") echo app ;;
+    mythavtest|mpv|*" - mpv") echo player ;;
+    *) echo other ;;
+  esac
 }
 
 # ------------------------------------------------- the box's other player
-# movie-play hands a file its main player (mythavtest) can't index to the box's
-# other player, Mpv. A stream recording that ended on its timer is such a file:
-# the box indexes a recording only when it is stopped by hand. The box's status
-# line can report that playback as stopped, and its Stop request (key.stop) only
-# ends MythTV and mythavtest. "movie-play -k" is the box's own stop for both.
+# movie-play hands an .mkv file with no index ("Non-indexed MKV file") to the
+# box's other player, Mpv, instead of its main player (mythavtest). Stream
+# recordings are such files while they are still being written, until the box
+# has indexed them in the background after their timer ended (seen on the box:
+# done within 5 minutes, the finished one then played in mythavtest), and for good
+# when the recorder was cut off (a MythTV restart, a closed window). The box's
+# status line can report an Mpv playback as stopped, and its Stop request
+# (key.stop) only ends MythTV and mythavtest. "movie-play -k" is the box's own
+# stop for both.
 #   altplay=1   (in "rec") a library video plays in Mpv now, movie-play waiting on it
 # Left out: the box's animations and an Mpv encoding in the background (h264_qsv),
 # as the box's own status script does, the short sound Mpv plays before the box

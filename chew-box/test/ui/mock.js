@@ -38,7 +38,7 @@ http.createServer((req, res) => {
       else if (cmd === CTL + ' perf on') { state.perf = 'on'; out = status(); }
       else if (cmd === CTL + ' perf off') { state.perf = 'off'; out = status(); }
       else if (cmd === CTL + ' thumbs') out = 'thumbs_build=started\n' + status();
-      else if (cmd === CTL + ' rec') out = 'recording=' + state.recording + '\naltplay=' + state.altplay + '\n';
+      else if (cmd === CTL + ' rec') out = 'recording=' + state.recording + '\naltplay=' + state.altplay + '\nappopen=0\nfront=home\n';
       else if (ctlArg(cmd, 'play')) out = state.recording ? 'play=recording\n' : 'play=' + ctlArg(cmd, 'play') + '\n';
       else if (ctlArg(cmd, 'open')) out = state.recording ? 'open=recording\n' : 'open=' + ctlArg(cmd, 'open') + '\n';
       else if (cmd === CTL + ' front') out = 'front=ok\n';

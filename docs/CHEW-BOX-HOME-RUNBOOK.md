@@ -77,13 +77,14 @@ the status request). It writes one text file per run in the home folder.
    ```bash
    bash ~/chewbox-pkg/bin/chewbox-investigate.sh recording
    ```
-   Let the 5 minutes finish. Expected: only the recorder stops; the app stays
-   open and the room stays quiet. Leave it like that, wait one more minute, then:
+   Let the 5 minutes finish (seen Dec 4: MythTV came to the front when the
+   recording started; at the timer the box closed the app and the sound came
+   back). Wait one more minute, then:
    ```bash
    bash ~/chewbox-pkg/bin/chewbox-investigate.sh after
    ```
    (a new label, so the first idle file is kept for comparison.)
-6. Close the app (Home): the room's sound comes back. Play the recording you
+6. If the app is still open, close it (Home). Play the recording you
    just made (home screen library, or the box's own video list) and let it
    play 30 s:
    ```bash
@@ -109,7 +110,7 @@ Send back the eight `~/chewbox-investigation-*.txt` files (from the PC:
 | Exact status lines while idle / movie / app / recording, and the recorder's process line (the driver and helper read these) | 1 |
 | App windows by process name, and what the 1.4.0 helper sees (`rec`: `recording=`, `altplay=`, `appopen=`) | 1, every run |
 | The web browser: its window, status line and process name | 1, `browser` run |
-| Which player plays a recording that ended on its timer, the status line then, the box's Mpv wrapper | 1, 7, `mpv` run |
+| Which player plays a recording that ended on its timer (Dec 4: MythTV's own, mythavtest; Mpv only takes files without an index), the status line then | 1, 7, `mpv` run |
 | Where MythTV is (`mainmenu` when idle?) and whether its music player has changed the status lines | 1 |
 | Is the Home-button hook in place, what it changed, can a box update bring the stock file back | 2 |
 | Old copies of our scripts in `~/bin`, keep-alive loop, home screen profile | 3 |
@@ -137,26 +138,30 @@ installed in stage 2 is the revised one, not today's.
    decide together which of those go in now and which later.
 4. Only then stage 2, with the new files.
 
-**Assumptions most likely to need changing**
+**What the investigation found (Dec 4 2026), assumption by assumption**
 
-| Assumption in the code today | Result that would change it |
-|---|---|
-| Status lines look like "Video Playback is active (App open: Netflix:0)" and "Video Playback is stopped (App open: Netflix:0, App Recording: Netflix:0)" | Different wording in the movie / app / recording runs |
-| A running recording shows as a process `timeout 5m /tmp/gsr-record.Netflix0 ... -o <file>` | Section 1 "players and recorders running" in the `recording` run |
-| An open app (and the web browser) runs as `/tmp/chrome.<App><n>` processes | Section 1 "app windows by process name" in the `browser` and `app` runs |
-| A recording that ended on its timer plays in Mpv (`/usr/bin/mpv`, started by `movie-play`), the box may call that stopped, and the helper answers `altplay=1` | Section 1 in the `mpv` run (status line, process lines, the helper's answer) |
-| MythTV answers `mainmenu` when nothing is open (the keep-alive loop waits for it) | Section 1 "location" in the idle run |
-| App tiles launch by file-name stem (Disney, Paramount ...) | Section 4 shows a name finding no launcher, or the wrong one |
-| Resume points: `bookmarkdb` + `filemarkup`, frame count / frame rate, the box resumes 240 frames early | Section 7 shows other columns, units or file-name forms |
-| `~/bin` is a link to the box's `/opt/System/bin` | Section 3 |
-| The box's Home script is a stock copy the hook knows, or a hand edit we can see | Section 2 (diff and md5) |
-| Home screen window is titled exactly "Modulus" | Window list in section 1 |
-| Recorder: gpu-screen-recorder, HEVC + AAC, 30 fps, up to 3 at once | Section 5 and the recording run |
-| Intel graphics that decode HEVC/VP9/AV1; library movies switch to 4K themselves | Section 9, section 5 "config" line |
-| Performance mode can be switched (permissions) | Section 8 |
-| The old profile in `/tmp` is wiped at boot | Section 3 |
+| Assumption in the code | On the box | Changed in the code |
+|---|---|---|
+| Status lines "Video Playback is active (App open: Netflix:0)" and "... is stopped (App open: Netflix:0, App Recording: Netflix:0)" | Same wording. The second one is a recording **behind MythTV**: when a recording starts the box brings MythTV to the front, at its list of apps, and keeps the app recording behind it | Yes: the driver no longer treats that app as in front, so the remote works MythTV during a recording; the helper's `rec` says what is in front (`front=`) |
+| A recording runs as `timeout 5m /tmp/gsr-record.Netflix0 ... -o <file>` | Same (`-q very_high -k hevc -ac aac -f 30`), helper answered `recording=Netflix:0` | No |
+| An open app runs as `/tmp/chrome.<App><n>` | Same (`/tmp/chrome.Netflix0`, run as the box's `web` user) | No |
+| A recording that ended on its timer stays unindexed and plays in Mpv | No: the box closed the app, brought the sound back, indexed the file within 5 minutes, and it played in mythavtest. It comes out short by the seconds past the minute it started (ask one minute more) | Docs only; the helper's Mpv handling stays for files without an index |
+| Room off turns off what the box sees | With Just Add Power the box sees no change when the TVs go off: recording with the TVs off works | Docs |
+| MythTV answers `mainmenu` when nothing is open | Same | No |
+| App tiles launch by file-name stem | All eight tiles (and YouTubeTV) find their launcher | No |
+| The box's app list (`get.apps:video`) names the apps | It answered with no apps | Yes: the driver's Launch App falls back to the standard list |
+| Resume points: `bookmarkdb` + `filemarkup`, frames at 30.00 | Same columns; file names both relative and full paths, which Start over already handles | No |
+| `~/bin` is a link to `/opt/System/bin` | Same | No |
+| The box's Home script is a stock copy the hook knows | **No**: a newer stock version (mms-scripts 5.0.257) whose line reads `chrome -k live`. The hook will say "not the stock script we know" | Not yet: stage 2b asks for two files to adapt it |
+| Home screen window titled "Modulus" | Same | No |
+| Recorder: gpu-screen-recorder, HEVC + AAC, 30 fps, up to 3 at once | Same (`maxrecnum=3`), Intel UHD 710, Pentium Gold G7400TE, 8 GB | No |
+| Performance mode can be switched | Passwordless sudo for mythtv: yes | No |
+| The old profile in `/tmp` is wiped at boot | `/tmp` is tmpfs | No |
 
-Manual recording working in step 4 is also the gate for all recording work later.
+Not answered: why MythTV restarted 9 s after the first test recording started (and killed it). It has happened
+before on this box. The paste sheet's section E captures the logs if it happens again.
+
+Manual recording working in stage 11 step 1 is also the gate for all recording work later.
 
 ---
 
@@ -235,8 +240,18 @@ where Home leaves it).
      diff). Then put it back
      (`sudo cp /home/mythtv/braun/mainmenu.sh.stock.bak /opt/System/bin/mainmenu.sh`)
      and run `--check` again.
-   - `hook: ... is not the stock script we know (...)`: stop here. Send the
-     line and investigation section 2.
+   - `hook: ... is not the stock script we know (...)`: **expected on your
+     box for now** (its Home script is a newer version: `chrome -k live`).
+     Stop here, skip the rest of 2b, and send me these two files so the hook
+     can learn that version. On the **PC**:
+     ```
+     pscp mythtv@192.168.1.72:/opt/System/bin/mainmenu.sh .
+     ```
+     ```
+     pscp mythtv@192.168.1.72:/opt/System/bin/chrome .
+     ```
+     Without the hook everything works; after Home the home screen just
+     takes about half a minute to come back (see above).
 2. Add it:
    ```bash
    bash ~/chewbox/bin/apply-braun-hook.sh
@@ -340,7 +355,9 @@ audio ("Video - HDMI Out", "Audio - HDMI Out"), type the IP, set **Debug = Print
 - Actions: **Test Connection** (prints `[Chew Box] test connection: OK` and
   the box's server version), **Refresh App List**.
 - **Pass:** Status property reads Online; Driver Version reads 1.4.0;
-  Installed Apps fills in with app names only.
+  Installed Apps fills in with app names only. On this box (Dec 4) the box's
+  list came back empty, so expect `(the box listed none; standard list)
+  Amazon, AppleTV, ...`; Launch App then offers those names.
 - **Restart MythTV Frontend** (from Composer programming), nothing playing:
   the MythTV menu comes up; within about 1.5 minutes the home screen is back
   in front by itself.
@@ -423,13 +440,21 @@ In order, each proven before the next. **Debug = Print**.
 
 Open Netflix (or Hulu), play something with sound, TV on, wait 10 s. Press
 Record (the box's remote, or the Control4 Record button: both send the box's
-own Record key). Answer the prompts as in stage 1 step 4: **Edit**, not OK;
+own Record key). Answer the prompts as in stage 1 step 5: **Edit**, not OK;
 a title; "[Movie]"; duration **5** ("1" would be 1 hour). If OK is pressed by
 mistake, every Chrome closes; the keep-alive loop starts the home screen
 again once nothing plays.
+- What happens (seen Dec 4): "Stream Recording Started", then the box brings
+  MythTV to the front at its list of apps; the app keeps playing and
+  recording **behind** it, and the room goes quiet.
 - **Pass:** `bash ~/chewbox/bin/chewbox-ctl.sh rec` prints a
-  `rec=Netflix:0|...` line and `recording=Netflix:0`. In Composer: RECORDING
-  = 1, RECORDING_APP = Netflix, event Recording Started.
+  `rec=Netflix:0|...` line, `recording=Netflix:0`, `appopen=1` and
+  `front=mythtv`. In Composer: RECORDING = 1, RECORDING_APP = Netflix, events
+  Recording Started and App Closed (CURRENT_APP is empty: the app is no
+  longer in front).
+- If MythTV restarts within seconds of the start (it has happened on this
+  box, and kills the recording): paste section E of the investigation sheet
+  right away, then send me its file.
 
 **2. While it records** (do these within the 5 minutes)
 - Launch App (any app) from Composer: refused. Lua:
@@ -444,40 +469,43 @@ again once nothing plays.
   says "... The web browser opens again once it has finished."; Continue or
   Play shows "A stream recording is running. This can start once it has
   finished."
-- Remote: Left, Right, Scan, Page Up/Down, Play, Pause, Stop and Skip are not
-  sent to the recording app, nor Ch ± and Yellow/Blue (bound to Skip or Page
-  by default) (Lua: `not sent while the app is recording: LEFT`, or
-  `...: key.comskip` for a bound key). Up, Down, OK, Back and digits still go,
-  so an app's "Are you still watching?" can be answered.
-- Exit App (Red) is still sent. After the box's own Record key the box most
-  likely no longer listens for it (its key watcher ends once the recording
-  starts), so expect nothing to happen. If it does ask "Warning: This app is
-  recording - stop and exit?", choose **Cancel**. Note which happened.
+- Remote: MythTV is in front, so arrows, OK, Back, Menu, Guide, Left/Right
+  and Stop work MythTV as usual (Lua shows them sent). Only if the recording
+  app itself is brought to the front (`rec` prints `front=app`) are Left,
+  Right, Scan, Page Up/Down, Play, Pause, Stop and Skip held back from it,
+  and Ch ± and Yellow/Blue (Lua: `not sent while the app is recording:
+  LEFT`); Up, Down, OK, Back and digits still go.
+- Exit App (Red) is still sent. The box's key watcher ends once the
+  recording starts, so expect nothing to happen. If it does ask "Warning:
+  This app is recording - stop and exit?", choose **Cancel**. Note which
+  happened.
 - Room off: the recording is left alone (Lua: `room off: recording in
   progress, leaving playback alone`). Room on again.
 - Don't press Home during a recording: the box's Home still clicks near the
   top-left corner of the screen, which may land on the recorded app.
+- A recording can't be ended early from the remote: it runs to its timer.
 
-**3. Timer end**
-- Only the recorder stops. The app stays open, its sound stays in the
-  recording (room silent), the box's REC mark stays, and its status line
-  still says "App Recording" until the app is closed.
+**3. Timer end** (at the minute: ask for one minute more than you want)
+- What happens (seen Dec 4): the box closes the app, the sound comes back,
+  and the file is indexed in the background.
 - **Pass:** `bash ~/chewbox/bin/chewbox-ctl.sh rec` prints `recording=`
-  (empty); Composer: RECORDING = 0, event Recording Stopped. About a minute
-  later `ls /tmp/.xrandrlock.* 2>/dev/null` prints nothing (the keep-alive
-  loop removed the screen-mode lock the recording set; the box leaves it).
-- Sound back: close the app with Home, or turn the room off (the driver asks
-  the helper first and then closes the app). Exit App (Red) may do nothing
-  here, as in step 2: note whether it closes the app.
+  (empty) and `appopen=0`; Composer: RECORDING = 0, event Recording Stopped.
+  About a minute later `ls /tmp/.xrandrlock.* 2>/dev/null` prints nothing
+  (the keep-alive loop removed the screen-mode lock the recording set; the
+  box leaves it).
+- If the app is still open afterwards (`appopen=1`, the room silent): turn
+  the room off; the driver closes it. Note that it happened.
 
 **4. The file**
-- It shows in Recordings (the box adds it when recording starts), plays,
-  right title, picture and sound good, art.
-- Mpv check: the box most likely plays a timer-ended recording with its
-  other player, Mpv (it doesn't index a file whose recording ended on its
-  timer), and its status line may call that "stopped". The box's own Stop
-  request doesn't end Mpv; 1.4.0's helper does. Play the recording from the
-  home screen, then on the box:
+- It shows in the library once MythTV's scan has run (its video list may say
+  "scanning" for a minute or two), plays, right title, picture and sound
+  good, art.
+- It plays in MythTV's own player: status `Video Playback is active (MAV)`
+  (`(MFE)` for a recording filed under a season, which MythTV plays itself);
+  Stop works the usual way.
+- Mpv check, only if it plays in the box's other player instead (a file
+  without an index: played before the indexing finished, or a recording
+  that was cut off). On the box:
   ```bash
   curl -s --data-urlencode "cmd=api://state.playback" http://localhost:6555/; echo
   pgrep -af /usr/bin/mpv
@@ -488,9 +516,6 @@ again once nothing plays.
     helper before it sends Home). Press Stop on the Control4 remote: the
     video stops, then a few seconds later the home screen is in front.
   - Also try room off while it plays: the video stops.
-  - If it played in the box's main player instead (no mpv line, `(MAV)` in
-    the status; `(MFE)` for a recording filed under a season, which MythTV
-    plays itself), Stop works the usual way; note that.
 - **Fail, send:** `bash ~/chewbox/bin/chewbox-investigate.sh after`.
 
 **Later steps**

@@ -109,18 +109,25 @@ for the Record key from about 8-10 s after an app opens.
 
 ### How a recording ends
 
-- **Timer:** only the recorder stops. The box's `at` job and its "page
-  changed" watcher both quit at once, because they need the app's debugging
-  port, which the box has lost (seen). So nothing else happens: the app stays
-  open, **its sound stays in the recording sink (the room stays silent)**,
-  the REC mark stays, the box's status line still says "App Recording", and
-  the file gets no clean-up: it is not indexed (`mkvfix.sh` runs only on a
-  stop by hand), so the box's player later hands it to its other player, Mpv,
-  which the box's Stop request doesn't end and its status line may call
-  "stopped". 1.4.0's helper and driver cover that (Stop, room off, room on). This lasts until the app is closed (Home, or
-  room off; 1.4.0 room off does it). Exit App only works while the app's
-  wrapper still runs, and after a start with the box's dialogs it has
-  exited (read; *check on the box*).
+- **Timer** (seen on the real box, Dec 4 2026): the box's `at` job runs
+  `gsr-monitor.<App><n> appexit` at the minute the recording is due to end:
+  the recorder stops, the box closes the app, the sound comes back to the
+  room, and the file is indexed in the background ("Indexing ... (in bg)").
+  Within 5 minutes it had its length stored, seeking worked, the library
+  listed it (MythTV's video list said "scanning" for a while) and it played
+  in mythavtest, not Mpv. MythTV stays at its list of apps. The `at` job is
+  set to the minute, so a recording comes out short by the seconds past the
+  minute it started (asked 5 minutes, got 4 min 8 s): ask for one more
+  minute. The screen-mode lock the recording set stays behind; 1.4.0's
+  helper removes it. (In the simulation the `at` job and the "page changed"
+  watcher quit at once because they needed the app's debugging port, and the
+  app stayed open and silent with an unindexed file: that was the fake box.
+  1.4.0's room off, room on, Stop and `altplay` handling still cover such a
+  leftover, should one happen.)
+- **While it records**, the box keeps MythTV in front (at its list of apps)
+  and the app behind it; the box's launcher, which would ask "stop and exit?"
+  on Exit App, has exited (seen). There is no way to end a recording early
+  from the remote: it runs to its timer.
 - **The box's own stop, `modbrowser -n <App>:<n> stop`:** stops the recorder
   and puts the sound back, but it also **closes every Chrome window**: our home
   screen, every other app, even another app that is recording (seen). It
@@ -144,13 +151,14 @@ does about it.
 | 3 | Scripted start, same title as before | earlier file overwritten | nothing scripted yet; the helper must pick a new name (5.2) |
 | 4 | Opening the same app again | through the box's API the request first closes the recorded window; then the box asks "Open Active Recording(s), or Start New Instance of this App?", and the "Open New Instance" button kills the recorder. The file stays, half done | Launch App and app tiles refused while recording |
 | 5 | Stop Playback, opening another app, a library video, `app -k`, the box's stop for another app | app window closed; recorder runs on a dead window until its timer; room silent; status line forgets it | Stop Playback, Launch App, library play, Continue, Start over, playlists refused while recording |
-| 6 | Exit App answered "Yes" to "stop and exit?" | in the simulation (a scripted recording) the box signalled an old recorder number left from an earlier session, closed the app, and the real recorder kept running (then as row 5) | Exit App still allowed. Whether the box asks after a start with its dialogs (its wrapper has exited then, read): *check on the box* (runbook stage 11) |
+| 6 | Exit App answered "Yes" to "stop and exit?" | in the simulation (a scripted recording) the box signalled an old recorder number left from an earlier session, closed the app, and the real recorder kept running (then as row 5) | Exit App still allowed. After a start with the box's dialogs the launcher that asks has exited and MythTV is in front (seen on the box): the key reaches MythTV, nothing is asked, the recording runs to its timer |
 | 7 | The box's `modbrowser stop` after it lost the recorder's number | recorder not stopped; every Chrome closed | we never call it |
 | 8 | Scripted start in a "click-back" or "history-back" app | the 4 Left presses navigate away from the video, and can hit another recording app | nothing scripted yet; 5.2 limits it |
 | 9 | Scripted start, filing | no Season folder; season/episode 0 and "movie" unless the title holds `S01E02`; stale category; no clean-up afterwards | nothing scripted yet; 5.5 |
-| 10 | Timer end | room silent, app open, REC mark and "App Recording" stay | room off asks the helper and closes such an app |
+| 10 | Timer end | on the real box nothing is lost: the app is closed, the sound comes back, the file is indexed (seen). It ends on the minute, so it comes out short by the seconds past the start minute. In the simulation the app stayed open and the room silent | ask one minute more; room off still closes an app left open |
 | 11 | No sound from the app (read) | Record key ignored; scripted start gives up after its Left presses | - |
 | 12 | No connected HDMI output (read) | refused | - |
+| 13 | MythTV restarts during a recording (seen once on the box, 9 s after the start; cause unknown) | the box's start-up script closes every Chrome window: app and recorder end, 0-byte file | nothing we can prevent; the frontend-restart capture (paste sheet, section E) collects the logs if it happens again |
 
 Title history and the box's recording state files are in `/.t` and `/tmp`.
 Whether they survive a reboot: *check on the box*.
@@ -210,17 +218,20 @@ values can be from an older recording. Use it only when its `fil` equals the
   "Web Browser" are refused while recording (event **Refused While
   Recording**; the web browser is a second app window opened over the
   recorded one, and what that does to a recording is not known). Exit App is still
-  sent: the box asks "stop and exit?" first (seen on a scripted recording;
-  after a start with the box's dialogs: *check on the box*, row 6). While a
-  recording runs and an app is open (normally the recorded one), Left,
-  Right, Scan, Page Up/Down, Play, Pause, Stop and Skip are not sent, nor a
-  bound key or Run Action that sends one of them (Skip is End/Home, a web
-  player's jump to the end or start; they would all act on the recording);
-  Up, Down, OK, Back and digits still go, e.g. for "Are you still watching?".
-  All of this needs the 1.4.0 helper. Room off (default setting) leaves a recording
-  alone, and closes an app whose recording ended on its timer. Room on
-  (default setting) shows the home screen only when nothing plays, is open
-  or records.
+  sent (after a start with the box's dialogs it reaches MythTV: row 6). When
+  the recording starts the box brings MythTV to the front and records the app
+  behind it (seen on the box), so the remote then works MythTV's menus: every
+  key is sent, with the Menus bindings. Only while the helper says an app
+  window has the keyboard (`front=app`: the recorded app brought back in
+  front) are Left, Right, Scan, Page Up/Down, Play, Pause, Stop and Skip held
+  back, nor a bound key or Run Action that sends one of them (Skip is
+  End/Home, a web player's jump to the end or start; they would all act on
+  the recording); Up, Down, OK, Back and digits still go, e.g. for "Are you
+  still watching?". All of this needs the 1.4.0 helper. Room off (default
+  setting) leaves a recording alone, and closes an app still open after its
+  recording ended (the box closes it itself at the timer). Room on (default
+  setting) shows the home screen only when nothing plays, is open or
+  records.
 - **Home screen:** app tiles, the Web button, library play, Continue, Start
   over and playlists say why and do nothing while a recording runs. About
   shows "Recording now".
