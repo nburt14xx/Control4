@@ -42,7 +42,7 @@ The at-home order is in [`CHEW-BOX-HOME-RUNBOOK.md`](CHEW-BOX-HOME-RUNBOOK.md): 
 - [x] *Fixed now:* the box brings MythTV to the front when a recording starts and records the app behind it. The driver had treated that app as in front and held back Left/Right/Stop from MythTV; now the helper reports which window has the keyboard (`front=`) and the remote works MythTV during a recording.
 - [x] *Fixed now:* the box's app list (`get.apps:video`) came back with no apps; Launch App falls back to the standard list.
 - [x] *Docs now:* a timer-ended recording is closed, indexed and plays in MythTV's own player (not Mpv); the timer ends on the minute (ask one minute more); with Just Add Power the box can't see the TVs go off.
-- [ ] *Next:* the Home hook doesn't know the box's newer `mainmenu.sh` (mms-scripts 5.0.257, `chrome -k live`). Needs the box's `mainmenu.sh` and `chrome` (runbook stage 2b). Until then the keep-alive loop brings the home screen back after Home.
+- [x] *Fixed now:* the Home hook knows the box's newer `mainmenu.sh` (mms-scripts 5.0.257, `chrome -k live`, which closes only apps and leaves MythTV in front): it keeps the box's own close and brings the home screen to the front.
 - [ ] *Next:* MythTV restarted 9 s after a recording started and killed it (it has happened before). Capture paste: investigation sheet section E.
 - [ ] *Later:* after a recording starts, offer to bring the Chew Box home screen to the front instead of MythTV's app list.
 - [ ] *Later:* a way to end a recording early (the box offers none after a dialog start); part of one-press Record.
@@ -148,7 +148,7 @@ Built **from scratch**, with the **Kaleidescape driver as the only reference** (
 - [ ] Exit App right after an app opens: the box ignores it for about 8 s.
 - [ ] After a library video ends, the Chew Box home screen comes back in front (the driver sends `chewbox-ctl.sh front`; the UI does too between playlist items).
 - [x] The Home hook is in the repo: `chew-box/scripts/apply-braun-hook.sh` (a separate step, not run by the installer; `--check`, `--undo`). `chewbox-ctl.sh status` says `homehook=yes` when `/opt/System/bin/mainmenu.sh` has a Braun hook; the installer warns when it is missing.
-- [ ] On the box: `apply-braun-hook.sh --check` recognises the live `mainmenu.sh` (Dec 4: it won't yet: a newer stock version, `chrome -k live`; needs the box's `mainmenu.sh` and `chrome`), and with the hook Home keeps the home screen and brings it to the front.
+- [ ] On the box: `apply-braun-hook.sh --check` recognises the live `mainmenu.sh` (both stock versions are known now), and with the hook Home keeps the home screen and brings it to the front.
 - [ ] During a library movie, what `state.playback` prints (the box can print "Video Playback is " with nothing after it for a few seconds; the driver keeps the last known state).
 - [x] A timer-ended recording plays in MythTV's own player once indexed (seen Dec 4), not Mpv.
 - [ ] A file without an index (recording still being written, or cut off) plays in the box's Mpv player, which its status line may call "stopped": the helper's `altplay=1` sees it, room on leaves it playing, Stop and room off end it (runbook stage 11, step 4).

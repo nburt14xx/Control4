@@ -388,7 +388,9 @@ stop_alt() {
 }
 
 # key.home / play.stop run the box's mainmenu.sh. Stock, that script closes
-# every Chrome window, the home screen included; it needs the Braun hook.
+# every Chrome window, the home screen included (older version, "chrome -k"),
+# or leaves MythTV in front of it (newer, "chrome -k live"); it needs the
+# Braun hook (apply-braun-hook.sh knows both).
 homehook_state() {
   [ -r "$MAINMENU" ] || { echo n/a; return; }
   grep -qi 'braun' "$MAINMENU" && echo yes || echo no

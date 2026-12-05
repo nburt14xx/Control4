@@ -534,9 +534,11 @@ Merged from all notes, duplicates removed. "inv. N" = section N of `chewbox-inve
   `Watching Video (mythavtest)`; Stop on the box's remote returned to MythTV's details screen for the video.
 - `/home/mythtv/bin` is a link to `/opt/System/bin` (inv. 3); the live `mainmenu.sh` is unedited but a **newer**
   stock version than the hook knows (md5 b092294500d2, package mms-scripts 5.0.257, 3802 bytes): its line reads
-  `  1) chrome -k live >/dev/null;;` where the hook looks for `  1) chrome -k >/dev/null;;`, so the hook refuses it
-  ("not the stock script we know") until it learns that version from the box's `mainmenu.sh` and `chrome`. What
-  `chrome -k live` closes is not known yet. The vendor updater is configured (pacman repo and cron).
+  `  1) chrome -k live >/dev/null;;` where the older one had `  1) chrome -k >/dev/null;;`. The box's `chrome`
+  script: `-k live` closes, with `winctl k`, each app window listed in a `/tmp/.srecvars.*` file whose recorder is
+  not running, then `nkill /tmp/.chrome/chrome` (the box's own browser, run from its copy of Chrome in
+  `/tmp/.chrome`). The home screen runs from `/opt/google/chrome`, so Home no longer closes it, but MythTV is left
+  in front. The hook (still v2) knows both versions. The vendor updater is configured (pacman repo and cron).
 - The box's app list (`get.apps:video`) answered with its manifest name and no apps; the driver's Launch App then
   offers a standard list.
 
@@ -556,8 +558,6 @@ Merged from all notes, duplicates removed. "inv. N" = section N of `chewbox-inve
   `~/.streamaccts/.stream-services` exist (custom apps reachable through the API)?
 
 **Home button, home screen, windows**
-- What does `chrome -k live` (the newer stock `mainmenu.sh`) close: every Chrome window, or only apps? Needs the
-  box's `/opt/System/bin/chrome`; the hook needs both files to recognise that version.
 - Why does `get.apps:video` list no apps (`app -l -json -type video` skips launchers without a logo in its icon
   map)? `curl -s --data-urlencode "cmd=api://get.apps:video" http://localhost:6555/ | head -c 600`.
 - What does `key p 110 Home` (a stock line the hook attaches to) do: does the home screen receive a Home key on

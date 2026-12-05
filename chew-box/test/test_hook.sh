@@ -77,5 +77,43 @@ echo 0 >"$FAKE/killok"
 : >"$FAKE/log"; PATH="$T/bin:$PATH" bash "$MM"; sleep 0.3
 check "recording running: Chrome left alone" "$(cat "$FAKE/log")" ""
 
+# ---- the newer stock version (mms-scripts 5.0.257): "chrome -k live" closes only apps that are not
+# recording and the box's own browser; the hook keeps that and adds the front/click handling
+LIVE="$T/mainmenu-live.sh"
+sed 's/^  1) chrome -k >\/dev\/null;;$/  1) chrome -k live >\/dev\/null;;/' "$HERE/fixtures/mainmenu-standin.sh" >"$LIVE"
+check "live stand-in made" "$(grep -c '^  1) chrome -k live >/dev/null;;$' "$LIVE")" 1
+lorig=$(md5sum <"$LIVE")
+out=$(bash "$HOOK" --check "$LIVE"); check "live: check rc" "$?" 0
+check "live: check says stock" "$out" "hook: $LIVE is a stock copy: the hook can be added"
+out=$(bash "$HOOK" "$LIVE");         check "live: apply rc" "$?" 0
+bash -n "$LIVE";                     check "live: hooked file parses" "$?" 0
+check "live: stock line kept in the comment" "$(grep -c 'braunchromekill;;   # BRAUN-HOOK (stock: chrome -k live >/dev/null)' "$LIVE")" 1
+check "live: no own kill list" "$(grep -c 'sudo kill' "$LIVE")" 0
+out=$(bash "$HOOK" --undo "$LIVE");  check "live: undo restores" "$(md5sum <"$LIVE")" "$lorig"
+cp "$LIVE" "$T/both.sh"; echo '  1) chrome -k >/dev/null;;' >>"$T/both.sh"
+bash "$HOOK" "$T/both.sh" >/dev/null; check "both versions in one file refused" "$?" 3
+bash "$HOOK" --quiet "$LIVE"
+MM=$LIVE
+cat >"$FAKE/snap" <<'F'
+  100     1 /usr/bin/python3 /opt/System/bin/SimpleHTTPServerMMS.py
+  200     1 /usr/bin/google-chrome-stable --new-window --kiosk --app=http://localhost:6555/braun/ --user-data-dir=/home/mythtv/.config/braun-kiosk --no-first-run
+  201   200 /opt/google/chrome/chrome --type=zygote --no-zygote-sandbox
+  300     1 /tmp/chrome.Netflix0 --kiosk --user-data-dir=/home/mythtv/.streamaccts/Netflix
+F
+out=$(run "/bin/sh -c mainmenu.sh; playback-stat.sh -status" "Netflix0 - Google Chrome" 1)
+check "live: Home from an app" "$out" "xdotool mousemove 50 50 click 1 mousemove 0 0;chrome -k live;wmctrl -i -a 0x01;"
+out=$(run "/bin/sh -c mainmenu.sh; playback-stat.sh -status" "Modulus" 1)
+check "live: Home on the home screen: no click on its menu button" "$out" "chrome -k live;wmctrl -i -a 0x01;"
+out=$(run "/bin/bash /opt/System/bin/app -menu" "Modulus" 1)
+check "live: box app menu: MythTV in front for its keys" "$out" "wmctrl -F -a MythTV Frontend;xdotool mousemove 50 50 click 1 mousemove 0 0;chrome -k live;wmctrl -F -a MythTV Frontend;"
+out=$(run "/bin/sh -c mainmenu.sh; DISPLAY=:0.0 xdotool key m; echo x" "Modulus" 0)
+check "live: API jump that types into MythTV" "$out" "chrome -k live;wmctrl -F -a MythTV Frontend;"
+grep -v 'braun-kiosk' "$FAKE/snap" >"$FAKE/snap2"; mv "$FAKE/snap2" "$FAKE/snap"
+out=$(run "/bin/sh -c mainmenu.sh; playback-stat.sh -status" "Netflix0 - Google Chrome" 0)
+check "live: no home screen running: stock chrome -k live" "$out" "chrome -k live;"
+echo 0 >"$FAKE/killok"
+: >"$FAKE/log"; PATH="$T/bin:$PATH" bash "$MM"; sleep 0.3
+check "live: recording running: Chrome left alone" "$(cat "$FAKE/log")" ""
+
 echo "apply-braun-hook: $pass passed, $fail failed"
 [ "$fail" = 0 ]

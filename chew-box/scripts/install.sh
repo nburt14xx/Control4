@@ -102,7 +102,8 @@ fi
 
 if "$BIN/chewbox-ctl.sh" status | grep -q '^homehook=no'; then
   echo "WARNING: /opt/System/bin/mainmenu.sh is the stock one. The remote's Home button"
-  echo "         (and Control4 room-on) would close the Chew Box home screen."
+  echo "         (and Control4 room-on) would close the Chew Box home screen, or (newer box"
+  echo "         versions) leave MythTV's menu in front of it."
   echo "         To add the hook: bash $BIN/apply-braun-hook.sh"
 fi
 echo "Installed (version $("$BIN/chewbox-ctl.sh" status | sed -n 's/^version=//p'))."

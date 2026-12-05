@@ -152,7 +152,7 @@ installed in stage 2 is the revised one, not today's.
 | The box's app list (`get.apps:video`) names the apps | It answered with no apps | Yes: the driver's Launch App falls back to the standard list |
 | Resume points: `bookmarkdb` + `filemarkup`, frames at 30.00 | Same columns; file names both relative and full paths, which Start over already handles | No |
 | `~/bin` is a link to `/opt/System/bin` | Same | No |
-| The box's Home script is a stock copy the hook knows | **No**: a newer stock version (mms-scripts 5.0.257) whose line reads `chrome -k live`. The hook will say "not the stock script we know" | Not yet: stage 2b asks for two files to adapt it |
+| The box's Home script is a stock copy the hook knows | **No**: a newer stock version (mms-scripts 5.0.257) whose line reads `chrome -k live`: it closes only apps that are not recording and the box's own browser, so the home screen survives Home, but MythTV is left in front | Yes: the hook knows both versions now (on the newer one it keeps the box's own close and adds the home screen to the front) |
 | Home screen window titled "Modulus" | Same | No |
 | Recorder: gpu-screen-recorder, HEVC + AAC, 30 fps, up to 3 at once | Same (`maxrecnum=3`), Intel UHD 710, Pentium Gold G7400TE, 8 GB | No |
 | Performance mode can be switched | Passwordless sudo for mythtv: yes | No |
@@ -218,7 +218,9 @@ returns, Menu jumps to the sidebar. Open each tab once.
 
 The box's Home script (`/opt/System/bin/mainmenu.sh`) runs on Home from the
 remote or Control4, on room on, on room off with an app open, and on Stop
-Playback. Stock, it closes every Chrome window, the home screen included.
+Playback. The older stock version closes every Chrome window, the home
+screen included; the newer one (your box, `chrome -k live`) closes only the
+apps and leaves MythTV's menu in front of the home screen.
 The hook keeps the home screen running and brings it to the front; apps and
 the web browser close as before. Without it the keep-alive loop starts the home screen again about
 half a minute after each Home (at most once in 5 minutes, and only while MythTV is at its main menu,
@@ -240,18 +242,10 @@ where Home leaves it).
      diff). Then put it back
      (`sudo cp /home/mythtv/braun/mainmenu.sh.stock.bak /opt/System/bin/mainmenu.sh`)
      and run `--check` again.
-   - `hook: ... is not the stock script we know (...)`: **expected on your
-     box for now** (its Home script is a newer version: `chrome -k live`).
-     Stop here, skip the rest of 2b, and send me these two files so the hook
-     can learn that version. On the **PC**:
-     ```
-     pscp mythtv@192.168.1.72:/opt/System/bin/mainmenu.sh .
-     ```
-     ```
-     pscp mythtv@192.168.1.72:/opt/System/bin/chrome .
-     ```
-     Without the hook everything works; after Home the home screen just
-     takes about half a minute to come back (see above).
+   - `hook: ... is not the stock script we know (...)`: stop here. Send the
+     line, and copy the box's `/opt/System/bin/mainmenu.sh` and
+     `/opt/System/bin/chrome` to the PC (`pscp mythtv@192.168.1.72:/opt/System/bin/mainmenu.sh .`,
+     the same for `chrome`) and send them.
 2. Add it:
    ```bash
    bash ~/chewbox/bin/apply-braun-hook.sh

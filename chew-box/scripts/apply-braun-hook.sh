@@ -5,9 +5,13 @@
 ##   bash apply-braun-hook.sh --undo     put back the box's own copy it saved
 ##   (a file name after the option works on that file instead; for tests)
 ##
-## The box's mainmenu.sh runs on every Home press (remote, Control4 key.home, play.stop). Stock, it
-## closes every Chrome window, the Chew Box home screen included. With the hook:
-##   - every other Chrome (streaming apps, the box's browser and help pages) is closed as before;
+## The box's mainmenu.sh runs on every Home press (remote, Control4 key.home, play.stop). Two stock
+## versions are known. The older one runs "chrome -k", which closes every Chrome window, the Chew
+## Box home screen included. The newer one (mms-scripts 5.0.257) runs "chrome -k live", which closes
+## only app windows that are not recording and the box's own browser (/tmp/.chrome); the home
+## screen (/opt/google/chrome) survives it, but MythTV is left in front. With the hook:
+##   - every other Chrome (streaming apps, the box's browser and help pages) is closed as before
+##     (the newer version: by the box's own "chrome -k live");
 ##     the home-screen kiosk (Chrome profile .../braun-kiosk) is left running;
 ##   - a plain Home then brings the home screen to the front. When one of the box's own flows calls
 ##     mainmenu.sh and then types into MythTV (app menu, voice commands, settings and disc menus),
@@ -67,8 +71,11 @@ if grep -qi 'braun\|chewbox\|chew box' "$f"; then
   say "put the box's own copy back first (the backup you made), then run this again."; exit 4
 fi
 # the three stock lines we attach to must each be there exactly once, else leave the file alone
+# (the second one in either version: "chrome -k" or the newer "chrome -k live")
 n1=$(grep -c '^        xdotool mousemove 50 50 click 1 mousemove 0 0 >/dev/null 2>&1$' "$f")
-n2=$(grep -c '^  1) chrome -k >/dev/null;;$' "$f")
+n2old=$(grep -c '^  1) chrome -k >/dev/null;;$' "$f")
+n2live=$(grep -c '^  1) chrome -k live >/dev/null;;$' "$f")
+n2=$((n2old + n2live)); live=$n2live
 n3=$(grep -c '^key p 110 Home$' "$f")
 if [ "$n1" != 1 ] || [ "$n2" != 1 ] || [ "$n3" != 1 ]; then
   say "$f is not the stock script we know ($n1/$n2/$n3): not touched"; exit 3
@@ -77,7 +84,7 @@ fi
 
 tmp=$(mktemp) || exit 5
 trap 'rm -f "$tmp"' EXIT
-awk -v ver="$VERSION" '
+awk -v ver="$VERSION" -v live="$live" '
 /^key p 110 Home$/ {
   print "## BRAUN-HOOK v" ver " begin: Chew Box home screen (Chrome kiosk, profile .../braun-kiosk)."
   print "## Added by chew-box apply-braun-hook.sh; undo: bash ~/chewbox/bin/apply-braun-hook.sh --undo"
@@ -90,19 +97,30 @@ awk -v ver="$VERSION" '
   print "return 0"
   print "}"
   print "function braunchromekill() {"
+  if (live) {
+  print "# the stock \"chrome -k live\" (app windows that are not recording, and the box browser in"
+  print "# /tmp/.chrome; the kiosk runs from /opt/google/chrome and survives it), then the home screen or"
+  print "# MythTV to the front. The snapshot finds the kiosk processes and so its window."
+  } else {
   print "# like \"chrome -k\" (same process match, same lock cleanup) but the kiosk and its children survive."
   print "# One process snapshot decides both lists, so nothing the kiosk starts meanwhile is caught."
+  }
   print "local snap keep kill wid"
   print "snap=`ps -ww -eo pid=,ppid=,args= 2>/dev/null`"
   print "keep=\" `echo \"$snap\" | awk '"'"'{ pid[NR]=$1; par[NR]=$2; if ($0 ~ /user-data-dir=[^ ]*braun-kiosk|braun-kiosk\\/Crash Reports/) keep[$1]=1 }"
   print "  END { do { n=0; for (i=1;i<=NR;i++) if (!(pid[i] in keep) && (par[i] in keep)) { keep[pid[i]]=1; n++ } } while (n>0); for (p in keep) print p }'"'"' | tr \"\\n\" \" \"`\""
+  stockkill = live ? "chrome -k live >/dev/null" : "chrome -k >/dev/null"
   print "case \"$keep\" in"
-  print "  \" \") chrome -k >/dev/null; return;;   # no home screen running: stock behaviour"
+  print "  \" \") " stockkill "; return;;   # no home screen running: stock behaviour"
   print "  esac"
+  if (live) {
+  print "chrome -k live >/dev/null"
+  } else {
   print "kill=`echo \"$snap\" | awk -v keep=\"$keep\" '"'"'{ c=$0; sub(/^ *[0-9]+ +[0-9]+ +/, \"\", c); c=substr(c,1,60) }"
   print "  c ~ /chrome/ && c !~ /grep|kwrite|edit/ && index(keep, \" \" $1 \" \")==0 { printf \"%s \", $1 }'"'"'`"
   print "case \"$kill\" in \"\") ;; *) (sleep 0.1; sudo kill $kill >/dev/null 2>&1) & ;; esac"
   print "/bin/rm /tmp/.chrome.*.lck /tmp/chrun01 2>/dev/null"
+  }
   print "if braunfront; then"
   print "  wid=`wmctrl -l -p 2>/dev/null | while read w d p rest; do case \"$keep\" in *\" $p \"*) echo $w;; esac; done | tail -1`"
   print "  case \"$wid\" in"
@@ -126,7 +144,8 @@ awk -v ver="$VERSION" '
   print "          esac"
   next
 }
-/^  1\) chrome -k >\/dev\/null;;$/ { print "  1) braunchromekill;;   # BRAUN-HOOK (stock: chrome -k >/dev/null)"; next }
+/^  1\) chrome -k( live)? >\/dev\/null;;$/ { st=$0; sub(/^  1\) /, "", st); sub(/;;$/, "", st)
+  print "  1) braunchromekill;;   # BRAUN-HOOK (stock: " st ")"; next }
 { print }
 ' "$f" >"$tmp" || { say "could not build the new file; $f not touched"; exit 5; }
 bash -n "$tmp" || { say "result does not parse; $f not touched"; exit 5; }
