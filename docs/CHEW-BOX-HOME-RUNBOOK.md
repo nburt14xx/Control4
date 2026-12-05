@@ -599,5 +599,15 @@ helper keeps its saved settings there.
 - Screen at 60 Hz now: `DISPLAY=:0 xrandr --output HDMI-1 --primary --mode
   1920x1080 --rate 60`. No picture at all: first check which Just Add Power
   input the box is plugged into.
+- Display settings for the Just Add Power chain (reference, section 10).
+  Read them: `grep -E '^(switch4k|mpswitch4k|stswitch4k|stickyfps|fixedresfps|mfegui4k|srecqual)=' ~/.scripts.cfg; cat ~/.xresrc`.
+  Set them (copy first; `switch4k` must come before `mpswitch4k` and
+  `stswitch4k`, because setting it wipes their lines):
+  ```bash
+  mkdir -p ~/chewbox/backup && cp ~/.scripts.cfg ~/chewbox/backup/scripts.cfg.before-display-plan && cp ~/.xresrc ~/chewbox/backup/xresrc.before-display-plan
+  S=/opt/System/bin/settings; $S -set fixedresfps= ; $S -set stickyfps=n; $S -set switch4k=n; $S -set mpswitch4k=y; $S -set stswitch4k=n; $S -set mfegui4k=n
+  sed -i 's/^fps=.*/fps=60.00/' ~/.xresrc; DISPLAY=:0 xrandr --output HDMI-1 --primary --mode 1920x1080 --rate 60
+  ```
+  Undo: `cp ~/chewbox/backup/scripts.cfg.before-display-plan ~/.scripts.cfg; cp ~/chewbox/backup/xresrc.before-display-plan ~/.xresrc`.
 - A USB keyboard on the box: Alt+6 restarts it, Alt+F6 powers it off, Alt+8
   restarts its services. No page can block these.

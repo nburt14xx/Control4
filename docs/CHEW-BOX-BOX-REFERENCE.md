@@ -488,6 +488,12 @@ What 1.4.0 does about all this (ours):
   screen go back to 60 Hz after every video, and 24 Hz is no longer saved as the start-up rate), `switch4k=n` (no
   upscaling of every video to 4K: 4K caps at 30 fps, so 60 fps TV would lose half its frames; the receiver or TV
   scales), `mpswitch4k=y` (real 4K films, 24 fps, stay 4K), `stswitch4k=n`, `mfegui4k=n`, `~/.xresrc fps=60.00`.
+  **Trap in `settings -set`:** for a `~/.scripts.cfg` value it keeps only the lines that do not contain
+  `<name>=` anywhere (`grep -v "$setval="`), then appends the new line. So `settings -set switch4k=n` also deletes
+  the `mpswitch4k` and `stswitch4k` lines, and the rebuild that follows writes them back empty (it has no default
+  for them; empty `mpswitch4k` is not `y`). Set `switch4k` first, then `mpswitch4k` and `stswitch4k` again (each
+  of those only matches itself). The rebuild also runs `sudo`, so it may ask for mythtv's password. Commands:
+  runbook, "Always available".
   Streaming apps ask for their own rate when they open (`xres $appfps`, modbrowser:2797): 60, or 23.98 when the
   stream-recording quality `srecqual` is 6, 7 or 8. Which of these the box actually runs at while an app streams:
   **box**.
