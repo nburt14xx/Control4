@@ -6,7 +6,7 @@
   <name>Chew Box</name>
   <model>Chew Box (Modulus M2)</model>
   <created>2026-12-04 12:00</created>
-  <modified>2026-12-05 23:41</modified>
+  <modified>2026-12-06 06:49</modified>
   <version>9</version>
   <search_type>chewbox:media_player</search_type>
   <identify_text>Enter the Chew Box IP address in Properties</identify_text>
@@ -38,12 +38,12 @@
     <event>
       <id>3</id>
       <name>Playback Started</name>
-      <description>When MythTV playback on NAME starts or resumes</description>
+      <description>When a video on NAME (MythTV or the Chew Box player) starts or resumes</description>
     </event>
     <event>
       <id>4</id>
       <name>Playback Paused</name>
-      <description>When MythTV playback on NAME is paused</description>
+      <description>When a video on NAME (MythTV or the Chew Box player) is paused</description>
     </event>
     <event>
       <id>5</id>

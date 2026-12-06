@@ -16,10 +16,10 @@ from xml.sax.saxutils import escape
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(os.path.dirname(HERE), "chewbox", "driver.xml")
 NAME = "chewbox"            # folder name == .c4z name == controller://driver/<NAME>/
-VERSION = 8   # integer Composer compares on "Update Driver": bump with every release (1.3.0 = 4, 1.4.0 = 5,
+VERSION = 9   # integer Composer compares on "Update Driver": bump with every release (1.3.0 = 4, 1.4.0 = 5,
               # 1.4.0 without <combo> = 6: a combo driver is its own proxy, so Composer made no media
               # player device and no HDMI connections; seen in Composer Dec 2026; 1.4.1 Mouse Mode = 7;
-              # 1.4.2 Mouse Mode glide = 8)
+              # 1.4.2 Mouse Mode glide = 8; 1.5.0 the Chew Box player = 9)
 
 # Everything a configurable key can do. "No action" first.
 ACTIONS = [
@@ -49,8 +49,8 @@ BOUND_KEYS = [
 EVENTS = [
     ("Power On", "When NAME is selected in a room"),
     ("Power Off", "When the room using NAME turns off"),
-    ("Playback Started", "When MythTV playback on NAME starts or resumes"),
-    ("Playback Paused", "When MythTV playback on NAME is paused"),
+    ("Playback Started", "When a video on NAME (MythTV or the Chew Box player) starts or resumes"),
+    ("Playback Paused", "When a video on NAME (MythTV or the Chew Box player) is paused"),
     ("Playback Stopped", "When playback on NAME stops"),
     ("App Opened", "When a streaming app opens on NAME"),
     ("App Closed", "When the streaming app on NAME closes"),
