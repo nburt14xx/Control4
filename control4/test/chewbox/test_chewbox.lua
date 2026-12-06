@@ -1468,6 +1468,27 @@ test("Play and Pause set the Chew Box player outright, whatever OK did meanwhile
   eq(CB.S.expect, nil)
 end)
 
+test("a key's refresh that comes while an older poll is out follows it, and reads the box after the key", function()
+  roomOn()
+  Properties["Status Polling"] = "Off"; OnPropertyChanged("Status Polling")
+  CB.PollOnce(); answer("state.playback", "Playback is stopped")
+  answer(CTL .. "rec", "recording=\naltplay=1\ncbplay=playing\n")
+  CB.PollOnce(); answer("state.playback", "Playback is stopped")        -- its rec still out (a slow box)
+  ReceivedFromProxy(5002, "PAUSE", {}); answerThe(CTL .. "player pause", "pause=chewbox\n")
+  advance(600)                                                          -- the refresh: waits
+  eq(table.concat(unanswered(), ","), CTL .. "rec")
+  answer(CTL .. "rec", "recording=\naltplay=1\ncbplay=playing\n")    -- read before the key
+  answer("state.playback", "Playback is stopped")                       -- then the refresh
+  answer(CTL .. "rec", "recording=\naltplay=1\ncbplay=paused\n")
+  eq(fake.vars.PLAYBACK_STATE, "paused"); eq(fake.events[#fake.events], "Playback Paused")
+  eq(#unanswered(), 0, "one more, not a run of them")
+  -- a timer poll meeting a poll in flight adds none
+  CB.PollOnce(); answer("state.playback", "Playback is stopped")
+  CB.PollOnce()
+  answer(CTL .. "rec", "recording=\naltplay=1\ncbplay=paused\n")
+  eq(#unanswered(), 0)
+end)
+
 test("Play/Pause pressed while a poll waits for the helper is judged on what that poll applies", function()
   withHelper()
   CB.ApplyRec("recording=Netflix:0\n")          -- a stream recording runs: every poll asks the helper

@@ -254,6 +254,7 @@ local pending = {}        -- ticket -> finish fn (for ReceivedAsync delivery)
 local pollTimer, pollInFlight = nil, false
 local pollWaiters, pollCount = {}, 0
 local recFails = 0        -- helper answers (ctl:rec) missed in a row, while polling
+local pollAgain = false   -- a key's refresh came while a poll was still out: one more after it
 local keySent, keySeq = 0, 0   -- Play/Pause keys sent / answered by the box
 local hold = nil          -- { cmd=, req=, timer=, started= }
 local debugTimer = nil
@@ -652,9 +653,13 @@ local POLL_MS = {
   ["Every 30 seconds"] = 30000,
 }
 
-function CB.PollOnce(cb)
+-- again: a refresh that must read the box after now (PollSoon, after a key): asked
+-- while a poll is still out (its helper answer may have been read before the key),
+-- one more poll follows that one.
+function CB.PollOnce(cb, again)
   if pollInFlight then
-    if cb then pollWaiters[#pollWaiters + 1] = cb end
+    if cb then pollWaiters[#pollWaiters + 1] = cb
+    elseif again then pollAgain = true end
     return
   end
   pollInFlight = true
@@ -674,6 +679,7 @@ function CB.PollOnce(cb)
       local w = pollWaiters
       pollWaiters = {}
       for _, f in ipairs(w) do f(ok) end
+      if pollAgain then pollAgain = false CB.PollOnce(nil, true) end
     end
     if ok then
       local r = CB.ParsePlayback(body)
@@ -718,7 +724,7 @@ function CB.PollOnce(cb)
 end
 
 function CB.PollSoon(ms)
-  startTimer(ms or 400, function() CB.PollOnce() end)
+  startTimer(ms or 400, function() CB.PollOnce(nil, true) end)
 end
 
 function CB.StartPolling()
