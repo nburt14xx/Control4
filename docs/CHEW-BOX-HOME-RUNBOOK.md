@@ -11,12 +11,15 @@ Where 1.4.0 puts things on the box (`~` is `/home/mythtv`):
 
 | What | Where |
 |---|---|
-| Our scripts: helper `chewbox-ctl.sh`, launcher `braun-launch.sh`, `apply-braun-hook.sh`, `chewbox-investigate.sh`, `diagnostics.sh` | `~/chewbox/bin` (not `~/bin`: that is the box's own `/opt/System/bin`) |
+| Our scripts: helper `chewbox-ctl.sh`, launcher `braun-launch.sh`, `apply-braun-hook.sh`, `chewbox-investigate.sh`, `diagnostics.sh`, `chewbox-backup.sh` | `~/chewbox/bin` (not `~/bin`: that is the box's own `/opt/System/bin`) |
 | Home screen page | `~/braun` |
 | Saved settings and switches | `~/.chewbox` |
 | What was there before each install | `~/braun.prev-<date>` (`old-bin/` inside it: old copies moved out of `~/bin`) |
 | Starts the home screen at login | `~/.config/autostart/braun-home.desktop` |
 | The box's own Home script, saved before the hook goes in | `~/chewbox/backup/mainmenu.sh.stock-<md5>` |
+
+**Before anything else, make a backup:** `docs/CHEW-BOX-BACKUP.md` (one script, `chewbox-backup.sh`,
+no install; the settings backup takes a few minutes and changes nothing).
 
 Restart the box with `/opt/System/bin/boot r`, the box's own restart. Not
 `sudo reboot`: that may count as an unsafe shutdown and start a database
@@ -676,6 +679,9 @@ helper keeps its saved settings there.
 
 ## Always available
 
+- Backup (`docs/CHEW-BOX-BACKUP.md`): `bash ~/chewbox/bin/chewbox-backup.sh check` (writes nothing),
+  `settings` (database and settings to `~/storage/ChewBoxBackups`; copy the folder to the PC),
+  `media` (films and recordings to a USB drive), `system` (the whole system disk), `verify <folder>`.
 - State of everything, any time: `bash ~/chewbox/bin/chewbox-investigate.sh <label>` (read-only).
 - Which recordings run now: `bash ~/chewbox/bin/chewbox-ctl.sh rec` (read-only).
 - The Chew Box player (1.5.0): `bash ~/chewbox/bin/chewbox-ctl.sh player check` (read-only);

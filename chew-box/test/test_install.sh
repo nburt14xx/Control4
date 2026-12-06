@@ -14,7 +14,7 @@ check() { if [ "$2" = "$3" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo
 # ---- the bundle, laid out as build-bundle.sh makes it
 P="$T/pkg"; mkdir -p "$P/braun" "$P/bin"
 cp "$REPO"/chew-box/braun/{index.html,app.css,app.js} "$P/braun/"
-for f in chewbox-ctl.sh braun-launch.sh diagnostics.sh chewbox-investigate.sh apply-braun-hook.sh apply-appnav.sh; do cp "$REPO/chew-box/scripts/$f" "$P/bin/"; done
+for f in chewbox-ctl.sh braun-launch.sh diagnostics.sh chewbox-investigate.sh apply-braun-hook.sh apply-appnav.sh chewbox-backup.sh; do cp "$REPO/chew-box/scripts/$f" "$P/bin/"; done
 cp "$REPO/chew-box/scripts/install.sh" "$P/install.sh"
 
 # ---- fakes: nothing runs, no window, no database rows
@@ -46,7 +46,7 @@ mkdir -p "$T/tmp-braun-kiosk/Default"; echo prefs >"$T/tmp-braun-kiosk/Default/P
 
 out=$(bash "$P/install.sh" 2>&1); rc=$?
 check "install exit" "$rc" 0
-for f in chewbox-ctl.sh braun-launch.sh diagnostics.sh chewbox-investigate.sh apply-braun-hook.sh apply-appnav.sh; do
+for f in chewbox-ctl.sh braun-launch.sh diagnostics.sh chewbox-investigate.sh apply-braun-hook.sh apply-appnav.sh chewbox-backup.sh; do
   check "$f installed, runnable" "$([ -x "$H/chewbox/bin/$f" ] && cmp -s "$H/chewbox/bin/$f" "$P/bin/$f" && echo y)" y
 done
 check "UI installed" "$(cmp -s "$H/braun/app.js" "$P/braun/app.js" && echo y)" y

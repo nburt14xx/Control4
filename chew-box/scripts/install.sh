@@ -22,7 +22,7 @@ OLDBIN=${CHEWBOX_OLDBIN:-/home/mythtv/bin}
 HTSRV=${CHEWBOX_HTSRV:-/.t/htsrv}
 AUTOSTART=${CHEWBOX_AUTOSTART:-/home/mythtv/.config/autostart}
 UIFILES="index.html app.css app.js"
-SCRIPTS="chewbox-ctl.sh braun-launch.sh diagnostics.sh chewbox-investigate.sh apply-braun-hook.sh apply-appnav.sh"
+SCRIPTS="chewbox-ctl.sh braun-launch.sh diagnostics.sh chewbox-investigate.sh apply-braun-hook.sh apply-appnav.sh chewbox-backup.sh"
 
 # ---- 1. check everything first, change nothing until all is in place
 for f in $UIFILES; do [ -s "$SRC/braun/$f" ] || { echo "STOP: bundle incomplete, braun/$f missing. Nothing changed."; exit 1; }; done

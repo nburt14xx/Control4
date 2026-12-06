@@ -33,11 +33,18 @@ at-home steps. Version 1.5.0.
     driver's Mouse Mode covers pages where that is not enough.
   - `install.sh` — installs or updates the UI and the scripts (see "Install /
     update").
+  - `chewbox-backup.sh` — backup of the box (`docs/CHEW-BOX-BACKUP.md`): `check`
+    (writes nothing), `settings` (the database through the box's own dump tool,
+    the home folder without media and caches, `/opt/System`, `/etc`, a list of
+    every media file), `system` (adds every file of the system disk and its
+    partition layout, via sudo), `media` (rsync of the storage folder to a USB
+    drive it opens and closes itself; only what is new), `verify`. Runs without
+    install; writes only its own new folder, deletes nothing.
   - `chewbox-investigate.sh` — read-only investigation for the runbook. Writes
     one file per run: `~/chewbox-investigation-<label>.txt`.
   - `diagnostics.sh` — read-only; display/GPU/codec/recording/audio/server
     facts. The investigation script runs it too.
-- `build-bundle.sh` — builds `dist/chewbox-bundle.tgz` (UI, the six scripts
+- `build-bundle.sh` — builds `dist/chewbox-bundle.tgz` (UI, the seven scripts
   above in `bin/`, and `install.sh`).
 - `test/`
   - `test_ctl.sh` — tests `chewbox-ctl.sh` against a fake database, process
@@ -49,6 +56,10 @@ at-home steps. Version 1.5.0.
     refusals) on a stand-in for the box's `modbrowser`.
   - `test_install.sh` — tests `install.sh` in a fake home folder: an update
     over a 1.3.0 layout, a second run, and a bundle with a missing file.
+  - `test_backup.sh` — tests `chewbox-backup.sh` on a fake box (home folder,
+    storage folder with links and the database's live files, stand-ins for the
+    box's dump tool, sudo, the disks and USB drives): each part, what is left
+    out, failures, no room, the system disk, media copies and the USB cases.
   - `fixtures/mainmenu-standin.sh` — a stand-in for the box's `mainmenu.sh`,
     written for the hook tests: only the three stock lines the hook attaches
     to. The box's own file is not part of this project.
@@ -63,6 +74,7 @@ bash chew-box/test/test_ctl.sh
 bash chew-box/test/test_hook.sh
 bash chew-box/test/test_install.sh
 bash chew-box/test/test_appnav.sh
+bash chew-box/test/test_backup.sh
 node chew-box/test/ui/mock.js "$PWD/chew-box/braun" 8765 &   # then, once it is up:
 node chew-box/test/ui/run.js                                   # needs Playwright
 ```
