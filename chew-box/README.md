@@ -117,27 +117,33 @@ Movies played at 23.98 Hz, dropping frames). The Chew Box player:
 - decodes on the graphics chip (VAAPI), full screen, kept above the home screen;
 - sets the screen to the file's own rate with the box's own tool (`xres`):
   23.976 fps at 23.98 Hz, 24 at 24, 25 at 25, 29.97 at 59.94, 30 at 60, and
-  puts the box's own setting back after (`xres` with no size); TV recorded
-  interlaced is de-interlaced;
+  puts the box's own setting back after (`xres` with no size), also after one
+  film has handed over to another at the same rate; TV recorded interlaced is
+  de-interlaced;
 - starts where the box's own bookmark says (the same rule as the box: 240
   frames before the mark) and saves to it when stopped (bookmarkdb, written
   the way `bookmark-manage.sh` writes it, keeping MythTV's own fields), so
   "Continue from" stays right here and in the box's menus. A video watched to
   its end (or stopped in its last 5 %, at least the last minute, at most the
   last quarter) has its mark cleared; one stopped in its first 30 s keeps the
-  mark it had;
+  mark it had. A show that is also a MythTV TV recording keeps its place with
+  the recording, as the box does: it starts from the recording's own mark and
+  saves there too (and in bookmarkdb, for Continue Watching);
 - queues a show's following episodes (`open`, `startover`; each episode once,
   from its own mark); `play` plays one item alone (playlists);
 - stops anything else first: the box's player (`movie-play -k`), an open app
-  (`app -k`, never during a recording: refused before), MythTV's playback.
+  (`app -k`, never during a recording: refused before), MythTV's playback,
+  and waits for them to finish putting the screen back before it sets its own.
 
 Keys (the box's server types each remote key into the window in front):
 OK/Select and Play/Pause pause and resume, Right/FF +30 s, Left/Rew -10 s,
 Up +5 min, Down -5 min, Skip forward/back ±10 min, Page Up/Down the previous
 / next episode, 1-9 jump to 10-90 % (0: the start), Menu and Info show the
 title and time, Subtitles cycles subtitles, Tab cycles the audio track, Exit
-ends it (keeping the place). Volume and mute stay with the box. Stop (the
-driver's, with the helper) and Home (the box ends every mpv) end it too: a
+ends it (keeping the place). Volume and mute stay with the box. Stop and
+Home end it too: from Control4 (driver 1.5.0) the helper ends it first, so
+it saves and puts the screen back itself, and a play still starting is called
+off; the box's own Home ends every mpv in any case. A
 watcher on mpv's control socket keeps the last position all along, so a
 killed mpv is saved as well, and a player that died with the box is saved at
 the next play or boot.

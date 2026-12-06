@@ -851,6 +851,17 @@ function CB.SendStop()
   return CB.Send("key.stop")
 end
 
+-- Home ends whatever plays (the box's Home script kills the players). The Chew
+-- Box player is ended through the helper first, the same way as Stop: it saves
+-- its place and puts the screen back itself, and a play still getting ready
+-- (no mpv yet for Home to kill) is called off rather than starting over the
+-- home screen a moment later. With nothing of ours playing the helper does
+-- nothing.
+function CB.SendHome()
+  if S.recByHelper then CB.Post("ctl:stop") end
+  return CB.Send("key.home")
+end
+
 function CB.RunAction(name)
   local req = ACTIONS[name]
   if req == nil then dbg("unknown action", name) return false end
@@ -859,6 +870,7 @@ function CB.RunAction(name)
   if NOT_IN_APPS[req] and CB.InApp() then dbg("not sent inside an app:", req) return false end
   if REC_UNSAFE[req] and recordingInApp() then dbg("not sent while the app is recording:", req) return true end
   if req == "key.stop" then return CB.SendStop() end
+  if req == "key.home" then return CB.SendHome() end
   if req == "jump.browseweb" then return CB.OpenBrowser() end
   -- MythTV changes screen through its network port without coming forward:
   -- bring its window in front of the home screen first
@@ -1097,7 +1109,7 @@ function CB.PowerOn()
   local mode = Properties["When Selected"] or ""
   CB.StartPolling()
   if mode == "Always show home screen" then
-    CB.Send("key.home")
+    CB.SendHome()
     CB.PollOnce()
   elseif mode ~= "Do nothing" then
     -- Home closes whatever is playing, so ask the box first and only show
@@ -1232,7 +1244,7 @@ function CB.HandleCommand(cmd, params)
     return CB.PlayItem(id)
   end
   if cmd == "Run Action" then return CB.RunAction(params["Action"]) end
-  if cmd == "Go Home" then return CB.Send("key.home") end
+  if cmd == "Go Home" then return CB.SendHome() end
   if cmd == "Stop Playback" then return CB.StopPlayback() end
   if cmd == "Stream Record" then return CB.RunAction("Stream Record") end
   if cmd == "Set Upscaler" then return CB.SetUpscaler(params["Mode"]) end

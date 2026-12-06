@@ -266,13 +266,16 @@ forget_position() {
   recid=$(db -N "select recordedid from recorded where (title,season,episode) in (select title,season,episode from videometadata where intid=$id) limit 1" 2>/dev/null | head -1 | num)
   if [ -n "$recid" ]; then
     db "delete from recordedmarkup where type='2' and (chanid,starttime) in (select chanid,starttime from recorded where recordedid=$recid)" >/dev/null 2>&1
-    # the Chew Box player keeps a recorded show's position in bookmarkdb, as for every item
-    db "delete from bookmarkdb where type='Video' and signature in (select hash from videometadata where intid=$id)" >/dev/null 2>&1
   else
     hash=$(db -N "select hash from videometadata where intid=$id" 2>/dev/null | head -1 | tr -dc 'A-Za-z0-9')
     # (the box's script asks through the wrapper's wait, which can be endless: see db)
     [ -n "$hash" ] && timeout -k 2 20 bookmark-manage.sh -c "$hash" >/dev/null 2>&1
   fi
+  # The Video row (the box's for files in its standard folders, the Chew Box player's for
+  # every file) goes directly too: the box's clear takes the type from the file's folder
+  # (Blu-Ray, DVD, Personal...) and gives up outside the folders it knows, which would
+  # leave that row, and the item in Continue Watching, behind.
+  db "delete from bookmarkdb where type='Video' and signature in (select hash from videometadata where intid=$id)" >/dev/null 2>&1
   return 0
 }
 startover() {
@@ -618,7 +621,7 @@ stop_alt() {
 #   $PDIR/want   the run that should be playing: a new play replaces the token, Stop
 #                writes "stop"; a run that finds another token stops (a hand-over:
 #                the screen and the home screen are left to the new one)
-#   $PDIR/list   idx, id, start (s), fps, file: what mpv was given
+#   $PDIR/list   idx, id, start (s), fps, y if a TV recording, file: what mpv was given
 #   $PDIR/pos    idx, position (s), length (s), why it ended: what mpv played
 # What it did: $STATE/player.log; mpv's own messages: $PDIR/mpv.log.
 STORAGE=${CHEWBOX_STORAGE:-/home/mythtv/storage}
@@ -652,7 +655,14 @@ cbplay_pid() {
   tr '\0' ' ' <"/proc/$p/cmdline" 2>/dev/null | grep -q ' player-run ' || return 1
   echo "$p"
 }
-cbplay_now() { cbplay_pid >/dev/null; }
+# our mpv, by the number its run saved, while it is still an mpv
+cbmpv_pid() {
+  local p
+  p=$(cat "$PDIR/mpv.pid" 2>/dev/null)
+  [[ "$p" =~ ^[0-9]+$ ]] && [ "$(cat "/proc/$p/comm" 2>/dev/null)" = mpv ] || return 1
+  echo "$p"
+}
+cbplay_now() { cbplay_pid >/dev/null || cbmpv_pid >/dev/null; }
 # One command to our mpv through its control socket (JSON, mpv's IPC); 0 = it answered.
 mpv_send() {
   [ -S "$PSOCK" ] || return 1
@@ -736,22 +746,28 @@ bm_secs() {
 }
 hexof() { printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n'; }
 # Save a position the way bookmark-manage.sh does for a Video: one bookmarkdb row,
-#   <frame mark>@@@<offset>@@@<type>@@@<file>@@@devhostname@@@<time>@@@<fps>@@@<file>@@@
-# keyed by the item's hash, host 'devhostname'. Fields 2-4 (MythTV's own bookmark row,
-# which the box's player restores from them) are kept from the box's last record when
-# there is one. Text from the database or the disk reaches SQL only as hex.
+#   <frame mark>@@@<offset>@@@<type>@@@<file>@@@devhostname@@@<time>@@@<fps>@@@<path>@@@
+# keyed by the item's hash, host 'devhostname'. Fields 2-4 (MythTV's own bookmark row:
+# offset, type, and the file by MythTV's name for it, videometadata.filename, which the
+# box's player restores from) are kept from the box's last record when there is one.
+# An item that is also a MythTV TV recording ($5 = y) gets the recording's own mark as
+# well (recordedmarkup type 2, as movie-play's syncDVRbookmark vid2dvr writes it), so
+# MythTV's recordings screen and the box's player continue there too.
+# Text from the database or the disk reaches SQL only as hex.
 bm_save() {
-  local id=$1 pos=$2 fps=$3 path=$4 mark prev mid dt hp
+  local id=$1 pos=$2 fps=$3 path=$4 dvr=${5:-} mark prev mid dt hp
   [[ "$fps" =~ ^[0-9]+(\.[0-9]+)?$ ]] && awk -v f="$fps" 'BEGIN { exit !(f > 1) }' || fps=29.97
   mark=$(awk -v p="$pos" -v f="$fps" 'BEGIN { printf "%d", p * f }')
   [[ "$mark" =~ ^[0-9]+$ ]] || return 1
   prev=$(db -N "select hex(substring_index(substring_index(b.data,'@@@',4),'@@@',-3)) from bookmarkdb b, videometadata vm where vm.intid=$id and b.signature=vm.hash and b.type='Video' limit 1" 2>/dev/null | head -1 | tr -dc '0-9A-Fa-f')
   hp=$(hexof "$path")
   if [ -n "$prev" ] && [ $((${#prev} % 2)) = 0 ]; then mid="convert(x'$prev' using utf8)"
-  else mid="concat('NULL@@@2@@@', convert(x'$hp' using utf8))"
+  else mid="concat('NULL@@@2@@@', ifnull(filename,''))"
   fi
   dt=$(date '+%H:%M %b %d %Y' | tr -dc '0-9A-Za-z: ')
   db "delete from bookmarkdb where type='Video' and hostname='devhostname' and signature=(select hash from videometadata where intid=$id); insert into bookmarkdb select 'Video', hash, concat('$mark@@@', $mid, '@@@devhostname@@@$dt@@@$fps@@@', convert(x'$hp' using utf8), '@@@'), 'devhostname' from videometadata where intid=$id and ifnull(hash,'')<>''" >/dev/null 2>&1
+  [ "$dvr" = y ] || return 0
+  db "delete from recordedmarkup where type='2' and (chanid,starttime) in (select chanid,starttime from recorded where recordedid=(select recordedid from recorded where (title,season,episode) in (select title,season,episode from videometadata where intid=$id) limit 1)); insert into recordedmarkup (chanid,starttime,mark,type,data) select chanid,starttime,$mark,2,NULL from recorded where recordedid=(select recordedid from recorded where (title,season,episode) in (select title,season,episode from videometadata where intid=$id) limit 1)" >/dev/null 2>&1
 }
 # The positions mpv played (player_watch's $PDIR/pos) into the box's bookmarks, then
 # both files go. Watched to the end (mpv says so, or stopped in the last 5 %, at least
@@ -759,12 +775,12 @@ bm_save() {
 # saved. Earlier: left as it was. (mpv's own "why" is not always heard: it can quit
 # before its last message is out, and a killed mpv says nothing. The position decides.)
 player_apply() {
-  local idx pos dur why id fps path secs dsecs tail _
+  local idx pos dur why id fps dvr path secs dsecs tail _
   if [ ! -s "$PDIR/pos" ] || [ ! -s "$PDIR/list" ]; then rm -f "$PDIR/pos"; return 0; fi
   while read -r -u 6 idx pos dur why; do
     [[ "$idx" =~ ^[0-9]+$ && "$pos" =~ ^[0-9]+(\.[0-9]+)?$ && "$dur" =~ ^[0-9]+(\.[0-9]+)?$ ]] || continue
-    id="" fps="" path=""
-    IFS=$'\t' read -r _ id _ fps path < <(awk -F'\t' -v i="$idx" '$1 == i { print; exit }' "$PDIR/list")
+    id="" fps="" dvr="" path=""
+    IFS=$'\t' read -r _ id _ fps dvr path < <(awk -F'\t' -v i="$idx" '$1 == i { print; exit }' "$PDIR/list")
     [[ "$id" =~ ^[0-9]{1,9}$ ]] || continue
     [ "$fps" = - ] && fps=""
     secs=${pos%.*} dsecs=${dur%.*}
@@ -774,7 +790,7 @@ player_apply() {
       plog "$id: watched to the end ($secs of $dsecs s): mark cleared"
     elif [ "$secs" -ge 30 ]; then
       [ -n "$fps" ] || fps=$(probe_video "$path" | awk '{ print $1 }')
-      bm_save "$id" "$pos" "$fps" "$path"
+      bm_save "$id" "$pos" "$fps" "$path" "$dvr"
       plog "$id: stopped at $secs of $dsecs s: position saved"
     else
       plog "$id: stopped at $secs s: mark left as it was"
@@ -846,7 +862,7 @@ EOF
 # socket closes, which is also how a killed mpv ends it. (No "mpv " in its command line:
 # the box's Home kills every process whose line has one.)
 player_watch() {
-  python3 - "$PSOCK" "$PDIR/pos" <<'PY'
+  exec python3 - "$PSOCK" "$PDIR/pos" <<'PY'
 import json, os, socket, sys, time
 path, out = sys.argv[1], sys.argv[2]
 s = None
@@ -867,7 +883,7 @@ seen = {}
 cur = None
 last = 0.0
 def write():
-    tmp = out + ".tmp"
+    tmp = "%s.%d.tmp" % (out, os.getpid())
     with open(tmp, "w") as f:
         for k in sorted(seen):
             p, d, r = seen[k]
@@ -947,43 +963,80 @@ player_box() {
 
 # Anything else playing first: the box's own player, an open app (as movie-play does
 # with "app -k"; never while a stream recording runs: refused before), and MythTV's.
+# Each of them puts the screen back on its way out, in the background (movie-play:
+# "xres -lock -d 0 hd 60" and MythTV in front; an app's launcher: "xres hd 60" with 4K
+# on, the screen-mode lock off): that must be over before this run sets the screen,
+# or it lands after it (a 23.976 film at 60 Hz).
 player_clear_way() {
-  local st
+  local st stopped=""
   if [ -n "$(player_pids)" ] || pgrep -f '/movie-play' >/dev/null 2>&1; then
     plog "the box's player is playing: stopped first (movie-play -k)"
     timeout -k 2 20 movie-play -k >/dev/null 2>&1
+    stopped=1
   fi
   if pgrep -f '/tmp/chrome\.' >/dev/null 2>&1; then
     plog "an app is open: closed first (app -k)"
     timeout -k 2 15 app -k >/dev/null 2>&1
+    stopped=1
   fi
   st=$(timeout -k 1 6 playback-stat.sh 2>/dev/null)
   case "$st" in
     *"active (MFE)"*|*"paused (MFE)"*)
       plog "MythTV is playing ($st): stopped first"
-      timeout -k 1 10 modrc "mfe:play stop" >/dev/null 2>&1 ;;
+      timeout -k 1 10 modrc "mfe:play stop" >/dev/null 2>&1
+      stopped=1 ;;
   esac
+  [ -n "$stopped" ] && player_settle
+  return 0
+}
+# up to STOP_WAIT half-seconds for the box's player, an app's launcher and the screen
+# tool to finish
+player_settle() {
+  local i=0
+  sleep 1
+  while [ "$i" -lt "$STOP_WAIT" ] && pgrep -f '/movie-play|/mythavtest( |$)|/modbrowser( |$)|/xres( |$)' >/dev/null 2>&1; do
+    sleep 0.5; i=$((i + 1))
+  done
+  [ "$i" -ge "$STOP_WAIT" ] && plog "the box is still busy after $((STOP_WAIT / 2)) s: going on"
   return 0
 }
 
 player_run() {
-  local verb=$1 id=$2 queue=$3 from=$4 token=$5
-  local row rows f path start first probe fps fo rate scr changed=0 deint="" i=0
-  local qid qf qs qe qd mpid wpid rc files=() opts=() eps=" "
+  local id=$2 token=$5 n=0
   [[ "$id" =~ ^[0-9]{1,9}$ ]] || return 2
   mkdir -p "$PDIR/conf" 2>/dev/null
   # (player_start wrote $!; should setsid have forked, this is the run's own number)
   player_wanted "$token" && echo "$$" >"$PDIR/run.pid"
+  # One run at a time: the last one may still be saving. One whose mpv hangs (the sound
+  # server stuck) is ended: TERM after 10 s, KILL after 20 s. A run that is no longer the
+  # one wanted leaves at once: it must never end the mpv of a newer play.
   exec 7>"$PDIR/run.lock"
-  if ! flock -w 10 7; then
-    # the last run still waits on its mpv: one that hangs (sound server stuck) is ended
-    plog "$id: the last player has not ended: stopping it"
-    player_kill TERM
-    if ! flock -w 10 7; then
-      player_kill KILL
-      flock -w 40 7 || { plog "$id: the last player did not end: not started"; player_end_run "$token" keep; return 1; }
-    fi
+  if ! flock -n 7; then
+    plog "$id: the last player has not ended: waiting"
+    until flock -w 1 7; do
+      if ! player_wanted "$token"; then
+        plog "$id: replaced or stopped while waiting"; player_left; return 0
+      fi
+      n=$((n + 1))
+      case "$n" in
+        10) plog "$id: the last player has not ended: stopping it"; player_kill TERM ;;
+        20) player_kill KILL ;;
+        60) plog "$id: the last player did not end: not started"
+            # the stuck one puts the screen and the home screen back if it ever ends
+            player_wanted "$token" && echo stop >"$PDIR/want" 2>/dev/null
+            player_left; return 1 ;;
+      esac
+    done
   fi
+  # The lock stays with this run (its own descriptor), never with what the run starts:
+  # the box's player, xres and their helpers in the background would hold it for as long
+  # as they live, and every later play would wait for them.
+  player_session "$@" 7>&-
+}
+player_session() {
+  local verb=$1 id=$2 queue=$3 from=$4 token=$5
+  local row rows f path start first probe fps fo rate scr deint="" i=0
+  local qid qf qs qe qd mpid wpid rc files=() opts=() eps=" "
   player_recover
   rm -f "$PDIR/list" "$PDIR/pos" "$PDIR/mpv.pid"
   player_wanted "$token" || { plog "$id: replaced or stopped before it started"; player_end_run "$token"; return 0; }
@@ -1005,7 +1058,7 @@ player_run() {
   if [ "$from" = start ]; then first=0; else first=$(bm_secs "$qd"); fi
   probe=$(probe_video "$path"); fps=${probe%% *}; fo=${probe#* }
   awk -v f="$fps" 'BEGIN { exit !(f > 1) }' || fps=-
-  printf '0\t%s\t%s\t%s\t%s\n' "$id" "$first" "$fps" "$path" >"$PDIR/list"
+  printf '0\t%s\t%s\t%s\t-\t%s\n' "$id" "$first" "$fps" "$path" >"$PDIR/list"
   eps=" ${qs}x${qe} "
   if [ "$queue" = next ]; then
     rows=$(db -N "select concat_ws(char(31), vm.intid, ifnull(vm.filename,''), ifnull(vm.season,0), ifnull(vm.episode,0), ifnull((select data from bookmarkdb b where b.signature=vm.hash and b.type='Video' limit 1),'')) from videometadata vm, videometadata cur where cur.intid=$id and (ifnull(cur.season,0)>0 or ifnull(cur.episode,0)>0) and vm.title=cur.title and vm.intid<>cur.intid and ifnull(vm.category,0)<>6 and ifnull(vm.filename,'') not like '%.bookmark:%.bm' and (ifnull(vm.season,0)>ifnull(cur.season,0) or (ifnull(vm.season,0)=ifnull(cur.season,0) and ifnull(vm.episode,0)>ifnull(cur.episode,0))) order by ifnull(vm.season,0), ifnull(vm.episode,0), vm.intid limit $PLAYER_QUEUE" 2>/dev/null)
@@ -1016,9 +1069,10 @@ player_run() {
       path=$(item_path "$qf") || continue
       eps="$eps${qs}x${qe} "
       i=$((i + 1))
-      printf '%s\t%s\t%s\t-\t%s\n' "$i" "$qid" "$(bm_secs "$qd")" "$path" >>"$PDIR/list"
+      printf '%s\t%s\t%s\t-\t-\t%s\n' "$i" "$qid" "$(bm_secs "$qd")" "$path" >>"$PDIR/list"
     done <<<"$rows"
   fi
+  player_dvr "$from"
 
   # the screen: this file's own rate; a de-interlacer for TV recorded interlaced
   case "$fo" in tt|bb|tb|bt) deint=--deinterlace=yes ;; esac
@@ -1028,8 +1082,10 @@ player_run() {
   scr=$(screen_now)
   if [ -n "$rate" ] && ! awk -v a="${scr#* }" -v b="$rate" 'BEGIN { d = a - b; exit !(d < 0.005 && d > -0.005) }'; then
     plog "$id: $fps fps: screen ${scr:-?} -> 1920x1080 at $rate Hz"
+    # (a mark that outlives the run: a play that takes over at the same rate changes
+    # nothing itself, and must still put the screen back at its end)
+    : >"$PDIR/screen.changed"
     timeout -k 2 25 xres -nowallp hd "$rate" >>"$PDIR/xres.log" 2>&1
-    changed=1
   else
     plog "$id: $fps fps: screen left at ${scr:-?}"
   fi
@@ -1044,13 +1100,13 @@ player_run() {
         --hwdec=vaapi --ao=pulse,alsa --audio-device=auto --audio-channels=stereo
         --osd-duration=2500 '--osd-playing-msg=${media-title}' --quiet)
   [ -n "$deint" ] && opts+=("$deint")
-  while IFS=$'\t' read -r _ qid start _ path; do
+  while IFS=$'\t' read -r _ qid start _ _ path; do
     if [[ "$start" =~ ^[0-9]+$ ]] && [ "$start" -gt 0 ]; then files+=('--{' "--start=$start" "$path" '--}')
     else files+=("$path")
     fi
   done <"$PDIR/list"
   rm -f "$PSOCK"
-  player_wanted "$token" || { plog "$id: replaced or stopped before it started"; player_end_run "$token" "$changed"; return 0; }
+  player_wanted "$token" || { plog "$id: replaced or stopped before it started"; player_end_run "$token"; return 0; }
   plog "$id: playing ($verb; $(wc -l <"$PDIR/list") in the queue; from $first s)"
   "$MPV" "${opts[@]}" "${files[@]}" 6>&- 7>&- </dev/null >"$PDIR/mpv.log" 2>&1 &
   mpid=$!
@@ -1070,26 +1126,60 @@ player_run() {
   plog "$id: mpv ended (exit $rc)"
   player_apply
   rm -f "$PDIR/list" "$PDIR/mpv.pid" "$PSOCK"
-  player_end_run "$token" "$changed"
+  player_end_run "$token"
+}
+# Shows that are also MythTV TV recordings (same title, season and episode) keep their
+# place with the recording, as with the box's player (movie-play syncDVRbookmark): the
+# list marks them (saved there too: bm_save), and the recording's own mark, when it has
+# one, is where they start (MythTV's mark: no step back). One question for the list.
+player_dvr() {
+  local from=$1 ids marks idx qid start qfps dvr qpath m f
+  ids=$(cut -f2 "$PDIR/list" | grep -E '^[0-9]{1,9}$' | paste -sd, -)
+  [ -n "$ids" ] || return 0
+  marks=$(db -N "select concat_ws(' ', vm.intid, ifnull(rm.mark,0)) from videometadata vm join recorded rr on rr.title=vm.title and rr.season=vm.season and rr.episode=vm.episode left join recordedmarkup rm on rm.chanid=rr.chanid and rm.starttime=rr.starttime and rm.type=2 where vm.intid in ($ids) order by vm.intid, rr.recordedid" 2>/dev/null)
+  [ -n "$marks" ] || return 0
+  : >"$PDIR/list.new" || return 0
+  while IFS=$'\t' read -r idx qid start qfps dvr qpath; do
+    m=$(awk -v i="$qid" '$1 == i { print $2; exit }' <<<"$marks")
+    if [[ "$m" =~ ^[0-9]+$ ]]; then
+      dvr=y
+      if [ "$m" -gt 0 ] && ! { [ "$idx" = 0 ] && [ "$from" = start ]; }; then
+        f=$qfps; [ "$f" = - ] && f=$(probe_video "$qpath" | awk '{ print $1 }')
+        m=$(awk -v m="$m" -v f="$f" 'BEGIN { if (f > 1) printf "%d", m / f }')
+        [ -n "$m" ] && start=$m
+      fi
+    fi
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$idx" "$qid" "$start" "$qfps" "$dvr" "$qpath" >>"$PDIR/list.new"
+  done <"$PDIR/list"
+  mv -f "$PDIR/list.new" "$PDIR/list"
 }
 # our mpv, by the number its run saved (only if that is still an mpv)
 player_kill() {
   local p
-  p=$(cat "$PDIR/mpv.pid" 2>/dev/null)
-  [[ "$p" =~ ^[0-9]+$ ]] && [ "$(cat "/proc/$p/comm" 2>/dev/null)" = mpv ] && kill -"$1" "$p" 2>/dev/null
+  p=$(cbmpv_pid) && kill -"$1" "$p" 2>/dev/null
   return 0
 }
-# The end of a run: unless a new play took over, the screen goes back to the box's own
-# setting (xres with no size: its saved mode, 1080p) and the home screen comes in front.
+# The end of a run. Unless a new play took over: the screen goes back to the box's own
+# setting (xres with no size: its saved mode, 1080p) if any run of this player changed
+# it, and the home screen comes in front. "keep": the box's player took over the play;
+# it sets the screen itself, and its window is in front.
 player_end_run() {
-  local token=$1 changed=${2:-0}
-  if [ "$(cat "$PDIR/want" 2>/dev/null)" = "$token" ] || [ "$(cat "$PDIR/want" 2>/dev/null)" = stop ]; then
-    if [ "$changed" = 1 ]; then
-      plog "screen back to the box's setting"
-      timeout -k 2 25 xres -nowallp >>"$PDIR/xres.log" 2>&1
+  local token=$1 mode=${2:-} want
+  want=$(cat "$PDIR/want" 2>/dev/null)
+  if [ "$want" = "$token" ] || [ "$want" = stop ]; then
+    if [ -e "$PDIR/screen.changed" ]; then
+      rm -f "$PDIR/screen.changed"
+      if [ "$mode" != keep ]; then
+        plog "screen back to the box's setting"
+        timeout -k 2 25 xres -nowallp >>"$PDIR/xres.log" 2>&1
+      fi
     fi
-    [ "$changed" = keep ] || front >/dev/null 2>&1
+    [ "$mode" = keep ] || front >/dev/null 2>&1
   fi
+  player_left
+}
+# this run no longer in charge
+player_left() {
   [ "$(cat "$PDIR/run.pid" 2>/dev/null)" = "$$" ] && rm -f "$PDIR/run.pid"
   return 0
 }
@@ -1385,8 +1475,9 @@ case "$1 $2" in
     xlock_fix
     [ "$(saved upscale)" = on ] && upscale_set on
     [ "$(saved perf)" = on ] && perf_set on
-    # positions a player that died with the box left behind (none while one plays)
-    ( exec 7>"$PDIR/run.lock"; flock -n 7 && player_recover ) 2>/dev/null
+    # positions a player that died with the box left behind (none while one plays); the
+    # box has just set the screen from its own setting
+    ( exec 7>"$PDIR/run.lock"; flock -n 7 && { player_recover 7>&-; rm -f "$PDIR/screen.changed"; } ) 2>/dev/null
     thumbs_start
     print_status ;;
   *)

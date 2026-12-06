@@ -355,14 +355,19 @@ box's files are not changed. The recording guard above still applies (`<verb>=re
   1 MB, or one it cannot find or read go to the box's player as before (`movie-play -i <id>`; `play` adds
   `-noautonext`).
 - **What it stops first:** the box's player (`movie-play -k`), an open app (`app -k`, as movie-play does on every
-  play) and MythTV's player or live TV (`mfe:play stop` when the status line says `active`/`paused (MFE)`).
+  play) and MythTV's player or live TV (`mfe:play stop` when the status line says `active`/`paused (MFE)`). Each puts
+  the screen back on its way out, in the background (movie-play's exit: `xres -lock -d 0 hd 60` and `winctl a
+  Frontend`; an app's launcher: `xres -lock 0`, and `xres hd 60` with 4K on), so the run then waits (up to 15 s) until
+  no `movie-play`, `mythavtest`, `modbrowser` or `xres` process is left before it sets the screen.
 - **Queue:** `open` and `startover` of an episode add the same title's later episodes (season, then episode; not
   category 6; at most 60; one copy per season and episode, so a `By App` copy is skipped). `play` (playlists) plays
   one item.
 - **Screen rate:** `ffprobe` gives the frame rate and field order. The screen goes to 1080p at that rate with the
   box's own `xres -nowallp hd <rate>` (23.976 -> 23.98, 24, 25; 29.97 -> 59.94 and 30 -> 60, each frame twice;
-  59.94 and 60 as they are; any other rate leaves the screen alone) only when it is not there already, and back after with `xres -nowallp` (the saved mode
-  in `~/.xresrc`). Interlaced files are deinterlaced. Never 4K: the encoder's 4K limit is 30 fps, and 1080p at the
+  59.94 and 60 as they are; any other rate leaves the screen alone) only when it is not there already, and back
+  after with `xres -nowallp` (the saved mode in `~/.xresrc`). The change is remembered in
+  `~/.chewbox/player/screen.changed`, not by the run alone: after a hand-over to a film at the same rate (which
+  changes nothing itself) the screen still goes back when that one ends. Interlaced files are deinterlaced. Never 4K: the encoder's 4K limit is 30 fps, and 1080p at the
   file's rate shows every frame. A screen-mode lock (section 10) makes `xres` refuse: the file then plays at the
   current rate.
 - **Window and keys:** `--fs --ontop --force-window`, mpv's own key table off (`--input-default-bindings=no`) and our
@@ -372,18 +377,26 @@ box's files are not changed. The recording guard above still applies (`<verb>=re
   the chain is 2-channel LPCM anyway, section 10). `--hwdec=vaapi`.
 - **Resume:** it starts where the box's own restore would: (mark - 240) / fps from the item's `bookmarkdb` `Video`
   record (Start over: 0). It saves on every stop in the box's own layout (`mark` = position x fps, the middle fields
-  copied from the old record or `NULL@@@2@@@<file>`, host `devhostname`, the file's fps), so MythTV's player resumes
-  there too. Stopped within the last minute or the last 5 %, whichever is longer (at most the last quarter of a short
+  copied from the old record, or `NULL@@@2@@@` and the file by MythTV's own name for it, `videometadata.filename`, as
+  the box's save takes it from `filemarkup`; the path last; host `devhostname`, the file's fps), so the box's player
+  resumes there too. **A show that is also a MythTV TV recording** (same title, season, episode: the box keeps its
+  place with the recording, movie-play's `syncDVRbookmark`) starts from the recording's own mark (`recordedmarkup`
+  type 2, mark / fps, no step back, as `dvr2vid` restores it) when it has one, and its place is saved there too (as
+  `vid2dvr` writes it) as well as in `bookmarkdb` (for Continue Watching). Stopped within the last minute or the last 5 %, whichever is longer (at most the last quarter of a short
   clip), or played to the end: the mark is cleared as by Start over. Stopped in the first 30 s: the old mark is kept.
 - **Home and Stop:** the box's Home (`mainmenu.sh`) kills every process whose `ps ax | colrm 200` line matches
   `mpv ` or ends in `mpv`, so it ends ours too (intended). The run (`bash chewbox-ctl.sh player-run ...`) and its
   watcher (`python3 -`) never have `mpv ` in their command lines, so they survive it and save; the watcher writes
   the position every 2 s (`~/.chewbox/player/pos`), so a kill loses at most that. `key.stop` does not touch mpv
-  (above); the helper's `stop` (which the driver sends with it) asks mpv to quit over its socket.
+  (above); the helper's `stop` (which the driver sends with it) asks mpv to quit over its socket. The driver
+  (1.5.0) sends the helper's `stop` before every Home as well: ours then saves and ends itself, and a play still
+  getting ready (no mpv yet for Home to kill) is called off instead of starting over the home screen.
 - **Status line:** a lone `/usr/bin/mpv` reads `Playback is stopped`; the helper's `rec` answers `altplay=1` while
   ours plays, so the driver counts it as playing and playlists wait for it.
-- **One at a time:** a new play replaces the one playing (its place saved): the run holds `~/.chewbox/player/run.lock`;
-  the next asks mpv to quit, then TERM after 10 s, KILL after 20 s. A play that is replaced before it starts never
+- **One at a time:** a new play replaces the one playing (its place saved): the run holds `~/.chewbox/player/run.lock`
+  on its own descriptor only (nothing it starts inherits it: the box's player, `xres` and their background helpers
+  would otherwise hold it); the next asks mpv to quit, then TERM after 10 s, KILL after 20 s. A run that is replaced
+  while it waits leaves at once and never ends a newer play's mpv. A play that is replaced before it starts never
   opens a window. Positions left by a run that died are saved by the next run or at boot (`boot`).
 - **Files:** `~/.chewbox/player/` (`list`, `pos`, `want`, `run.pid`, `mpv.pid`, `ipc.sock`, `conf/input.conf`); log
   `~/.chewbox/player.log` (the last 300 lines). `player check` prints the switch, mpv's version, python3, ffprobe,

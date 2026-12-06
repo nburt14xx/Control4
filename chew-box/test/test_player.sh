@@ -33,6 +33,7 @@ mk "$S/Series/Show/s1e1.mp4" 4 30
 mk "$S/Series/Show/s1e2.mp4" 50 30
 mk "$S/Series/Show/s1e3.mp4" 4 30
 mk "$S/Videos/Ocean's Eleven.mkv" 60 24
+mk "$S/Videos/Elf.mkv" 20 24000/1001
 ffmpeg -loglevel error -y -f lavfi -i "testsrc2=size=320x240:rate=30000/1001" -t 6 -vf setfield=tff \
   -c:v mpeg2video -flags +ilme+ildct -top 1 -an "$S/Videos/news.ts"
 head -c 4096 /dev/urandom >"$S/Videos/disc.iso"
@@ -51,6 +52,7 @@ cat >"$T/vm" <<'EOF'
 40|Videos/news.ts|0|0||News|h40
 50|Videos/disc.iso|0|0||Disc|h50
 51|Videos/link.mkv|0|0||Link|h51
+60|Videos/Elf.mkv|0|0||Elf|h60
 EOF
 
 mkdir -p "$T/bin"
@@ -71,13 +73,24 @@ case "$q" in
     row "$(echo "$q" | sed -n 's/.*vm\.intid=\([0-9]*\).*/\1/p')" ;;
   "select hex("*) cat "$FAKEDB/prevhex" 2>/dev/null ;;
   *"insert into bookmarkdb"*) echo "$q" >>"$FAKEDB/bmsave.log" ;;
+  *"left join recordedmarkup"*) cat "$FAKEDB/dvr" 2>/dev/null ;;
+  *"insert into recordedmarkup"*) echo "$q" >>"$FAKEDB/dvrsave.log" ;;
+  "select recordedid from recorded"*) cat "$FAKEDB/recid" 2>/dev/null ;;
   *"select hash from videometadata where intid="*)
     id=${q##*intid=}; awk -F'|' -v i="$id" '$1 == i { print $7 }' "$FAKEDB/vm" ;;
   *"select recordedid"*) ;;
 esac
 EOF
 printf '#!/bin/bash\necho "$*" >>"$FAKEDB/forget.log"\n' >"$T/bin/bookmark-manage.sh"
-printf '#!/bin/bash\necho "$*" >>"$FAKEDB/movieplay.log"\n' >"$T/bin/movie-play"
+cat >"$T/bin/movie-play" <<'EOF'
+#!/bin/bash
+echo "$*" >>"$FAKEDB/movieplay.log"
+case "$1" in
+  -k) rm -f "$FAKEDB/mpbusy"; [ -e "$FAKEDB/mpexit" ] && { (sleep 1; xres -lock -d 0 hd 60) >/dev/null 2>&1 & } ;;
+  -i) [ -e "$FAKEDB/mplinger" ] && { sleep 20 & } ;;
+esac
+exit 0
+EOF
 printf '#!/bin/bash\necho "$*" >>"$FAKEDB/app.log"\n' >"$T/bin/app"
 printf '#!/bin/bash\necho "$*" >>"$FAKEDB/modrc.log"\n' >"$T/bin/modrc"
 printf '#!/bin/bash\ncat "$FAKEDB/pbstat" 2>/dev/null || echo "Playback is stopped"\n' >"$T/bin/playback-stat.sh"
@@ -88,8 +101,9 @@ cat >"$T/bin/xres" <<'EOF'
 echo "$*" >>"$FAKEDB/xres.log"
 [ -n "${XRES_SLEEP:-}" ] && sleep "$XRES_SLEEP"
 case "$*" in
-  "-nowallp hd "*) r=${*##* }; case "$r" in 23.98|59.94) ;; *) r="$r.00" ;; esac; echo "$r" >"$FAKEDB/rate" ;;
+  "-nowallp hd "*) r=${@: -1}; case "$r" in 23.98|59.94) ;; *) r="$r.00" ;; esac; echo "$r" >"$FAKEDB/rate" ;;
   "-nowallp") echo "60.00" >"$FAKEDB/rate" ;;
+  "-lock -d 0 hd 60") sleep 0.5; echo "60.00" >"$FAKEDB/rate" ;;
 esac
 EOF
 printf '#!/bin/bash\necho "Screen 0: current 1920 x 1080"\necho "HDMI-1 connected primary 1920x1080+0+0"\necho "   1920x1080     $(cat "$FAKEDB/rate")*+"\n' >"$T/bin/xrandr"
@@ -101,7 +115,7 @@ cat >"$T/bin/pgrep" <<'EOF'
 case "$*" in
   *gsr-record*) [ -e "$FAKEDB/recording" ] ;;
   *chrome*) [ -e "$FAKEDB/appopen" ] ;;
-  *movie-play*) [ -e "$FAKEDB/mpbusy" ] ;;
+  "-f /movie-play") [ -e "$FAKEDB/mpbusy" ] ;;
   *) exec /usr/bin/pgrep "$@" ;;
 esac
 EOF
@@ -109,6 +123,7 @@ EOF
 cat >"$T/bin/mpv" <<EOF
 #!/bin/bash
 printf '%s\n' "\$*" >>"\$FAKEDB/mpvargs.log"
+[ -e "\$FAKEDB/mpvfail" ] && exit 2
 exec "$REALMPV" "\$@" --vo=null --ao=null
 EOF
 chmod +x "$T/bin/"*
@@ -125,7 +140,7 @@ playing() { bash "$CTL" rec | sed -n 's/^altplay=//p'; }
 waitfor() { local s=$1 i=0; shift; while ! eval "$*"; do sleep 0.2; i=$((i + 1)); [ "$i" -ge $((s * 5)) ] && return 1; done; return 0; }
 mpv_up() { [ -S "$P/ipc.sock" ] && [ -s "$P/pos" ]; }
 run_done() { [ -z "$(run_pid)" ] || ! kill -0 "$(run_pid)" 2>/dev/null; }
-reset_logs() { rm -f "$T/sql.log" "$T/bmsave.log" "$T/forget.log" "$T/movieplay.log" "$T/xres.log" "$T/wm.log" "$T/mpvargs.log" "$T/app.log" "$T/modrc.log"; }
+reset_logs() { rm -f "$T/sql.log" "$T/bmsave.log" "$T/forget.log" "$T/movieplay.log" "$T/xres.log" "$T/wm.log" "$T/mpvargs.log" "$T/app.log" "$T/modrc.log" "$T/dvrsave.log"; }
 posof() { awk -v i="$1" '$1 == i { print int($2) }' "$P/pos" 2>/dev/null; }
 mpvq() {  # a command to the running mpv, its "data" answer
   python3 - "$P/ipc.sock" "$1" <<'PY'
@@ -171,6 +186,8 @@ ok "film: saved for its item, host devhostname" "echo \"\$bm\" | grep -q \"from 
 check "film: screen back to the box's setting" "$(tail -1 "$T/xres.log")" "-nowallp"
 ok "film: home screen back in front" "grep -q -- '-F -a Modulus' '$T/wm.log'"
 check "film: no mark cleared" "$(cat "$T/forget.log" 2>/dev/null)" ""
+ok "film: a new record names the file as MythTV does, the path last" "grep -q \"concat('NULL@@@2@@@', ifnull(filename,''))\" '$T/bmsave.log'"
+check "film: not a TV recording: no recording mark" "$(cat "$T/dvrsave.log" 2>/dev/null)" ""
 check "film: no box player" "$(cat "$T/movieplay.log" 2>/dev/null)" ""
 ok "film: run log" "grep -q '10: stopped at 5[0-9] of 69 s: position saved' '$T/state/player.log'"
 
@@ -198,6 +215,7 @@ waitfor 15 run_done; ok "show: the run ended after Home's kill" "run_done"
 check "show: episode 1 cleared (watched)" "$(cat "$T/forget.log" 2>/dev/null)" "-c h21"
 ok "show: episode 2 saved at 37 s or later" "m=\$(sed -n \"s/.*concat('\\([0-9]*\\)@@@'.*/\\1/p\" '$T/bmsave.log'); [ \"\$m\" -ge 1110 ] && grep -q 'intid=22 and' '$T/bmsave.log'"
 check "show: episode 3 untouched" "$(grep -c 'intid=23' "$T/bmsave.log")" 0
+ok "show: the watched one's Video row deleted directly too" "grep -q \"delete from bookmarkdb where type='Video' and signature in (select hash from videometadata where intid=21)\" '$T/sql.log'"
 ok "show: log" "grep -q '21: watched to the end' '$T/state/player.log' && grep -q '22: stopped at' '$T/state/player.log'"
 check "show: screen not touched after" "$(cat "$T/xres.log" 2>/dev/null)" ""
 
@@ -300,11 +318,100 @@ CHEWBOX_MPV="$T/none" bash "$CTL" status | grep -q '^cbplayer=n/a$'; check "no m
 # ---- positions left by a run that died with the box: saved at boot
 reset_logs
 mkdir -p "$P"
-printf '0\t10\t0\t23.976\t%s\n' "$S/Stream Recordings/Love Hard.mkv" >"$P/list"
+printf '0\t10\t0\t23.976\t-\t%s\n' "$S/Stream Recordings/Love Hard.mkv" >"$P/list"
 printf '0 40.000 70.000 -\n' >"$P/pos"
 bash "$CTL" boot >/dev/null 2>&1
 ok "recover: saved at boot" "grep -q \"concat('959@@@'\" '$T/bmsave.log'"
 ok "recover: files gone" "[ ! -e '$P/pos' ]"
+
+# ---- a hand-over at the same rate: the second changes nothing itself, and the screen
+# still goes back at the end
+reset_logs
+bash "$CTL" open 10 >/dev/null; waitfor 20 mpv_up
+first=$(run_pid)
+bash "$CTL" open 60 >/dev/null
+waitfor 25 '[ "$(run_pid)" != "$first" ] && grep -q Elf "$P/list" 2>/dev/null && mpv_up'
+ok "same rate: the second plays" "grep -q Elf '$P/list'"
+ok "same rate: screen left as it is" "grep -q '60: 23.976 fps: screen left at 1920x1080 23.98' '$T/state/player.log'"
+bash "$CTL" stop >/dev/null; waitfor 15 run_done
+check "same rate: put back at the end" "$(tr '\n' '|' <"$T/xres.log")" "-nowallp hd 23.98|-nowallp|"
+check "same rate: screen at 60 again" "$(cat "$T/rate")" "60.00"
+
+# ---- the box's player, stopped first, puts the screen back a moment later on its way
+# out: the run waits for that, then sets the film's rate
+reset_logs
+touch "$T/mpbusy" "$T/mpexit"
+bash "$CTL" open 10 >/dev/null; waitfor 25 mpv_up
+check "settle: the box's reset first, then ours" "$(tr '\n' '|' <"$T/xres.log")" "-lock -d 0 hd 60|-nowallp hd 23.98|"
+check "settle: the film's rate stays" "$(cat "$T/rate")" "23.98"
+rm -f "$T/mpexit" "$T/mpbusy"
+bash "$CTL" stop >/dev/null; waitfor 15 run_done
+
+# ---- the box's player given a disc image keeps running (and its helpers): the next
+# play is not held up by it
+reset_logs; : >"$T/state/player.log"
+touch "$T/mplinger"
+bash "$CTL" open 50 >/dev/null; waitfor 10 '[ -s "$T/movieplay.log" ]'; waitfor 10 run_done
+bash "$CTL" open 10 >/dev/null; waitfor 10 mpv_up
+ok "linger: the next play starts at once" "mpv_up"
+ok "linger: no waiting for the last one" "! grep -q 'the last player has not ended' '$T/state/player.log'"
+rm -f "$T/mplinger"
+bash "$CTL" stop >/dev/null; waitfor 15 run_done
+
+# ---- a run waiting for the last one that is replaced meanwhile leaves at once, and
+# never ends the newer play's mpv
+reset_logs; : >"$T/state/player.log"
+flock "$P/run.lock" sleep 4 & holder=$!
+sleep 0.3
+bash "$CTL" open 10 >/dev/null
+sleep 1.5
+bash "$CTL" open 30 >/dev/null
+waitfor 15 mpv_up
+ok "stale: the replaced run left" "grep -q '10: replaced or stopped while waiting' '$T/state/player.log'"
+ok "stale: the newer one plays" "grep -q Ocean '$P/list'"
+sleep 2
+ok "stale: and keeps playing" "mpv_up && kill -0 \"\$(cat '$P/mpv.pid')\""
+bash "$CTL" stop >/dev/null; waitfor 15 run_done
+wait "$holder" 2>/dev/null
+
+# ---- one whose mpv hangs (and keeps the lock) is ended after 10 s
+reset_logs; : >"$T/state/player.log"
+mkdir -p "$T/hang"; cp "$(command -v sleep)" "$T/hang/mpv"
+flock "$P/run.lock" "$T/hang/mpv" 60 & holder=$!
+sleep 0.5; pgrep -P "$holder" >"$P/mpv.pid"
+bash "$CTL" open 10 >/dev/null
+waitfor 25 mpv_up
+ok "hung: ended, then the play started" "grep -q '10: the last player has not ended: stopping it' '$T/state/player.log' && mpv_up"
+bash "$CTL" stop >/dev/null; waitfor 15 run_done
+wait "$holder" 2>/dev/null
+
+# ---- an mpv that fails at once: its watcher ends with the run, nothing is left behind
+reset_logs; touch "$T/mpvfail"
+bash "$CTL" open 10 >/dev/null; waitfor 15 run_done; sleep 0.5
+check "failed mpv: no watcher left" "$(pgrep -fc "python3 - $P/ipc.sock")" 0
+ok "failed mpv: screen put back" "[ \"\$(tail -1 '$T/xres.log')\" = -nowallp ]"
+rm -f "$T/mpvfail"
+
+# ---- a show that is also a MythTV TV recording: starts from the recording's own mark
+# (600 frames at 30 fps: 20 s, no step back), and its place is saved there too
+reset_logs
+echo "22 600" >"$T/dvr"
+bash "$CTL" play 22 >/dev/null; waitfor 20 mpv_up
+ok "recording: from its own mark (20 s)" "grep -q -- '--start=20 $S/Series/Show/s1e2.mp4' '$T/mpvargs.log'"
+check "recording: marked in the list" "$(cut -f5 "$P/list")" "y"
+mpvq '{"command":["seek",31,"absolute"]}' >/dev/null; sleep 2
+bash "$CTL" stop >/dev/null; waitfor 15 run_done
+ok "recording: saved in the box's bookmarks" "grep -q 'intid=22 and' '$T/bmsave.log'"
+ok "recording: and as the recording's own mark" "grep -Eq 'select chanid,starttime,9[0-9][0-9],2,NULL from recorded' '$T/dvrsave.log'"
+rm -f "$T/dvr"
+# its Start over clears the recording's mark and the Video row, not with the box's clear
+reset_logs; echo 7 >"$T/recid"
+bash "$CTL" startover 22 >/dev/null
+ok "recording: start over clears its mark" "grep -q \"delete from recordedmarkup where type='2' and (chanid,starttime) in (select chanid,starttime from recorded where recordedid=7)\" '$T/sql.log'"
+check "recording: not the box's clear" "$(cat "$T/forget.log" 2>/dev/null)" ""
+ok "recording: the Video row too" "grep -q \"delete from bookmarkdb where type='Video' and signature in (select hash from videometadata where intid=22)\" '$T/sql.log'"
+waitfor 20 mpv_up; bash "$CTL" stop >/dev/null; waitfor 15 run_done
+rm -f "$T/recid"
 
 # ---- Stop with nothing of ours playing keeps its old answer
 check "stop: nothing" "$(bash "$CTL" stop)" "stop=none"
