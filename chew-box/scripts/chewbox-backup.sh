@@ -91,24 +91,42 @@ label(){ case "$1" in home-settings) echo "home settings";; box-programs) echo "
 tarpart(){
   local pre=() name=$1 src=$2; shift 2
   [ "$name" = sudo ] && { pre=(sudo); name=$src; src=$1; shift; }
-  local f="$W/$name.tar.gz" err="$W/.$name.err" rc lb
+  local f="$W/$name.tar.gz" err="$W/.$name.err" rc lb skip shrank other said=""
   lb=$(label "$name")
   [ -d "$src" ] || { bad "$lb" "$src is not there"; return 1; }
-  ( cd "$src" && "${pre[@]}" "${LOWP[@]}" tar "${TAROPT[@]}" -cf - "$@" . ) 2>"$err" | $GZ >"$f"
+  "${pre[@]}" "${LOWP[@]}" tar -C "$src" "${TAROPT[@]}" -cf - "$@" . 2>"$err" | "${LOWP[@]}" $GZ >"$f"
   rc=("${PIPESTATUS[@]}")
   if [ "${rc[1]}" != 0 ]; then bad "$lb" "could not write $f (is the disk full?)"; return 1; fi
+  if grep -q '^sudo:' "$err"; then bad "$lb" "$(grep -m1 '^sudo:' "$err")"; return 1; fi
   case "${rc[0]}" in
-    0|1) ;;
+    0|1) ;;      # 1: a file changed while it was read (a live box)
     *) bad "$lb" "tar stopped (code ${rc[0]}): $(grep -v 'Warning: Cannot' "$err" | tail -2 | tr '\n' ' ')"; return 1;;
   esac
-  local skip; skip=$(grep -c 'Warning: Cannot' "$err")
+  # --ignore-failed-read turns a disk read error into a warning and stores zeros: that is a failure
+  if grep -q 'Read error' "$err"; then
+    note "$name: the disk could not read these (it may be failing):"; grep 'Read error' "$err" | sed 's/^/    /' >>"$W/notes.txt"
+    bad "$lb" "the disk could not read $(grep -c 'Read error' "$err") file(s) (it may be failing): $(grep -m1 'Read error' "$err" | sed 's/^tar: //')"
+    return 1
+  fi
+  if [ -z "$($GZ -dc "$f" 2>/dev/null | tar -tf - 2>/dev/null | grep -v '^\./$' | head -1)" ]; then
+    bad "$lb" "it holds no files ($src)"; return 1
+  fi
+  skip=$(grep -c 'Warning: Cannot' "$err"); shrank=$(grep -c 'File shrank' "$err")
+  other=$(grep -v 'Warning: Cannot\|File shrank' "$err" | grep -c .)
   if [ "$skip" -gt 0 ]; then
     note "$name: $skip files or folders that this user may not read are not in it:"
     grep 'Warning: Cannot' "$err" | sed 's/^/    /' >>"$W/notes.txt"
-    good "$lb" "$name.tar.gz" "$skip unreadable left out, see notes.txt"
-  else
-    good "$lb" "$name.tar.gz"
+    said="$skip unreadable left out"
   fi
+  if [ "$shrank" -gt 0 ]; then
+    note "$name: $shrank files got shorter while being read (written to at that moment); their copies end in zeros:"
+    grep 'File shrank' "$err" | sed 's/^/    /' >>"$W/notes.txt"
+    said="${said:+$said, }$shrank changed while read"
+  fi
+  if [ "$other" -gt 0 ]; then
+    note "$name: tar also said:"; grep -v 'Warning: Cannot\|File shrank' "$err" | sed 's/^/    /' >>"$W/notes.txt"
+  fi
+  good "$lb" "$name.tar.gz" "${said:+$said, see notes.txt}"
   rm -f "$err"
 }
 
@@ -116,7 +134,7 @@ part_db(){
   local f="$W/database-mythconverg.sql.gz" err="$W/.db.err" rc last
   if [ ! -x "$OPT/bin/Mysqldump" ]; then bad database "the box's database tool $OPT/bin/Mysqldump is not there"; return 1; fi
   # the box's own way (its dbsnapshot): one consistent snapshot, the database keeps running
-  "${LOWP[@]}" "$OPT/bin/Mysqldump" mythconverg --single-transaction 2>"$err" | $GZ >"$f"
+  "${LOWP[@]}" "$OPT/bin/Mysqldump" mythconverg --single-transaction 2>"$err" | "${LOWP[@]}" $GZ >"$f"
   rc=("${PIPESTATUS[@]}")
   last=$($GZ -dc "$f" 2>/dev/null | tail -n 1)
   if [ "${rc[0]}" = 0 ] && [ "${rc[1]}" = 0 ] && case "$last" in *"Dump completed"*) true;; *) false;; esac; then
@@ -155,7 +173,7 @@ part_medialist(){
   { printf 'type\tbytes\tchanged\tpath (in %s)\tlink to\n' "$STORE"
     "${LOWP[@]}" find "$STORE" -xdev \( -path "$STORE/Db" -o -path "$STORE/lost+found" \) -prune -o -mindepth 1 \
       -printf '%y\t%s\t%TY-%Tm-%Td %TH:%TM\t%P\t%l\n' 2>/dev/null
-  } | $GZ >"$f" || { bad "media list" "could not write $f"; return 1; }
+  } | "${LOWP[@]}" $GZ >"$f" || { bad "media list" "could not write $f"; return 1; }
   n=$($GZ -dc "$f" | awk -F'\t' 'NR>1 && $1=="f"' | wc -l)
   good "media list" media-list.txt.gz "$n files listed by name"
 }
@@ -174,6 +192,7 @@ part_system(){
     echo; echo "== swap"; cat "$SWAPS" 2>/dev/null
     echo; echo "== EFI boot entries"; command -v efibootmgr >/dev/null 2>&1 && efibootmgr -v 2>&1
     echo; echo "== fstab"; cat "$ETC/fstab" 2>/dev/null
+    echo; echo "== root filesystem features"; command -v tune2fs >/dev/null 2>&1 && sudo tune2fs -l "$rootsrc" 2>&1 | grep -i 'features\|block size\|inode size'
   } >"$W/system-disk-layout.txt" 2>&1
   if [ -n "$rootdisk" ] && sudo sfdisk -d "/dev/$rootdisk" >"$W/system-disk-partitions.sfdisk" 2>/dev/null && [ -s "$W/system-disk-partitions.sfdisk" ]; then
     good "disk layout" system-disk-layout.txt "partition table in system-disk-partitions.sfdisk"
@@ -192,7 +211,7 @@ part_system(){
       [ "$fst" = swap ] && { note "partition $p: swap, not saved (made new with mkswap)"; continue; }
       case "$size" in ''|*[!0-9]*) note "partition $p: size not known, not saved"; say "  partition $p: size not known, not saved"; continue;; esac
       if [ "$size" -le 2147483648 ]; then
-        sudo "${LOWP[@]}" dd if="$dev" bs=4M status=none 2>>"$W/notes.txt" | $GZ >"$W/partition-$p.img.gz"
+        sudo "${LOWP[@]}" dd if="$dev" bs=4M status=none 2>>"$W/notes.txt" | "${LOWP[@]}" $GZ >"$W/partition-$p.img.gz"
         rc=("${PIPESTATUS[@]}")
         if [ "${rc[0]}" = 0 ] && [ "${rc[1]}" = 0 ]; then good "partition $p" "partition-$p.img.gz" "${fst:-no filesystem}, exact image"
         else bad "partition $p" "could not be read or written"; fi
@@ -263,13 +282,22 @@ PUT BACK ALL SETTINGS (a box that was reset or replaced; do the database first)
 PUT BACK THE WHOLE SYSTEM DISK (system backup; a new or wiped disk; from a Linux live USB stick)
   The disk was ${fst:-?} with UUID ${uuid:-?}; the details are in system-disk-layout.txt.
   1. sudo sfdisk /dev/NEWDISK < system-disk-partitions.sfdisk        (same partitions as before)
+  Use a live stick of the same Ubuntu release as the box ("os:" in info.txt): a newer mkfs can make
+  a filesystem the box's boot loader cannot read (the features the old one had are in
+  system-disk-layout.txt, "root filesystem features").
+  1. sudo sfdisk /dev/NEWDISK < system-disk-partitions.sfdisk        (same partitions as before)
   2. each small partition back as it was:  gunzip -c partition-NAME.img.gz | sudo dd of=/dev/NEWDISKpartN bs=4M
   3. the root partition, same type and UUID:  sudo mkfs.${fst:-ext4} -U ${uuid:-UUID} /dev/NEWDISKpartN
-     swap, if the layout has one:  sudo mkswap -U <its UUID from system-disk-layout.txt> /dev/NEWDISKpartN
+     swap partition, if the layout has one:  sudo mkswap -U <its UUID from system-disk-layout.txt> /dev/NEWDISKpartN
   4. sudo mount /dev/NEWDISKpartN /mnt
      sudo tar -xzpf system-disk.tar.gz -C /mnt --numeric-owner --xattrs --xattrs-include='*' --acls
-  5. sudo umount /mnt, take out the stick and start the box. The storage disk (films, database) is
-     separate and is not touched by any of this.
+     a big partition saved as files (system-NAME.tar.gz): make it with its UUID from
+     system-disk-layout.txt (sudo mkfs.ext4 -U <UUID> /dev/NEWDISKpartN), mount it where /mnt/etc/fstab
+     says, and unpack it there the same way.
+     a swap file named in /mnt/etc/fstab (not saved):  sudo fallocate -l 2G /mnt/swapfile;
+     sudo chmod 600 /mnt/swapfile; sudo mkswap /mnt/swapfile     (its size: "swap" in system-disk-layout.txt)
+  5. sudo umount /mnt (and any partition mounted under it), take out the stick and start the box.
+     The storage disk (films, database) is separate and is not touched by any of this.
 
 MEDIA
   The films, shows and recordings themselves are copied by:  bash chewbox-backup.sh media
@@ -278,9 +306,8 @@ EOF
 
 # settings / system backup into a new folder in DEST
 backup(){
-  local dest=$1 stamp n need have dfs sfs dkb hkb okb ekb skb=0
-  dest=${dest%/}
-  case "$dest" in /*) ;; *) dest="$PWD/$dest";; esac
+  local dest=$1 stamp n need have dfs sfs dkb hkb okb ekb skb=0 hr
+  dest=$(realpath -m -- "$dest")
   dfs=$(fs_of "$(exists_dir "$dest")")
   sfs=$(fs_of "$ROOT")
   if [ "$MODE" = system ] && [ "$dfs" = "$sfs" ]; then
@@ -313,7 +340,8 @@ backup(){
   : >"$W/notes.txt"
   part_db
   local hx=("${HOME_EXC[@]}") r
-  case "$dest/" in "$H"/*) r=${dest#"$H"}; hx+=("--exclude=.${r}");; esac
+  hr=$(realpath -m -- "$H")
+  case "$dest/" in "$hr"/*) r=${dest#"$hr"}; hx+=("--exclude=.${r}/chewbox-backup-*");; esac   # this backup, and earlier ones
   tarpart home-settings "$H" "${hx[@]}"
   tarpart box-programs "$OPT"
   tarpart etc "$ETC"
@@ -372,14 +400,22 @@ usb_cleanup(){
   else say "The USB drive is still in use; to unplug it safely later:  sudo umount $USBMNT"; fi
   MOUNTED=""
 }
-usb_devs(){   # USB partitions with a filesystem a backup can go on
-  local l d t
+usb_devs(){   # USB drives a backup can go on: per drive, its biggest partition with such a filesystem
+  local l d t p s
   for l in "$BYID"/usb-*; do [ -L "$l" ] || [ -e "$l" ] || continue; readlink -f "$l"; done | sort -u |
   while read -r d; do
     t=$(lsblk -dno FSTYPE "$d" 2>/dev/null)
     [ -z "$t" ] && can_sudo && t=$(sudo blkid -o value -s TYPE "$d" 2>/dev/null)
-    case "$t" in vfat|exfat|ntfs|ntfs3|ext2|ext3|ext4|xfs|btrfs|hfsplus) echo "$d $t";; esac
-  done
+    case "$t" in vfat|exfat|ntfs|ntfs3|ext2|ext3|ext4|xfs|btrfs|hfsplus) ;; *) continue;; esac
+    p=$(lsblk -no PKNAME "$d" 2>/dev/null | head -1); s=$(lsblk -bdno SIZE "$d" 2>/dev/null)
+    echo "${p:-$(basename "$d")} ${s:-0} $d $t"
+  done | sort -k1,1 -k2,2nr | awk '!seen[$1]++ {print $3, $4}'
+}
+try_mount(){   # dev fstype: open the drive at USBMNT for writing
+  local o; o=$(mountopts "$2")
+  sudo mount -o "$o" "$1" "$USBMNT" 2>>"$MERR" && return 0
+  [ "$2" = ntfs ] && sudo mount -t ntfs3 -o "$o" "$1" "$USBMNT" 2>>"$MERR" && return 0   # no ntfs-3g: the kernel's driver
+  return 1
 }
 mountopts(){ case "$1" in vfat|exfat|ntfs|ntfs3) echo "rw,uid=$(id -u),gid=$(id -g),umask=077";; *) echo rw;; esac; }
 
@@ -410,12 +446,15 @@ usb_target(){
     get_sudo || { say "STOP: the drive needs mounting and sudo did not allow it. Run this from a PuTTY window."; return 1; }
   fi
   sudo mkdir -p "$USBMNT" || { say "STOP: cannot make $USBMNT."; return 1; }
-  if ! sudo mount -o "$(mountopts "$t")" "$dev" "$USBMNT"; then
+  MERR=$(mktemp)
+  if ! try_mount "$dev" "$t"; then
     sudo rmdir "$USBMNT" 2>/dev/null
-    say "STOP: the drive $dev ($t) could not be opened for writing."
-    [ "$t" = ntfs ] && say "      If it was last used on Windows: 'Safely Remove' it there (or turn off Fast Startup) and try again."
-    return 1
+    say "STOP: the drive $dev ($t) could not be opened for writing: $(tail -1 "$MERR")"
+    [ "$t" = ntfs ] && grep -qi 'unclean\|dirty\|hibernat' "$MERR" &&
+      say "      It was last used on Windows: 'Safely Remove' it there (or turn off Fast Startup) and try again."
+    rm -f "$MERR"; return 1
   fi
+  rm -f "$MERR"
   MOUNTED=1
   if [ ! -w "$USBMNT" ] && [ ! -w "$USBMNT/chewbox-media" ]; then
     sudo install -d -o "$(id -u)" -g "$(id -g)" -m 700 "$USBMNT/chewbox-media" || { say "STOP: cannot write on the drive."; return 1; }
@@ -425,7 +464,7 @@ usb_target(){
 }
 
 media(){
-  local folder=$1 tfs tt big bytes have need lk rc r2 errs fails recent quiet=() prog=()
+  local folder=$1 tfs tt big bytes have need lk rc r2 errs fails recent setfail="" quiet=() prog=()
   command -v rsync >/dev/null 2>&1 || { say "STOP: rsync is not on this box."; return 1; }
   trap usb_cleanup EXIT
   IN_MEDIA=1
@@ -438,6 +477,10 @@ media(){
   fi
   trap 'say "Stopped."; exit 130' INT TERM HUP      # the EXIT trap then closes the drive
   tfs=$(fs_of "$(exists_dir "$TGT")")
+  case "$(realpath -m -- "$TGT")/" in "$(realpath -m -- "$STORE")"/*)
+    say "STOP: $TGT is inside the storage folder: the copy would copy itself. Use a USB drive's own folder."
+    return 1;;
+  esac
   if [ "$tfs" = "$(fs_of "$STORE")" ] || [ "$tfs" = "$(fs_of "$ROOT")" ]; then
     say "STOP: $TGT is on one of the box's own disks. The media copy must go to another drive."
     return 1
@@ -457,7 +500,7 @@ media(){
   recent=$(find "$DEFDEST" -maxdepth 1 -type d \( -name 'chewbox-backup-*-settings' -o -name 'chewbox-backup-*-system' \) -mmin -720 2>/dev/null | sort | tail -1)
   if [ -n "$recent" ]; then say "Settings backup from the last 12 hours found: $recent (not made again)"
   else
-    MODE=settings; backup "$DEFDEST" || say "WARNING: the settings backup did not complete (above); the media copy goes on."
+    MODE=settings; backup "$DEFDEST" || { setfail=1; say "WARNING: the settings backup did not complete (above); the media copy goes on."; }
     MODE=media
     trap 'say "Stopped."; exit 130' INT TERM HUP
   fi
@@ -472,10 +515,10 @@ media(){
   fi
   find "$STORE" -xdev \( -path "$STORE/Db" -o -path "$STORE/lost+found" \) -prune -o -type l -printf '%P\t%l\n' >"$TGT/media-links.txt" 2>/dev/null
   # 4. room for what is new
-  bytes=$(rsync -rtn --stats --modify-window=2 "${lk[@]}" "${MEDIA_EXC[@]}" "$STORE/" "$TGT/storage/" 2>/dev/null |
+  bytes=$(rsync -rtxn --stats --modify-window=2 "${lk[@]}" "${MEDIA_EXC[@]}" "$STORE/" "$TGT/storage/" 2>/dev/null |
           sed -n 's/^Total transferred file size: \([0-9,]*\).*/\1/p' | tr -d ,)
   if downloads; then
-    bytes=$(( ${bytes:-0} + $(rsync -rtn --stats --modify-window=2 "${lk[@]}" "$H/Downloads/" "$TGT/home-Downloads/" 2>/dev/null |
+    bytes=$(( ${bytes:-0} + $(rsync -rtxn --stats --modify-window=2 "${lk[@]}" "$H/Downloads/" "$TGT/home-Downloads/" 2>/dev/null |
           sed -n 's/^Total transferred file size: \([0-9,]*\).*/\1/p' | tr -d , | grep . || echo 0) ))
   fi
   have=$(free_kb "$TGT"); need=$(( ${bytes:-0} / 1024 + 1048576 ))
@@ -486,11 +529,11 @@ media(){
   say "Copying $(hk $(( ${bytes:-0} / 1024 ))) of new or changed files to $TGT"
   say "  (nothing on the drive is deleted; a film removed from the box stays on the drive)"
   errs="$TGT/last-copy-problems.txt"
-  "${LOWP[@]}" rsync -rt --partial --modify-window=2 "${lk[@]}" "${quiet[@]}" "${prog[@]}" "${MEDIA_EXC[@]}" "$STORE/" "$TGT/storage/" 2>"$errs"
+  "${LOWP[@]}" rsync -rtx --modify-window=2 "${lk[@]}" "${quiet[@]}" "${prog[@]}" "${MEDIA_EXC[@]}" "$STORE/" "$TGT/storage/" 2>"$errs"
   rc=$?
   case "$rc" in 0|23|24)
     if downloads; then
-      "${LOWP[@]}" rsync -rt --partial --modify-window=2 "${lk[@]}" "${quiet[@]}" "${prog[@]}" "$H/Downloads/" "$TGT/home-Downloads/" 2>>"$errs"
+      "${LOWP[@]}" rsync -rtx --modify-window=2 "${lk[@]}" "${quiet[@]}" "${prog[@]}" "$H/Downloads/" "$TGT/home-Downloads/" 2>>"$errs"
       r2=$?; [ "$r2" != 0 ] && [ "$rc" = 0 ] && rc=$r2
     fi;;
   esac
@@ -502,18 +545,23 @@ storage/         the box's storage folder without the database's live files (a s
 home-Downloads/  $H/Downloads, if it had anything
 media-links.txt  the links in the storage folder (the box's Movies folder is links), path and target
 Check against the box:  bash chewbox-backup.sh verify $TGT
-Put files back on the box (copies only what is missing or different; deletes nothing):
-  rsync -rt -l --modify-window=2 $TGT/storage/ $STORE/
+Put back what is missing on the box (never replaces a file the box has, deletes nothing):
+  rsync -rt -l --ignore-existing $TGT/storage/ $STORE/
 Links, if this drive could not hold them: recreate from media-links.txt, for example
   cd $STORE && while IFS=\$'\t' read -r p t; do [ -e "\$p" ] || ln -s "\$t" "\$p"; done < $TGT/media-links.txt
 EOF
   fails=$(grep -c '^rsync: ' "$errs" 2>/dev/null)
   case "$rc" in
-    0) say "Done: the media copy on the drive is up to date ($(hk "$(free_kb "$TGT")") free left)."; rm -f "$errs";;
+    0) rm -f "$errs"
+       if [ -n "$setfail" ]; then
+         say "Films copied, but the settings backup did not complete (above): the drive has no new database backup."
+         say "  Fix that and run this again; the films are not copied twice."; return 1
+       fi
+       say "Done: the media copy on the drive is up to date ($(hk "$(free_kb "$TGT")") free left).";;
     23|24)
       say "Done, but ${fails:-some} files could not be copied (names this drive cannot hold, or files that changed meanwhile)."
       say "  The list is in $errs"; return 1;;
-    *) say "STOPPED: the copy did not finish (rsync code $rc). Run the same command again: it carries on where it stopped."
+    *) say "STOPPED: the copy did not finish (rsync code $rc). Run the same command again: it carries on (files already copied are not copied again)."
        say "  Details: $errs"; return 1;;
   esac
 }
@@ -532,7 +580,7 @@ verify(){
   fi
   if [ -d "$d/storage" ]; then
     say "Comparing $d with the box (this reads names and sizes only) ..."
-    n=$(rsync -rn --size-only --out-format='%i %n' "${MEDIA_EXC[@]}" --exclude=/ChewBoxBackups/ "$STORE/" "$d/storage/" 2>/dev/null | grep -c '^>f')
+    n=$(rsync -rxn --size-only --out-format='%i %n' "${MEDIA_EXC[@]}" --exclude=/ChewBoxBackups/ "$STORE/" "$d/storage/" 2>/dev/null | grep -c '^>f')
     [ "$n" = 0 ] && { say "OK: every media file on the box is on the drive, same size."; return 0; }
     say "$n files on the box are missing on the drive or differ in size. To copy them:  bash $SELF media"
     return 1

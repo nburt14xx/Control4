@@ -78,6 +78,7 @@ cat >"$T/fake/sudo" <<EOF
 #!/bin/bash
 echo "sudo \$*" >>"$T/calls.log"
 [ -n "\${FAKE_NOSUDO:-}" ] && exit 1
+case " \$* " in *" tar "*) [ -n "\${FAKE_NOSUDO_TAR:-}" ] && { echo "sudo: a password is required" >&2; exit 1; };; esac
 case "\$1" in -n) shift; [ "\$1" = true ] && exit 0;; -v) exit 0;; esac
 exec "\$@"
 EOF
@@ -115,7 +116,9 @@ cat >"$T/fake/lsblk" <<EOF
 #!/bin/bash
 out=""; dev=""
 while [ \$# -gt 0 ]; do case "\$1" in -o|-no|-dno|-bdno|-rno) out=\$2; shift;; -*) ;; *) dev=\$1;; esac; shift; done
-if [ "\$out" = PKNAME ]; then [ "\$dev" = /dev/nvme0n1p3 ] && echo nvme0n1; exit 0; fi
+if [ "\$out" = PKNAME ]; then
+  case "\$dev" in /dev/nvme0n1p3) echo nvme0n1;; */sd[a-z][0-9]*) b=\${dev##*/}; echo "\${b%%[0-9]*}";; esac; exit 0
+fi
 if [ "\$out" = NAME,TYPE ]; then printf 'nvme0n1 disk\nnvme0n1p1 part\nnvme0n1p2 part\nnvme0n1p3 part\nnvme0n1p4 part\n'; exit 0; fi
 while read -r d f s u; do [ "\$d" = "\$dev" ] || continue
   case "\$out" in FSTYPE) [ "\$f" = - ] || echo "\$f";; SIZE) echo "\$s";; UUID) echo "\$u";; esac; done <"$T/devs"
@@ -138,10 +141,13 @@ cat >"$T/fake/mount" <<EOF
 #!/bin/bash
 echo "mount \$*" >>"$T/calls.log"
 [ -n "\${FAKE_MOUNT_FAIL:-}" ] && { echo "mount: unclean file system" >&2; exit 32; }
-[ "\$1" = -o ] || exit 2
-f=\$(awk -v d="\$3" '\$1==d{print \$2}' "$T/devs")
-echo "\$3 \$4 \$f \$2" >>"$T/mounts"
-mkdir -p "$T/drives/\$(basename "\$3")"; (shopt -s dotglob; mv "$T/drives/\$(basename "\$3")"/* "\$4"/ 2>/dev/null); true
+ty=""; o=""
+while [ \$# -gt 2 ]; do case "\$1" in -t) ty=\$2; shift;; -o) o=\$2; shift;; esac; shift; done
+dv=\$1; mp=\$2
+[ -n "\${FAKE_MOUNT_NEEDS_NTFS3:-}" ] && [ "\$ty" != ntfs3 ] && { echo "mount: unknown filesystem type 'ntfs'." >&2; exit 32; }
+f=\$(awk -v d="\$dv" '\$1==d{print \$2}' "$T/devs")
+echo "\$dv \$mp \$f \$o" >>"$T/mounts"
+mkdir -p "$T/drives/\$(basename "\$dv")"; (shopt -s dotglob; mv "$T/drives/\$(basename "\$dv")"/* "\$mp"/ 2>/dev/null); true
 EOF
 cat >"$T/fake/umount" <<EOF
 #!/bin/bash
@@ -151,6 +157,7 @@ d=\$(awk -v m="\$1" '\$2==m{print \$1}' "$T/mounts" | head -1)
 grep -v " \$1 " "$T/mounts" >"$T/mounts.n"; cat "$T/mounts.n" >"$T/mounts"
 [ -n "\$d" ] && { mkdir -p "$T/drives/\$(basename "\$d")"; (shopt -s dotglob; mv "\$1"/* "$T/drives/\$(basename "\$d")"/ 2>/dev/null); }; true
 EOF
+printf '#!/bin/bash\necho "Filesystem features:      has_journal ext_attr extent 64bit metadata_csum"\n' >"$T/fake/tune2fs"
 for c in crontab systemctl efibootmgr; do printf '#!/bin/bash\necho "(%s)"\n' "$c" >"$T/fake/$c"; done
 chmod +x "$T"/fake/*
 
@@ -274,8 +281,32 @@ out=$(run settings "$H/backups"); rc=$?
 check "home folder backup exit" "$rc" 0
 has "system disk noted" "$out" "on the system disk"
 D=$(ls -d "$H"/backups/chewbox-backup-* | head -1)
-hasnt "the backup is not in its own home part" "$(members "$D/home-settings.tar.gz")" "^./backups/"
+hasnt "the backup is not in its own home part" "$(members "$D/home-settings.tar.gz")" "^./backups/chewbox-backup"
 rm -rf "$H/backups"
+# the home folder itself, named two ways: the home part still holds the settings, not the backups
+for how in "$H" .; do
+  out=$(cd "$H" && bash "$S" settings "$how" </dev/null 2>&1); rc=$?
+  check "backup into the home folder ($how) exit" "$rc" 0
+  D=$(ls -d "$H"/chewbox-backup-* | tail -1)
+  m=$(members "$D/home-settings.tar.gz")
+  has "home folder ($how): settings in the home part" "$m" "^./.scripts.cfg$"
+  hasnt "home folder ($how): no backup in the home part" "$m" "^./chewbox-backup-"
+  rm -rf "$H"/chewbox-backup-*
+done
+# a part that comes out empty is a failure, not "ok"
+mkdir -p "$T/emptyopt"
+out=$(CHEWBOX_BK_OPT="$T/emptyopt" run settings "$T/usbempty"); rc=$?
+check "empty part exit" "$rc" 1
+has "empty part said" "$out" "box programs.*FAILED: it holds no files"
+rm -rf "$T/usbempty" "$T/emptyopt"
+# a disk read error is a failure, not a warning
+printf '#!/bin/bash\n/usr/bin/tar "$@" || /bin/tar "$@"; rc=$?\n[ -n "${FAKE_READERR:-}" ] && case " $* " in *" -cf "*) echo "tar: ./.mythtv/config.xml: Warning: Read error at byte 0, while reading 512 bytes: Input/output error" >&2;; esac\nexit $rc\n' >"$T/fake/tar"
+chmod +x "$T/fake/tar"
+out=$(FAKE_READERR=1 run settings "$T/usbreaderr"); rc=$?
+check "read error exit" "$rc" 1
+has "read error said" "$out" "home settings: FAILED: the disk could not read 1 file"
+check "read error: incomplete" "$(ls -d "$T"/usbreaderr/*-incomplete | wc -l)" 1
+rm -f "$T/fake/tar"; rm -rf "$T/usbreaderr"
 
 # ---- stopped part way: the folder says incomplete
 FAKE_DUMP_SLOW=1 bash "$S" settings </dev/null >"$T/int.out" 2>&1 &
@@ -293,6 +324,10 @@ out=$(run system "$H/sysbk"); rc=$?
 check "system to the system disk refused" "$rc" 1
 has "refusal said" "$out" "must go to another disk"
 check "refused: nothing made" "$([ -e "$H/sysbk" ] && echo made)" ""
+out=$(CHEWBOX_BK_STORAGE="$RT/home/mythtv/storage" FAKE_NOSUDO_TAR=1 run system); rc=$?
+check "system tar refused by sudo exit" "$rc" 1
+has "system tar refused said" "$out" "system disk files: FAILED: sudo: a password is required"
+rm -rf "$RT/home/mythtv/storage/ChewBoxBackups"
 out=$(FAKE_NOSUDO=1 run system); rc=$?
 check "system without sudo refused" "$rc" 1
 has "sudo refusal said" "$out" "sudo did not allow"
@@ -321,6 +356,9 @@ has "big mounted partition as files" "$(members "$D/system-nvme0n1p4.tar.gz")" "
 has "partition table saved" "$(cat "$D/system-disk-partitions.sfdisk")" "label: gpt"
 has "layout saved" "$(cat "$D/system-disk-layout.txt")" "1111-root"
 has "restore notes: root UUID" "$(cat "$D/RESTORE.txt")" "mkfs.ext4 -U 1111-root"
+has "restore notes: same release stick" "$(cat "$D/RESTORE.txt")" "same Ubuntu release"
+has "restore notes: big partition" "$(cat "$D/RESTORE.txt")" "system-NAME.tar.gz"
+has "layout: filesystem features" "$(cat "$D/system-disk-layout.txt")" "metadata_csum"
 check "system checksums" "$(cd "$D" && sha256sum -c --quiet SHA256SUMS && echo y)" y
 hasnt "system: its own backup left out" "$m" "ChewBoxBackups/"
 rm -rf "$B" "$RT/home/mythtv/storage/ChewBoxBackups"
@@ -329,6 +367,10 @@ rm -rf "$B" "$RT/home/mythtv/storage/ChewBoxBackups"
 U="$T/usbdrive"; mkdir -p "$U"
 out=$(run media "$ST/elsewhere"); rc=$?
 check "media to a missing folder refused" "$rc" 1
+mkdir -p "$ST/usbdrive"
+out=$(run media "$ST/usbdrive"); rc=$?
+check "media into the storage folder refused" "$rc:$(echo "$out" | grep -c 'inside the storage folder')" "1:1"
+rmdir "$ST/usbdrive"
 out=$(run media "$H"); rc=$?
 check "media to the system disk refused" "$rc" 1
 has "media refusal said" "$out" "on one of the box's own disks"
@@ -348,6 +390,8 @@ check "media: the settings backup came along" "$(ls -d "$M"/storage/ChewBoxBacku
 check "media: Downloads" "$(cat "$M/home-Downloads/My Torrents/torrent film.mkv")" film
 has "media: links list" "$(cat "$M/media-links.txt")" "$(printf 'Movies/Ocean.mkv\t../Videos/Ocean.mkv')"
 check "media: notes and script" "$([ -s "$M/README.txt" ] && cmp -s "$S" "$M/chewbox-backup.sh" && echo y)" y
+has "media: put back never replaces" "$(cat "$M/README.txt")" "rsync -rt -l --ignore-existing"
+hasnt "media: no --partial (a stopped copy must not replace a good one)" "$(grep -v '^#' "$S")" "--partial"
 has "media: up to date" "$out" "up to date"
 out=$(run verify "$M"); rc=$?
 check "verify media copy" "$rc" 0
@@ -361,6 +405,15 @@ has "media again: recent settings backup reused" "$out" "last 12 hours found"
 check "media again: one settings backup" "$(ls -d "$B"/chewbox-backup-* | wc -l)" 1
 check "media again: new film" "$(cat "$M/storage/Videos/New.mkv")" new
 check "media again: removed recording kept" "$([ -e "$M/storage/Stream Recordings/Show 2026-12-01.ts" ] && echo y)" y
+# the database down: the films are copied, the run does not say Done
+rm -rf "$B"
+out=$(FAKE_DUMP_FAIL=1 run media "$U"); rc=$?
+check "media with the dump failing exit" "$rc" 1
+has "media with the dump failing said" "$out" "the settings backup did not complete"
+hasnt "media with the dump failing: no Done" "$out" "^Done: the media copy"
+rm -rf "$B" "$M/storage/ChewBoxBackups"
+out=$(run media "$U"); rc=$?
+check "media after the dump is back exit" "$rc" 0
 # no room
 echo more >"$ST/Videos/More.mkv"
 out=$(FAKE_USB_FREE_KB=100 run media "$U"); rc=$?
@@ -440,6 +493,23 @@ out=$(FAKE_MOUNT_FAIL=1 run media); rc=$?
 check "drive that will not open exit" "$rc" 1
 has "Windows hint" "$out" "Safely Remove"
 check "mount point removed after failure" "$([ -e "$T/media/chewbox-usb" ] && echo y)" ""
+# NTFS on a box without ntfs-3g: the kernel's ntfs3 driver
+: >"$T/calls.log"
+out=$(FAKE_MOUNT_NEEDS_NTFS3=1 run media); rc=$?
+check "NTFS through ntfs3 exit" "$rc" 0
+has "NTFS through ntfs3" "$(cat "$T/calls.log")" "mount -t ntfs3 -o rw,uid="
+sed -i "s#^$T/dev/sdb1 ntfs#$T/dev/sdb1 exfat#" "$T/devs"
+# a drive formatted with an EFI partition beside the data: one drive, its data partition
+rm "$T/byid"/usb-Backup_Drive_123-*
+ln -s "$T/dev/sde1" "$T/byid/usb-Mac_Drive-0:0-part1"; ln -s "$T/dev/sde2" "$T/byid/usb-Mac_Drive-0:0-part2"
+printf '%s vfat 209715200 EFI\n%s exfat 2000189184000 DATA\n' "$T/dev/sde1" "$T/dev/sde2" >>"$T/devs"
+: >"$T/calls.log"
+out=$(FAKE_USB_FS=exfat run media); rc=$?
+check "EFI plus data drive exit" "$rc" 0
+has "EFI plus data drive: the data partition" "$(cat "$T/calls.log")" "mount -o rw,uid=.* $T/dev/sde2 "
+rm "$T/byid"/usb-Mac_Drive-*
+ln -s "$T/dev/sdb1" "$T/byid/usb-Backup_Drive_123-0:0-part1"
+sed -i "s#^$T/dev/sdb1 exfat#$T/dev/sdb1 ntfs#" "$T/devs"
 # two drives
 ln -s "$T/dev/sdd1" "$T/byid/usb-Other-0:0-part1"; echo "$T/dev/sdd1 vfat 32000000000 OTHER" >>"$T/devs"
 out=$(run media); rc=$?

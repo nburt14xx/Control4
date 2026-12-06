@@ -97,7 +97,8 @@ bash ~/chewbox-backup.sh verify /home/mythtv/storage/ChewBoxBackups/chewbox-back
    (exfat, 1.8T)`). A FAT32 drive cannot hold a file of 4 GB or more; the script refuses one if any
    film is that big.
 3. `bash ~/chewbox-backup.sh media`. It does the following:
-   - finds the drive and opens it for writing (sudo);
+   - finds the drive and opens it for writing (sudo). A drive with a small EFI partition beside its
+     data counts as one drive (its data partition). NTFS works with or without ntfs-3g;
    - makes a settings backup, unless one is less than 12 hours old;
    - checks there is room;
    - copies into `chewbox-media/` on the drive, and closes the drive at the end.
@@ -112,8 +113,11 @@ bash ~/chewbox-backup.sh verify /home/mythtv/storage/ChewBoxBackups/chewbox-back
   unplugged.`
 - **`Done, but N files could not be copied`:** usually names the drive cannot hold (exFAT refuses
   `: ? " * < > |`). The list is in `chewbox-media/last-copy-problems.txt` on the drive; send it back.
-- **Stopped part way** (window closed, Ctrl+C): run the same command again. It carries on, and the
-  drive is closed either way.
+- **Stopped part way** (window closed, Ctrl+C): run the same command again. Files already copied
+  are not copied again; a file cut off part way is thrown away, never left in place of a good copy.
+  The drive is closed either way.
+- **`Films copied, but the settings backup did not complete`:** the films are on the drive but not a
+  new database backup. Send back the output; once the database answers, run `media` again.
 - **Check a copy against the box any time:** `bash ~/chewbox-backup.sh verify /media/chewbox-usb/chewbox-media`
   (with the drive opened), or simply run `media` again.
 
@@ -138,9 +142,9 @@ It makes the same settings backup, plus:
 
 - `system-disk.tar.gz`: every file of the system disk, read as root, with owners, permissions and
   extended attributes. Temporary files, the system journal, the swap file and caches are left out.
-- `system-disk-partitions.sfdisk` and `system-disk-layout.txt`: the disk's partition table, UUIDs
-  and mounts.
-- An exact image of each small partition (EFI).
+- `system-disk-partitions.sfdisk` and `system-disk-layout.txt`: the disk's partition table, UUIDs,
+  mounts and the root filesystem's features.
+- An exact image of each small partition (EFI); a big partition other than root, as its files.
 
 It refuses to write onto the system disk itself. The storage disk (the default) is fine, and the
 next media copy takes it to the USB drive.
@@ -156,15 +160,16 @@ Each backup has a `RESTORE.txt` written for that box. In short:
   3. `/opt/System/bin/mb1`
 - **All settings** on a reset box: the database first, then `tar -xzpf home-settings.tar.gz -C
   /home/mythtv` and `sudo tar -xzpf box-programs.tar.gz -C /opt/System`.
-- **A new system disk**, from a Linux live USB stick:
+- **A new system disk**, from a live USB stick of the same Ubuntu release as the box (a newer one
+  can make a filesystem the box's boot loader cannot read):
   1. Partition the disk like the old one (`sfdisk`).
   2. Put the small partitions back with `dd`.
   3. Make the root filesystem with the same UUID (`mkfs.ext4 -U`).
   4. Unpack `system-disk.tar.gz` onto it.
 
   The storage disk is not touched by any of this.
-- **Media**: `rsync -rt -l --modify-window=2 <drive>/chewbox-media/storage/ /home/mythtv/storage/`
-  copies back what is missing and deletes nothing.
+- **Media**: `rsync -rt -l --ignore-existing <drive>/chewbox-media/storage/ /home/mythtv/storage/`
+  copies back what is missing. It never replaces a file the box has, and deletes nothing.
 
 ## Undo and space
 
@@ -174,7 +179,7 @@ sizes.
 
 ## How it was checked
 
-`chew-box/test/test_backup.sh` (159 checks) runs it on a fake box. The fake box has:
+`chew-box/test/test_backup.sh` (186 checks) runs it on a fake box. The fake box has:
 
 - a home folder with browser caches, a pipe and a socket;
 - a storage folder with films, links, the database's live files, the live-TV buffer and the trash;
@@ -185,15 +190,25 @@ The checks cover:
 
 - `check` writes nothing;
 - each part's contents and what is left out;
+- a part that comes out empty, a disk read error, sudo refusing the system part: each is FAILED,
+  never `ok`;
+- a backup folder inside the home folder (named as `~` or `.`): the settings stay in, the backups
+  stay out;
 - checksums and private permissions;
 - a database that is down, or a dump that does not finish;
 - no room, a second run in the same minute, another run holding the lock, a stop part way;
 - the system disk, and the refusal to write it onto itself;
-- media to a folder, on a second run, without room, and onto FAT32 with a big film;
+- media to a folder, on a second run, without room, onto FAT32 with a big film, into the storage
+  folder itself (refused), and with the database down (not `Done`);
 - USB drives: none, an LVM disk, one not open, one the box opened read-only, one already
-  writable, one the box uses elsewhere, NTFS that will not open, two drives, a stop mid-copy;
+  writable, one the box uses elsewhere, NTFS that will not open, NTFS without ntfs-3g, an EFI
+  partition beside the data, two drives, a stop mid-copy;
 - `~/Downloads` as a link into the storage folder (not copied twice);
 - a file mythtv may not read.
+
+An independent review of the script found these cases: the empty part, the read error and the sudo
+refusal; the backup folder in the home folder; the copy into the storage folder and with the
+database down; NTFS without ntfs-3g and the EFI partition. Each has a check that failed before its fix.
 
 Not checked on the box yet:
 
