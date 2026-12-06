@@ -3,7 +3,7 @@
 Custom experience for the Modulus M2 media server ("Chew Box"). See
 [`../docs/CHEW-BOX-ROADMAP.md`](../docs/CHEW-BOX-ROADMAP.md) for the plan and
 [`../docs/CHEW-BOX-HOME-RUNBOOK.md`](../docs/CHEW-BOX-HOME-RUNBOOK.md) for the
-at-home steps. Version 1.4.4.
+at-home steps. Version 1.4.5.
 
 ## Layout
 
@@ -69,7 +69,7 @@ node chew-box/test/ui/run.js                                   # needs Playwrigh
 
 CI runs the script tests, the driver tests and the UI tests.
 
-## What the helper does (`chewbox-ctl.sh` 1.4.4)
+## What the helper does (`chewbox-ctl.sh` 1.4.5)
 
 It lives in `/home/mythtv/chewbox/bin`, our own folder. (`~/bin` on the box
 is a link to the box's `/opt/System/bin`, which belongs to the box's
@@ -95,7 +95,7 @@ be switched back with the same command.
 | `boot` | Re-applies saved settings, re-links `/braun`, clears a stale lock, builds thumbnails. The launcher runs it at login. |
 | `watch` | The keep-alive loop (below). Started by the launcher and the installer; only one copy runs. |
 | `health` | `load=`, `dbwaiting=` (the box's `Mysql` wrapper calls waiting), `dbkilled=` (database connections stuck in "Killed"), `screen=` (mode and rate). Safe to run while the box is overloaded: each check gives up after a few seconds (`?`). Healthy: a load of a few, `dbwaiting` 0-2, `dbkilled=0`, `screen=1920x1080@60.00` at the menus. |
-| `audioshare on\|off\|status` | Sound for library films (1.4.4). The box's film player opens the HDMI sound device directly, as it did with PulseAudio; this box runs PipeWire, which keeps the device open, so the player fails ("audio not configured") and plays mute. `on` writes a block to `~/.asoundrc` that sends that device name through PipeWire, as the apps and MythTV's own player already go; other content of the file is kept (a copy goes to `~/chewbox/backup/` first). `off` removes the block. Passthrough is off in the box's database and the Just Add Power link takes 2-channel PCM only, so nothing is lost. |
+| `audioshare off\|status` | **Withdrawn in 1.4.5.** 1.4.4's `audioshare on` redefined the `hdmi` ALSA device in `~/.asoundrc` as the PipeWire plugin so the film player could share it. PipeWire opens its own HDMI sink by that same name and reads the same file, so it was sent back to itself and the sound server hung (`pactl` and every player with sound stalled). `on` now refuses; `off` removes the block; the installer removes it too. |
 | `glide up\|down\|left\|right\|stop` | Mouse Mode (driver 1.4.2): while an arrow is held, one `xdotool` glides the pointer a few pixels every 16 ms, slowly at first, up to about 1,400 px a second; `stop` (the arrow let go) ends it at once. It ends by itself after 6 s. |
 | `player-front` | Started by `play`, `open` and `startover` (below); not for callers. |
 
@@ -147,7 +147,7 @@ The keep-alive loop checks every 10 seconds:
   box update brought back a stock `mainmenu.sh`, the hook is added again; the
   same for the app highlight (`apply-appnav.sh`, the box's `modbrowser`).
 
-## What the UI does (1.4.4)
+## What the UI does (1.4.5)
 
 - **Home**: apps (arrange with the D-pad), Continue Watching with progress
   bars, in-progress titles first; OK resumes where you left off.

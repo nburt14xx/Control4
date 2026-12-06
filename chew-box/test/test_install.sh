@@ -60,10 +60,10 @@ check "old autostart entry out (kept)" "$(ls "$H/.config/autostart" | tr '\n' ' 
 check "profile copied from /tmp" "$(cat "$H/.config/braun-kiosk/Default/Preferences" 2>/dev/null)" prefs
 check "stock Home warned" "$(echo "$out" | grep -c 'apply-braun-hook.sh')" 1
 check "app highlight offered" "$(echo "$out" | grep -c 'apply-appnav.sh')" 1
-check "film sound offered" "$(echo "$out" | grep -c 'audioshare on')" 1
+check "film sound fix not offered (withdrawn)" "$(echo "$out" | grep -c 'audioshare on')" 0
 check "installer never writes .asoundrc" "$([ -e "$H/.asoundrc" ] && echo there || echo none)" none
 check "installer never edits the box's modbrowser" "$(grep -c CHEWBOX-APPNAV "$T/modbrowser")" 0
-check "version shown" "$(echo "$out" | grep -c '^Installed (version 1\.4\.4)')" 1
+check "version shown" "$(echo "$out" | grep -c '^Installed (version 1\.4\.5)')" 1
 check "restart the box's way" "$(echo "$out" | grep -c 'boot r')" 1
 check "no box file edited" "$(cat "$T/mainmenu.sh")" "chrome -k"
 sleep 0.3

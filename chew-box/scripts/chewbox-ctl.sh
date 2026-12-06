@@ -43,7 +43,7 @@
 # Every set command prints the full status afterwards, so callers need one request.
 
 export PATH=/opt/System/bin:$PATH:/usr/local/bin:/usr/bin:/bin
-VERSION=1.4.4
+VERSION=1.4.5
 STATE=${CHEWBOX_STATE:-/home/mythtv/.chewbox}
 SYSCPU=${CHEWBOX_SYSCPU:-/sys/devices/system/cpu}
 THUMBS=${CHEWBOX_THUMBS:-/home/mythtv/braun/thumbs}
@@ -626,6 +626,10 @@ audioshare() {
   local tmp rest
   case "$1" in
     on)
+      # Withdrawn (6 Dec 2026): PipeWire itself opens its HDMI sink by the name "hdmi:...",
+      # reads this same ~/.asoundrc and is sent back to itself; the sound server then hangs
+      # (pactl and every player with sound stall). Only "off" remains, to remove the block.
+      echo "audioshare=withdrawn"; return 1
       if [ -e "$ASOUNDRC" ] && [ "$(audioshare_state)" = no ]; then
         mkdir -p "$BACKUP" 2>/dev/null
         cp -p "$ASOUNDRC" "$BACKUP/asoundrc.$(date +%Y%m%d-%H%M%S)" 2>/dev/null || { echo "audioshare=failed"; return 1; }

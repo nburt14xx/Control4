@@ -6,7 +6,7 @@
 'use strict';
 
 /* ---------- CONFIG ---------- */
-const UI_VERSION = '1.4.4';
+const UI_VERSION = '1.4.5';
 const ROOM = 'LIVING ROOM';
 const RECENT_COUNT = 10;        // cards in Continue Watching
 const API_BASE = '';            // '' = same origin. Remote dev: 'http://192.168.1.72:6555'

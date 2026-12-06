@@ -508,6 +508,11 @@ What 1.4.0 does about all this (ours):
   2 channels, 48 kHz only (so the whole chain is stereo PCM, whatever the box is told). Fix: `chewbox-ctl.sh
   audioshare on` (helper 1.4.4) redefines the `hdmi` ALSA device in `~/.asoundrc` as the PipeWire plugin, which
   the box has (`libasound_module_pcm_pipewire.so`, `/etc/alsa/conf.d/99-pipewire-default.conf`).
+  **Withdrawn the same night:** PipeWire opens its HDMI sink by the name `hdmi:...` too and reads the same
+  `~/.asoundrc`, so it looped into itself and hung (`pactl get-default-sink` never answered, mpv and the film player
+  stalled at start). Never redefine `hdmi` for this user. Also tried: the wizard's "PCM (Forced)" (`audio-setup.sh
+  pcmf`, `passthru="n"`): the film player still opened `hdmi:CARD=PCH,DEV=0` directly. mpv with `--ao=null` played
+  the same file smoothly at 1080p60 with VAAPI. Direction: Chew Box's own player on mpv (roadmap).
 - **Rate rule (6 Dec 2026):** `movie-play` picks the rate by folder: `Stream Recordings`, `Trailers`, `Series` get
   1080p60, DVDs 59.94, everything else the default 23.97; only the 4K path (`use4k=y`) uses the measured
   `vidfps`. A stream recording added to the movie library is a link in `Top/Movies` to the file in `Stream

@@ -545,25 +545,15 @@ out=$(bash "$CTL" health);  check "health without X" "$(kv "$out" screen)" "?"
 bash "$CTL" upscale sideways >/dev/null 2>&1; check "bad arg exit" "$?" 2
 bash "$CTL" "status; reboot" >/dev/null 2>&1; check "injection exit" "$?" 2
 
-# ---- audioshare: the film player's HDMI device through PipeWire (~/.asoundrc)
+# ---- audioshare: withdrawn (it hung PipeWire); "on" refuses, "off" removes an old block
 mkdir -p "$T/home"
-out=$(bash "$CTL" status);                 check "audioshare: no file" "$(kv "$out" audioshare)" no
-out=$(bash "$CTL" audioshare on);          check "audioshare on" "$out" "audioshare=yes"
-check "audioshare: our block" "$(grep -c 'CHEWBOX-AUDIOSHARE begin\|^pcm.!hdmi {\|type pipewire\|CHEWBOX-AUDIOSHARE end' "$T/home/.asoundrc")" 4
-check "audioshare: both device names accepted" "$(grep -c '@args \[ CARD DEV AES0 AES1 AES2 AES3 \]' "$T/home/.asoundrc")" 1
-check "audioshare: no backup of nothing" "$(ls "$T"/backup/asoundrc.* 2>/dev/null | wc -l)" 0
-out=$(bash "$CTL" audioshare on);          check "audioshare on twice: one block" "$out:$(grep -c 'CHEWBOX-AUDIOSHARE begin' "$T/home/.asoundrc")" "audioshare=yes:1"
-out=$(bash "$CTL" status);                 check "audioshare: status yes" "$(kv "$out" audioshare)" yes
-out=$(bash "$CTL" audioshare off);         check "audioshare off" "$out" "audioshare=no"
-check "audioshare off: file gone" "$([ -e "$T/home/.asoundrc" ] && echo there || echo gone)" gone
-printf 'pcm.mine { type null }\n' >"$T/home/.asoundrc"
-out=$(bash "$CTL" status);                 check "audioshare: someone else's file" "$(kv "$out" audioshare)" no
-out=$(bash "$CTL" audioshare on);          check "audioshare on over it" "$out" "audioshare=yes"
-check "audioshare: their content kept, ours after it" "$(sed -n 1p "$T/home/.asoundrc"):$(grep -c 'type pipewire' "$T/home/.asoundrc")" "pcm.mine { type null }:1"
-check "audioshare: their file backed up first" "$(cat "$T"/backup/asoundrc.* 2>/dev/null)" "pcm.mine { type null }"
-out=$(bash "$CTL" audioshare off);         check "audioshare off: theirs stays" "$out:$(cat "$T/home/.asoundrc")" "audioshare=no:pcm.mine { type null }"
-out=$(bash "$CTL" audioshare sideways); rc=$?; check "audioshare: bad argument" "$rc:$out" "2:audioshare=bad-argument"
-rm -f "$T/home/.asoundrc"
+out=$(bash "$CTL" audioshare on); rc=$?;   check "audioshare on: refused" "$rc:$out" "1:audioshare=withdrawn"
+check "audioshare on: nothing written" "$([ -e "$T/home/.asoundrc" ] && echo there || echo none)" none
+printf 'pcm.mine { type null }\n# CHEWBOX-AUDIOSHARE begin (old)\npcm.!hdmi { type pipewire }\n# CHEWBOX-AUDIOSHARE end\n' >"$T/home/.asoundrc"
+out=$(bash "$CTL" status);                 check "audioshare: old block seen" "$(kv "$out" audioshare)" yes
+out=$(bash "$CTL" audioshare off);         check "audioshare off: block removed, theirs stays" "$out:$(cat "$T/home/.asoundrc")" "audioshare=no:pcm.mine { type null }"
+printf '# CHEWBOX-AUDIOSHARE begin (old)\npcm.!hdmi { type pipewire }\n# CHEWBOX-AUDIOSHARE end\n' >"$T/home/.asoundrc"
+out=$(bash "$CTL" audioshare off);         check "audioshare off: only ours, file gone" "$out:$([ -e "$T/home/.asoundrc" ] && echo there || echo gone)" "audioshare=no:gone"
 
 echo "chewbox-ctl: $pass passed, $fail failed"
 [ "$fail" = 0 ]

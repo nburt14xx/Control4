@@ -112,10 +112,9 @@ if "$BIN/chewbox-ctl.sh" status | grep -q '^appnav=no'; then
   echo "Optional: arrow keys that highlight links and buttons inside the apps:"
   echo "          bash $BIN/apply-appnav.sh"
 fi
-if "$BIN/chewbox-ctl.sh" status | grep -q '^audioshare=no'; then
-  echo "Optional: sound for library films (the film player fails to open the HDMI device that"
-  echo "          PipeWire holds; this routes it through PipeWire):"
-  echo "          bash $BIN/chewbox-ctl.sh audioshare on"
+if "$BIN/chewbox-ctl.sh" status | grep -q '^audioshare=yes'; then
+  "$BIN/chewbox-ctl.sh" audioshare off >/dev/null
+  echo "Removed the audioshare block from ~/.asoundrc (it hangs the sound server). Restart the box."
 fi
 echo "Installed (version $("$BIN/chewbox-ctl.sh" status | sed -n 's/^version=//p'))."
 echo "Restart the box once when convenient so the home screen starts from its new place."
