@@ -193,6 +193,12 @@ check "front over a playing video: nothing raised" "$(cat "$T/wm.log")" ""
 CHEWBOX_PF_TRIES=4 CHEWBOX_PF_SECS=0.05 CHEWBOX_PF_MAX=2 bash "$CTL" player-front
 check "player under the home screen: given the keyboard, at most PF_MAX times" "$(cat "$T/wm.log")" "-i -a $MAV
 -i -a $MAV"
+check "front log: what it saw" "$(grep -c "player-front: player $MAV; keyboard: 12582915 \"Modulus\"" "$T/state/front.log")" 1
+check "front log: what it did" "$(grep -c "player-front: gave $MAV the keyboard (try [12], wmctrl rc 0)" "$T/state/front.log")" 2
+check "front log: front asked over a video" "$(grep -c 'front: asked, a video plays: left it' "$T/state/front.log")" 1
+for i in $(seq 1 450); do echo "old $i"; done >>"$T/state/front.log"
+bash "$CTL" front >/dev/null
+check "front log: kept short" "$(wc -l <"$T/state/front.log")" 300
 : >"$T/wm.log"; echo "MythTV Frontend" >"$T/active"
 CHEWBOX_PF_TRIES=1 CHEWBOX_PF_SECS=0.01 bash "$CTL" player-front
 check "player under MythTV's menu: given the keyboard" "$(cat "$T/wm.log")" "-i -a $MAV"

@@ -9,7 +9,9 @@ const items = [];
 let id = 100;
 for (let e = 1; e <= 8; e++) items.push({ intid: String(id), title: 'The Bear', subtitle: e === 3 ? 'Brigade' : 'Episode ' + e, season: 1, episode: e, year: '2023', coverfile: 'bear.jpg', fanart: '', length: 30, resume: e === 3 ? 600 : 0, category: 9, contenttype: 'TELEVISION', hash: 'h' + id++ });
 ['How High', 'Love Hard', 'Oppenheimer', 'Dune Part Two'].forEach(t => items.push({ intid: String(id), title: t, subtitle: '', season: 0, episode: 0, year: '2024', coverfile: '', fanart: '', length: 100, resume: t === 'Oppenheimer' ? 3725 : 0, category: 1, contenttype: 'MOVIE', hash: 'h' + id++ }));
-const status = () => `version=1.4.2\nupscale=${state.upscale}\nperf=${state.perf}\nthumbs=${state.thumbs}\nhomehook=yes\nrecording=${state.recording}\n`;
+// a show with nothing in progress, its episodes listed out of order
+[[2, 1], [1, 2], [1, 1]].forEach(([se, ep]) => items.push({ intid: String(id), title: 'Twin Peaks', subtitle: 'Part ' + se + '.' + ep, season: se, episode: ep, year: '1990', coverfile: '', fanart: '', length: 47, resume: 0, category: 9, contenttype: 'TELEVISION', hash: 'h' + id++ }));
+const status = () => `version=1.4.3\nupscale=${state.upscale}\nperf=${state.perf}\nthumbs=${state.thumbs}\nhomehook=yes\nrecording=${state.recording}\n`;
 const CTL = '/home/mythtv/chewbox/bin/chewbox-ctl.sh';
 const ctlArg = (cmd, verb) => (cmd.match(new RegExp('^' + CTL.replace(/[./]/g, '\\$&') + ' ' + verb + ' (\\d+)$')) || [])[1];
 const str = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, String(v)]));   // the box sends every field as text

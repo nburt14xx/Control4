@@ -328,7 +328,10 @@ Play a movie 2 minutes, stop, go Home. Wait a minute.
   `mythavtest`. **Pass:** the picture comes up and the home screen goes
   away within a few seconds, and the remote's Pause works on the video.
   **Fail, send:** while it is stuck, `export DISPLAY=:0; wmctrl -lp; xdotool
-  getactivewindow getwindowname; tail -n 25 /.t/movie-play.log`.
+  getactivewindow getwindowname; tail -n 25 /.t/movie-play.log; tail -n 40
+  ~/.chewbox/front.log; tail -n 30 /.t/mythavtest.log` (bundle 1.4.3 writes
+  front.log). For "audio not configured" add `/opt/System/bin/audio-setup.sh ad;
+  /opt/System/bin/Mysql -N "select data from settings where value='AudioOutputDevice'"`.
 
 ## Stage 6. Playlists, Search, Movies
 

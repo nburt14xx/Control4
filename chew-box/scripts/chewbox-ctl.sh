@@ -41,7 +41,7 @@
 # Every set command prints the full status afterwards, so callers need one request.
 
 export PATH=/opt/System/bin:$PATH:/usr/local/bin:/usr/bin:/bin
-VERSION=1.4.2
+VERSION=1.4.3
 STATE=${CHEWBOX_STATE:-/home/mythtv/.chewbox}
 SYSCPU=${CHEWBOX_SYSCPU:-/sys/devices/system/cpu}
 THUMBS=${CHEWBOX_THUMBS:-/home/mythtv/braun/thumbs}
@@ -294,7 +294,8 @@ open_item() {
 # screen would hide it and take the remote's keys ("front=player").
 front() {
   export DISPLAY=${DISPLAY:-:0}
-  [ -n "$(player_wid)" ] && { echo "front=player"; return 0; }
+  [ -n "$(player_wid)" ] && { flog "front: asked, a video plays: left it"; echo "front=player"; return 0; }
+  flog "front: asked, home screen brought in front"
   wmctrl -F -a "Modulus" >/dev/null 2>&1 && echo "front=ok" || echo "front=failed"
 }
 
@@ -340,33 +341,50 @@ player_front_start() {
   touch "$STATE/playerfront.again" 2>/dev/null
   (setsid nohup bash "$(readlink -f "$0")" player-front 8>&- 9>&- >/dev/null 2>&1 &)
 }
+# What the window fixes saw and did, for when a video still plays behind the
+# home screen: $STATE/front.log, a line per change, the last 300 kept.
+FRONT_LOG="$STATE/front.log"
+flog() {
+  printf '%s %s\n' "$(date +%H:%M:%S.%N | cut -c1-10)" "$*" >>"$FRONT_LOG" 2>/dev/null
+  if [ "$(wc -l <"$FRONT_LOG" 2>/dev/null || echo 0)" -gt 400 ]; then
+    tail -n 300 "$FRONT_LOG" >"$FRONT_LOG.tmp" 2>/dev/null && mv -f "$FRONT_LOG.tmp" "$FRONT_LOG"
+  fi
+}
 player_front_watch() {
   exec 9>"$STATE/playerfront.lock"
   flock -n 9 || exit 0
   export DISPLAY=${DISPLAY:-:0}
-  local i=0 acts=0 held=0 seen=0 w a an
+  local i=0 acts=0 held=0 seen=0 w a an last="" now rc
+  flog "player-front: watching (players: $(player_pids | tr '\n' ' '))"
   while [ "$i" -lt "$PF_TRIES" ]; do
     sleep "$PF_SECS"; i=$((i + 1))
     if [ -e "$STATE/playerfront.again" ]; then
       rm -f "$STATE/playerfront.again"; i=0 acts=0 held=0 seen=0
+      flog "player-front: another play, watching again"
     fi
     w=$(player_wid)
     if [[ ! "$w" =~ ^0x[0-9a-fA-F]+$ ]]; then
-      [ "$seen" = 1 ] && [ -z "$(player_pids)" ] && break    # the video ended
+      if [ "$seen" = 1 ] && [ -z "$(player_pids)" ]; then flog "player-front: the video ended"; break; fi
+      now="no player window (players: $(player_pids | tr '\n' ' '))"
+      [ "$now" != "$last" ] && flog "player-front: $now"; last=$now
       continue
     fi
     seen=1
     a=$(timeout 3 xdotool getactivewindow 2>/dev/null)
+    an=$(timeout 3 xdotool getactivewindow getwindowname 2>/dev/null)
+    now="player $w; keyboard: ${a:-?} \"$an\""
+    [ "$now" != "$last" ] && flog "player-front: $now"; last=$now
     if [ -n "$a" ] && [ "$((w))" = "$a" ]; then
-      held=$((held + 1)); [ "$held" -ge "$PF_HOLD" ] && break
+      held=$((held + 1)); [ "$held" -ge "$PF_HOLD" ] && { flog "player-front: the player has the keyboard, done"; break; }
       continue
     fi
     held=0
-    an=$(timeout 3 xdotool getactivewindow getwindowname 2>/dev/null)
     case "$an" in ""|Modulus|"MythTV Frontend"|Desktop) ;; *) continue ;; esac
     [ "$acts" -lt "$PF_MAX" ] || continue
-    timeout 3 wmctrl -i -a "$w" >/dev/null 2>&1; acts=$((acts + 1))
+    timeout 3 wmctrl -i -a "$w" >/dev/null 2>&1; rc=$?; acts=$((acts + 1))
+    flog "player-front: gave $w the keyboard (try $acts, wmctrl rc $rc)"
   done
+  [ "$i" -ge "$PF_TRIES" ] && flog "player-front: stopped looking"
   rm -f "$STATE/playerfront.again"
 }
 # The keep-alive loop's look (plays the helper didn't start: the driver's, the
@@ -380,6 +398,7 @@ player_cover_fix() {
   [ "$(timeout 3 xdotool getactivewindow getwindowname 2>/dev/null)" = Modulus ] || return 0
   PLAYER_LAST=$w
   timeout 3 wmctrl -i -a "$w" >/dev/null 2>&1
+  flog "watch: home screen over player $w, gave it the keyboard"
   return 0
 }
 # ------------------------------------------------------------ Mouse Mode glide
@@ -632,6 +651,7 @@ mfe_cover_fix() {
   # (asked again on the next round while the window is new)
   idle || return 0
   wmctrl -F -a "Modulus" >/dev/null 2>&1 && MFE_PENDING=0
+  flog "watch: new MythTV window $w at its menu, nothing playing: home screen brought in front"
   return 0
 }
 kiosk_up() { pgrep -f 'user-data-dir=.*braun-kiosk' >/dev/null 2>&1; }

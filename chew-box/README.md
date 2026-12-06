@@ -3,7 +3,7 @@
 Custom experience for the Modulus M2 media server ("Chew Box"). See
 [`../docs/CHEW-BOX-ROADMAP.md`](../docs/CHEW-BOX-ROADMAP.md) for the plan and
 [`../docs/CHEW-BOX-HOME-RUNBOOK.md`](../docs/CHEW-BOX-HOME-RUNBOOK.md) for the
-at-home steps. Version 1.4.2.
+at-home steps. Version 1.4.3.
 
 ## Layout
 
@@ -69,7 +69,7 @@ node chew-box/test/ui/run.js                                   # needs Playwrigh
 
 CI runs the script tests, the driver tests and the UI tests.
 
-## What the helper does (`chewbox-ctl.sh` 1.4.2)
+## What the helper does (`chewbox-ctl.sh` 1.4.3)
 
 It lives in `/home/mythtv/chewbox/bin`, our own folder. (`~/bin` on the box
 is a link to the box's `/opt/System/bin`, which belongs to the box's
@@ -88,6 +88,7 @@ be switched back with the same command.
 | `play <id>` | Plays one item alone (no auto-play of the next episode). Used by playlists. |
 | `open <id>` | Plays an item the box's usual way (a series episode rolls on to the next one). |
 | `front` | Brings the Chew Box home screen in front of the MythTV menu. While a library video plays in a window of its own (below) it answers `front=player` and raises nothing. |
+| (log) | `~/.chewbox/front.log` (1.4.3): a line each time a window fix looks or acts: which player window, which window had the keyboard, what was raised. The last 300 lines are kept. |
 | `mythtv` | Brings MythTV's own window to the front (for MythTV screens opened from Control4). |
 | `rec` | Stream recordings running now, read from the process list: `recording=<App>:<n>,...` plus one `rec=` line each (app, seconds running, length, file name). Also `altplay=1` while a library video plays in the box's other player, Mpv (see `stop`), `appopen=1` while an app window is open (the box's status line calls an open app "stopped" once MythTV's music player has played), and `front=` for the window that has the keyboard: `app`, `mythtv`, `home`, `player` or `other` (empty without an answer from X). While a recording runs the box keeps MythTV in front and the app behind it, so remote keys belong to MythTV. |
 | `stop` | Ends a library video playing in the box's Mpv player with the box's own `movie-play -k`, then brings the home screen back in front once the box has finished (as after any other video); does nothing otherwise (`stop=alt` / `stop=none`). The box's Stop request only ends MythTV and its main player; Mpv plays .mkv files that have no index yet: a stream recording while it is being written or before the box has indexed it after its timer, or one that was cut off. The driver sends this with every Stop. |
@@ -145,18 +146,16 @@ The keep-alive loop checks every 10 seconds:
   box update brought back a stock `mainmenu.sh`, the hook is added again; the
   same for the app highlight (`apply-appnav.sh`, the box's `modbrowser`).
 
-## What the UI does (1.4.2)
+## What the UI does (1.4.3)
 
 - **Home**: apps (arrange with the D-pad), Continue Watching with progress
   bars, in-progress titles first; OK resumes where you left off.
 - **Movies / Recordings**: poster wall with All / Movies / Shows / Playlists.
-  OK opens a sheet: Continue (from the saved time, or the next episode), Start
-  over, Episodes, Add to playlist. A title counts as a show only when its items
-  are episodes, so two films with the same name (a remake) stay two films.
-  Episodes opens the show's list on top of the sheet (1.4.2: before, the
-  list opened behind the sheet, with the highlight in the hidden list, so a
-  show with no episode in progress, such as Twin Peaks, could not be played
-  from its sheet); Back returns to the sheet.
+  OK plays at once (1.4.3): a film from where it was left, a show from its
+  episode in progress, or else from its first episode. (The card with
+  Continue / Start over / Episodes / Add to playlist is no longer shown; its
+  code stays for a later setting.) A title counts as a show only when its
+  items are episodes, so two films with the same name (a remake) stay two films.
 - **Playlists**: Recordings → Playlists chip. Presets (Christmas, Halloween…)
   or a typed name; reorder, remove, rename, delete; Play all with "Up next".
   Items are remembered by their file, so they still find the right file after

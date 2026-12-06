@@ -6,7 +6,7 @@
 'use strict';
 
 /* ---------- CONFIG ---------- */
-const UI_VERSION = '1.4.2';
+const UI_VERSION = '1.4.3';
 const ROOM = 'LIVING ROOM';
 const RECENT_COUNT = 10;        // cards in Continue Watching
 const API_BASE = '';            // '' = same origin. Remote dev: 'http://192.168.1.72:6555'
@@ -635,12 +635,21 @@ function openDetails(key) {
   btns.replaceChildren(...list);
   openOverlay('sheet');
 }
-// Continue Watching card: straight back in.
-function resumeEntry(key) {
+// OK on a poster or a Continue Watching card plays straight away (1.4.3; the
+// sheet with Episodes / Start over / Add to playlist is no longer shown): a
+// film from where it was left, a show from its episode in progress, or else
+// from its first episode.
+async function playEntry(key) {
   const e = ENTRY_BY_KEY.get(key); if (!e) return;
-  if (e.isSeries) { if (e.next) playItem(e.next.id); else openDetails(key); }
-  else playItem(e.id);
+  if (!e.isSeries) { playItem(e.id); return; }
+  if (e.next) { playItem(e.next.id); return; }
+  overlay('Starting playback…');
+  let eps = [];
+  try { eps = await episodesFor(e); } catch (_) {}
+  if (!eps.length) { hideOverlay(); toast('No episodes found for ' + e.title); return; }
+  playItem(eps[0].id);
 }
+function resumeEntry(key) { playEntry(key); }
 // The box's player closes the open app when it starts, and during a stream
 // recording that is the app being recorded: the helper refuses then
 // ("<verb>=recording"). Without the helper the box's own request is used.
@@ -1011,7 +1020,7 @@ async function doAction(el) {
     }
     case 'play': playItem(arg); break;
     case 'startover': startOver(arg); break;
-    case 'details': openDetails(arg); break;
+    case 'details': playEntry(arg); break;
     case 'resume': resumeEntry(arg); break;
     case 'episodes': openEpisodes(ENTRY_BY_KEY.get(arg)); break;
     case 'epclose': case 'close': closeOverlay(); break;

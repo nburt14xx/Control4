@@ -61,7 +61,7 @@ check "profile copied from /tmp" "$(cat "$H/.config/braun-kiosk/Default/Preferen
 check "stock Home warned" "$(echo "$out" | grep -c 'apply-braun-hook.sh')" 1
 check "app highlight offered" "$(echo "$out" | grep -c 'apply-appnav.sh')" 1
 check "installer never edits the box's modbrowser" "$(grep -c CHEWBOX-APPNAV "$T/modbrowser")" 0
-check "version shown" "$(echo "$out" | grep -c '^Installed (version 1\.4\.2)')" 1
+check "version shown" "$(echo "$out" | grep -c '^Installed (version 1\.4\.3)')" 1
 check "restart the box's way" "$(echo "$out" | grep -c 'boot r')" 1
 check "no box file edited" "$(cat "$T/mainmenu.sh")" "chrome -k"
 sleep 0.3

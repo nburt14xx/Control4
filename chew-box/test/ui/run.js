@@ -51,7 +51,7 @@ const CTL = '/home/mythtv/chewbox/bin/chewbox-ctl.sh';
 
   await page.goto(BASE + '/');
   await page.waitForSelector('#cw .card');
-  ok((await page.locator('#cw .card').count()) === 5, 'Continue Watching shows 5 titles');
+  ok((await page.locator('#cw .card').count()) === 6, 'Continue Watching shows 6 titles');
   const firstCW = await page.locator('#cw .card').first().textContent();
   ok(/Oppenheimer|The Bear/.test(firstCW) && (await page.locator('#cw .card').nth(0).locator('.prog').count()) === 1, 'in-progress titles first, with progress bar');
   ok(/S01E03/.test(await page.locator('#cw .card', { hasText: 'The Bear' }).textContent()), 'series card shows the episode to continue');
@@ -70,7 +70,26 @@ const CTL = '/home/mythtv/chewbox/bin/chewbox-ctl.sh';
   await gotoMenu('Recordings');
   await page.waitForSelector('#rwall .pcard');
   ok(/Recordings/.test(await page.locator('#rtitle').textContent()), 'Recordings title');
-  await page.locator('#rwall .poster', { hasText: '' }).filter({ has: page.locator('img[alt="Oppenheimer"], .ph:text("Oppenheimer")') }).first().click();
+  // OK on a poster plays at once (1.4.3: no sheet in between)
+  await navTo('#rwall .poster[data-arg="oppenheimer"]'); await key('Enter');
+  await page.waitForTimeout(300);
+  ok((await mock()).log.some(c => c === CTL + ' open 110'), 'OK on a film poster plays it (resumes)');
+  ok(await page.locator('#sheet').isHidden(), 'no sheet pops up');
+  await page.evaluate(() => hideOverlay());
+  await setMock({ clearlog: 1 });
+  await navTo('#rwall .poster[data-arg="the bear"]'); await key('Enter');
+  await page.waitForTimeout(300);
+  ok((await mock()).log.some(c => c === CTL + ' open 102'), 'OK on a show plays its episode in progress (S01E03)');
+  await page.evaluate(() => hideOverlay());
+  await setMock({ clearlog: 1 });
+  await navTo('#rwall .poster[data-arg="twin peaks"]'); await key('Enter');
+  await page.waitForTimeout(500);
+  ok((await mock()).log.some(c => c === CTL + ' open 114'), 'OK on a show with nothing in progress plays its first episode (S1E1)');
+  ok(await page.locator('#sheet').isHidden() && await page.locator('#epover').isHidden(), 'no sheet or episode list pops up');
+  await page.evaluate(() => hideOverlay());
+  await setMock({ clearlog: 1 });
+  // the sheet itself still works when opened from code (kept, unused)
+  await page.evaluate(() => openDetails('oppenheimer'));
   await page.waitForSelector('#sheet:not([hidden])');
   ok(/Continue from 1:02:05/.test(await page.locator('#shbtns').textContent()), 'movie sheet: Continue from saved time');
   ok(/Start over/.test(await page.locator('#shbtns').textContent()), 'movie sheet: Start over');
@@ -82,6 +101,7 @@ const CTL = '/home/mythtv/chewbox/bin/chewbox-ctl.sh';
   await page.evaluate(() => hideOverlay());
 
   // the filter field never traps the remote: OK (or Down) leaves it for the posters
+  await navTo('#rwall .poster[data-arg="oppenheimer"]');   // start from a middle poster, as before
   await navTo('[data-action="focussearch"]'); await key('Enter');
   ok(await page.evaluate(() => document.activeElement.id === 'rinput'), 'OK on the filter opens the field');
   await key('Enter');
@@ -89,7 +109,7 @@ const CTL = '/home/mythtv/chewbox/bin/chewbox-ctl.sh';
   await key('PageDown'); ok(await page.evaluate(() => !!document.querySelector('.foc')), 'Page Down keeps a focused item');
 
   // series sheet -> Continue S01E03 + Episodes
-  await page.locator('#rwall .poster[data-arg="the bear"]').click();
+  await page.evaluate(() => openDetails('the bear'));
   await page.waitForSelector('#sheet:not([hidden])');
   ok(/Continue S01E03/.test(await page.locator('#shbtns').textContent()), 'series sheet: Continue S01E03');
   await key('ArrowDown'); await key('Enter');                               // Episodes
@@ -115,7 +135,7 @@ const CTL = '/home/mythtv/chewbox/bin/chewbox-ctl.sh';
   ok(await page.locator('#pickover').isHidden(), 'picker closed');
   await key('Escape');                                                       // close sheet
   // add a movie too
-  await page.locator('#rwall .poster[data-arg="how high"]').click();
+  await page.evaluate(() => openDetails('how high')); await page.waitForSelector('#sheet:not([hidden])');
   await focusWhere(t => /Add to playlist/.test(t)); await key('Enter');
   await focusWhere(t => /^Christmas\s+\(8\)$/.test(t.trim())); await key('Enter');
   await page.waitForTimeout(200);
