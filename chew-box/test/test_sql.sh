@@ -109,6 +109,10 @@ check "save: an accented name kept as it is" "$(q "select hex(substring_index(su
 run "bm_save 11 100 24 /x/Elf.mkv"
 check "save: the box's earlier middle kept" "$(video h11 | awk -F'@@@' '{ print $1 "|" $2 "|" $3 "|" $4 "|" $5 }')" "2400|123|3|/myth/Elf.mkv|devhostname"
 check "save: an item with no hash: nothing written" "$(run "bm_save 60 100 24 /x/nh.mkv"; q "select count(*) from bookmarkdb where signature=''")" 0
+# the same place saved again within the minute (a save that went partly through, tried
+# again): one record, not two the same (the box's own restore reads every one)
+run "bm_save 11 200 24 /x/Elf.mkv; bm_save 11 200 24 /x/Elf.mkv"
+check "save: the same twice in a minute: one record" "$(q "select count(*) from bookmarkdb where signature='h11' and type='Video'")" 1
 
 # ---- a TV recording's own mark (recordedmarkup type 2), matched by the file's name
 D=/home/mythtv/storage/Series/DVR/1051_20261101200000.ts
@@ -121,6 +125,12 @@ check "recording: a file that is no recording: nothing" "$(run "bm_save 22 310 2
 0120 2 8991,$before"
 run "bm_save 22 600000 60 $D y"
 check "recording: a mark past MythTV's column: left as it was" "$(marks)" "0120 2 8991,$before"
+# the question at the play's start got no answer ("?"): the save asks by the file's name
+run "bm_save 22 400 29.97 $D '?'"
+check "recording not known: saved as its mark too" "$(marks)" "0120 2 11988,$before"
+run "bm_save 22 410 29.97 /x/none.ts '?'"
+check "recording not known, and none: nothing" "$(marks)" "0120 2 11988,$before"
+run "bm_save 22 300 29.97 $D y"
 
 # ---- the queue: a recording's own mark is where it starts (player_dvr)
 mkdir -p "$T/state/player"

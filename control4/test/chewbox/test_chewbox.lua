@@ -76,6 +76,18 @@ local function answer(expectReq, body, code)
   error("no pending post to answer (wanted " .. tostring(expectReq) .. ")")
 end
 
+-- Answer the oldest unanswered post of this request (others stay pending).
+local function answerThe(req, body, code)
+  for _, p in ipairs(fake.posts) do
+    if not p.answered and p.req == req then
+      p.answered = true
+      p.cb(p.ticket, body or "", code or 200, {}, nil)
+      return p
+    end
+  end
+  error("no pending " .. req)
+end
+
 local function unanswered()
   local out = {}
   for _, p in ipairs(fake.posts) do if not p.answered then out[#out + 1] = p.req end end
@@ -577,7 +589,7 @@ end)
 test("programming commands", function()
   ExecuteCommand("Play Library Item", { ["Item ID"] = " 1280 " })
   answer("state.playback", "Playback is stopped")
-  answer("/home/mythtv/chewbox/bin/chewbox-ctl.sh status", "")   -- the helper is asked first: none here
+  answer("/home/mythtv/chewbox/bin/chewbox-ctl.sh rec", "")      -- the helper is asked first: none here
   answer("play.movies:1280")
   ExecuteCommand("Go Home", {}); answer("key.home")
   ExecuteCommand("Stop Playback", {})
@@ -706,7 +718,7 @@ end)
 test("a library item while an app is open plays at once (the box's player closes the app)", function()
   ExecuteCommand("Play Library Item", { ["Item ID"] = "12" })
   answer("state.playback", "Video Playback is active (App open: Netflix:0)")
-  answer(CTL .. "status", "")
+  answer(CTL .. "rec", "")
   answer("play.movies:12")
 end)
 
@@ -1292,7 +1304,7 @@ test("without the helper the status line's 'App Recording' refuses nothing", fun
   ExecuteCommand("Run Action", { Action = "Web Browser" }); answer("jump.browseweb")
   ExecuteCommand("Stop Playback", {}); answer("state.playback", line); answer("play.stop")
   ExecuteCommand("Play Library Item", { ["Item ID"] = "12" }); answer("state.playback", line)
-  answer(CTL .. "status", ""); answer("play.movies:12")
+  answer(CTL .. "rec", ""); answer("play.movies:12")
   CB.ApplyStatus(CB.ParsePlayback(line))
   ReceivedFromProxy(5002, "PLAY", {}); answer("key.play")
 end)
@@ -1398,13 +1410,33 @@ test("a player still getting ready keeps the Playing: keys, but is not yet 'play
   eq(CB.S.playback, "stopped"); eq(CB.InPlaybackMode(), true)
 end)
 
-test("the helper not answering leaves the line as it is", function()
+test("the helper missing one answer keeps its last; two in a row, nothing of it is kept", function()
   roomOn()
-  CB.PollOnce(); answer("state.playback", "Playback is stopped")
-  answer(CTL .. "rec", "recording=\naltplay=1\ncbplay=playing\n")
-  CB.PollOnce(); answer("state.playback", "Playback is stopped")
-  answer(CTL .. "rec", "", 500)
+  Properties["Playing: Channel Up key"] = "Skip Ahead"; Properties["Menus: Channel Up key"] = "Page Up"
+  CB.PollOnce(); answerThe("state.playback", "Playback is stopped")
+  answerThe(CTL .. "rec", "recording=\naltplay=1\ncbplay=playing\n")
+  fake.events = {}
+  CB.PollOnce(); answerThe("state.playback", "Playback is stopped")
+  answerThe(CTL .. "rec", "", 500)
+  eq(CB.S.playback, "playing", "one miss"); eq(#fake.events, 0, "no Stopped, then Started")
+  eq(CB.BindingFor("Channel Up"), "Skip Ahead", "still the Playing: keys")
+  CB.PollOnce(); answerThe("state.playback", "Playback is stopped")
+  answerThe(CTL .. "rec", "", 500)
   eq(CB.S.playback, "stopped"); eq(CB.S.cbPlay, ""); eq(CB.S.altPlay, false)
+  eq(fake.events[#fake.events], "Playback Stopped")
+  -- an answer in between starts the count again; a timeout is a miss too
+  CB.PollOnce(); answerThe("state.playback", "Playback is stopped")
+  answerThe(CTL .. "rec", "recording=\naltplay=1\ncbplay=playing\n")
+  CB.PollOnce(); answerThe("state.playback", "Playback is stopped")
+  answerThe(CTL .. "rec", "", 500)
+  CB.PollOnce(); answerThe("state.playback", "Playback is stopped")
+  answerThe(CTL .. "rec", "recording=\naltplay=1\ncbplay=playing\n")
+  CB.PollOnce(); answerThe("state.playback", "Playback is stopped")
+  answerThe(CTL .. "rec", "", 500)
+  eq(CB.S.playback, "playing", "misses not in a row")
+  CB.PollOnce(); answerThe("state.playback", "Playback is stopped")
+  advance(6000)
+  eq(CB.S.playback, "stopped", "the timeout was the second miss")
 end)
 
 test("MythTV playing is not asked about every poll", function()
@@ -1414,15 +1446,52 @@ test("MythTV playing is not asked about every poll", function()
   eq(CB.S.engine, "MFE")
 end)
 
-test("Play while the Chew Box player plays sends no toggle, Pause does", function()
+test("Play and Pause set the Chew Box player outright, whatever OK did meanwhile", function()
   roomOn()
+  Properties["Status Polling"] = "Off"; OnPropertyChanged("Status Polling")
   CB.PollOnce(); answer("state.playback", "Playback is stopped")
   answer(CTL .. "rec", "recording=\naltplay=1\ncbplay=playing\n")
-  ReceivedFromProxy(5002, "PLAY", {})
-  eq(#unanswered(), 0, "already playing")
+  ReceivedFromProxy(5002, "PAUSE", {}); answer(CTL .. "player pause", "pause=chewbox\n")
+  advance(600); answer("state.playback", "Playback is stopped")
+  answer(CTL .. "rec", "recording=\naltplay=1\ncbplay=paused\n")
+  eq(fake.vars.PLAYBACK_STATE, "paused", "asked again soon after")
+  -- OK resumes it (a toggle in the player): the box is asked again soon after
+  ReceivedFromProxy(5002, "OK", {}); answer("key.enter")
+  advance(800); answer("state.playback", "Playback is stopped")
+  answer(CTL .. "rec", "recording=\naltplay=1\ncbplay=playing\n")
+  eq(fake.vars.PLAYBACK_STATE, "playing")
+  -- OK pauses it, and Play at once, before any answer: still sent, as "play"
+  ReceivedFromProxy(5002, "OK", {}); answer("key.enter")
+  ReceivedFromProxy(5002, "PLAY", {}); answer(CTL .. "player play", "play=chewbox\n")
+  ReceivedFromProxy(5002, "PLAY", {}); answer(CTL .. "player play", "play=chewbox\n")
+  assert(not has(sent(), "key.play") and not has(sent(), "key.pause"), "never the box's toggle")
+  eq(CB.S.expect, nil)
+end)
+
+test("Play/Pause pressed while a poll waits for the helper is judged on what that poll applies", function()
+  withHelper()
+  CB.ApplyRec("recording=Netflix:0\n")          -- a stream recording runs: every poll asks the helper
+  CB.PollOnce(); answer("state.playback", "Video Playback is active (MFE)")
+  answer(CTL .. "rec", "recording=Netflix:0\nfront=mythtv\n")
+  eq(CB.S.playback, "playing")
   ReceivedFromProxy(5002, "PAUSE", {}); answer("key.pause")
-  ReceivedFromProxy(5002, "PAUSE", {})
-  eq(#unanswered(), 0, "already paused (as asked)")
+  advance(600); answer("state.playback", "Video Playback is paused (MFE)")
+  -- the helper's answer still to come: Play now is a change from the Pause asked for
+  ReceivedFromProxy(5002, "PLAY", {})
+  assert(has(unanswered(), "key.play"), table.concat(unanswered(), ","))
+end)
+
+test("one poll at a time, up to the helper's answer: an older state never lands after a newer", function()
+  roomOn()
+  CB.PollOnce(); answer("state.playback", "Playback is stopped")       -- asks the helper
+  CB.PollOnce()                                                         -- (a timer, a key's poll)
+  ExecuteCommand("Stop Playback", {})                                   -- (a command: it waits)
+  eq(table.concat(unanswered(), ","), CTL .. "rec", "no second status line meanwhile")
+  answer(CTL .. "rec", "recording=\naltplay=0\ncbplay=\n")
+  answer(CTL .. "player stop", "stop=none\n"); answer("play.stop")
+  CB.PollOnce(); answer("state.playback", "Video Playback is active (MFE)")
+  eq(table.concat(fake.events, ","), "Playback Started", "and no Stopped after it")
+  eq(#unanswered(), 0, "no ctl:front over MythTV")
 end)
 
 test("apps, the web browser and MythTV's screens end the Chew Box player first", function()
@@ -1446,9 +1515,10 @@ test("apps, the web browser and MythTV's screens end the Chew Box player first",
   answer(CTL .. "player stop", "stop=none\n"); answer("play.stop")
 end)
 
-test("ctl:player stop is on the whitelist, exactly", function()
-  assert(CB.Allowed("ctl:player stop"))
-  for _, r in ipairs({ "ctl:player stop; reboot", "ctl:player stopp", "ctl:player", "ctl:player on" }) do
+test("ctl:player stop, play and pause are on the whitelist, exactly", function()
+  assert(CB.Allowed("ctl:player stop")); assert(CB.Allowed("ctl:player play")); assert(CB.Allowed("ctl:player pause"))
+  for _, r in ipairs({ "ctl:player stop; reboot", "ctl:player stopp", "ctl:player", "ctl:player on",
+                       "ctl:player play ", "ctl:player pause;", "ctl:player playpause" }) do
     assert(not CB.Allowed(r), "should refuse: " .. r)
   end
 end)
@@ -1456,7 +1526,7 @@ end)
 test("a library item asked for before the helper has answered still goes through it", function()
   ExecuteCommand("Play Library Item", { ["Item ID"] = "12" })
   answer("state.playback", "Playback is stopped")
-  answer(CTL .. "status", "version=1.5.0\nupscale=off\nrecording=\n")
+  answer(CTL .. "rec", "recording=\naltplay=0\ncbplay=\n")    -- asked with "rec": no database
   answer(CTL .. "open 12", "open=12\n")
   assert(not has(sent(), "play.movies:12"))
   eq(CB.S.altPlay, true, "a video plays from now on: the Playing: keys")
@@ -1464,9 +1534,16 @@ test("a library item asked for before the helper has answered still goes through
   reset()
   ExecuteCommand("Play Library Item", { ["Item ID"] = "12" })
   answer("state.playback", "Playback is stopped")
-  answer(CTL .. "status", "version=1.5.0\nupscale=off\nrecording=Netflix:0\n")
+  answer(CTL .. "rec", "recording=Netflix:0\n")
   eq(#unanswered(), 0, "nothing played")
   eq(fake.events[#fake.events], "Refused While Recording")
+  -- ... and with no answer at all, nothing is handed to the box's player
+  reset()
+  ExecuteCommand("Play Library Item", { ["Item ID"] = "12" })
+  answer("state.playback", "Playback is stopped")
+  local n = #fake.posts
+  advance(6000)                                   -- the helper's question times out
+  eq(#fake.posts, n, "nothing sent: " .. table.concat(sent(), ","))
 end)
 
 test("a refused open (recording) is no play", function()

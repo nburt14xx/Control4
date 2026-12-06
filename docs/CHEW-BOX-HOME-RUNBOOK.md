@@ -405,9 +405,13 @@ in stage 8 (Update Driver), so Control4's plays go the same way.
    Stop (programming on Playback Started/Paused/Stopped fires the same way);
    Channel Up/Down and Guide do what their "Playing:" properties say, not the
    "Menus:" ones; Play on the touchscreen while it plays does not pause it.
+   Pause it with OK on the remote, then press Play on the touchscreen at once:
+   **Pass:** it plays again (and Pause twice leaves it paused).
 9. While a film plays, open Netflix from Control4 (Launch App). **Pass:** the
    film stops first (Continue Watching has its place), Netflix opens, and no
-   film sound plays behind it. The same for MythTV Recordings from Control4.
+   film sound plays behind it. The same for MythTV Recordings from Control4:
+   **Pass:** MythTV's Recordings list stays in front, the home screen does
+   not come back over it a few seconds later.
 - If a video can't be played (a damaged file, say), a message "Could not play
   this video" shows for a few seconds and the home screen comes back;
   `player.log` says why.

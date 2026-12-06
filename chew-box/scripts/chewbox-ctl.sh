@@ -38,7 +38,11 @@
 #   chewbox-ctl.sh player on|off|toggle|status   the Chew Box player for library plays (on, the default),
 #                                          or the box's player (off): cbplayer=on|off|n/a (n/a: no mpv)
 #   chewbox-ctl.sh player stop             end the Chew Box player only (stop=chewbox|none); the driver
-#                                          sends it before opening an app or a MythTV screen
+#                                          sends it before opening an app or a MythTV screen, so the
+#                                          home screen is not brought back over that
+#   chewbox-ctl.sh player play|pause       set the Chew Box player playing or paused, whatever it was
+#                                          (play=chewbox|none, pause=chewbox|none): Control4's Play and
+#                                          Pause (the box's own key is one toggle)
 #   chewbox-ctl.sh player check            what the box has for it (mpv, sound, screen) and its last log lines
 #   chewbox-ctl.sh boot                    re-apply saved settings, then build thumbnails
 #   chewbox-ctl.sh watch                   keep-alive loop started by braun-launch.sh (see watch_loop)
@@ -627,7 +631,9 @@ stop_alt() {
 # that died with the box is saved at the next start or boot (player_recover).
 #   $PDIR/want   the run that should be playing: a new play replaces the token, Stop
 #                writes "stop"; a run that finds another token stops (a hand-over:
-#                the screen and the home screen are left to the new one)
+#                the screen and the home screen are left to the new one). "handoff"
+#                ("player stop": Control4 opens an app or a MythTV screen next): the
+#                run puts the screen's rate back, and leaves the front to that.
 #   $PDIR/list   idx, id, start (s), fps, y if a TV recording, file: what mpv was given
 #   $PDIR/pos    idx, position (s), length (s), why it ended: what mpv played
 # What it did: $STATE/player.log; mpv's own messages: $PDIR/mpv.log.
@@ -678,30 +684,33 @@ cbplay_state() {
   elif cbplay_pid >/dev/null; then echo busy
   fi
 }
-# One command to our mpv through its control socket (JSON, mpv's IPC); 0 = it answered.
+# Commands to our mpv through its control socket (JSON, mpv's IPC), in order, each
+# answered before the next; 0 = it answered.
 mpv_send() {
   [ -S "$PSOCK" ] || return 1
-  timeout -k 1 3 python3 - "$PSOCK" "$1" >/dev/null 2>&1 <<'PY'
+  timeout -k 1 3 python3 - "$PSOCK" "$@" >/dev/null 2>&1 <<'PY'
 import socket, sys
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 s.settimeout(2)
 s.connect(sys.argv[1])
-s.sendall(sys.argv[2].encode() + b"\n")
-s.recv(4096)
+for c in sys.argv[2:]:
+    s.sendall(c.encode() + b"\n")
+    s.recv(4096)
 PY
 }
 # Stop: our mpv ends (its watcher keeps the position, the run saves it); a run still
-# getting ready sees "stop" and starts nothing.
+# getting ready sees "stop" and starts nothing. "handoff": see $PDIR/want.
 player_stop() {
-  echo stop >"$PDIR/want" 2>/dev/null
+  echo "${1:-stop}" >"$PDIR/want" 2>/dev/null
   mpv_send '{"command":["quit"]}' || player_kill TERM
   return 0
 }
 # A short message on the TV, the box's own way (modmsg, as its player does for a file it
-# can't play), when a play gives up: else the home screen just comes back.
+# can't play), when a play gives up: else the home screen just comes back. Told once the
+# screen is back at the box's rate: the TV is dark for a few seconds while it changes.
 player_tell() {
   command -v modmsg >/dev/null 2>&1 || return 0
-  ( DISPLAY=${DISPLAY:-:0} timeout -k 2 30 modmsg -subsys "Chew Box player" -head "$1" -to 5 \
+  ( DISPLAY=${DISPLAY:-:0} timeout -k 2 30 modmsg -subsys "Chew Box player" -head "$1" -to 8 \
       </dev/null >/dev/null 2>&1 & ) 2>/dev/null
   return 0
 }
@@ -780,6 +789,9 @@ hexof() { printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n'; }
 # A show that is a MythTV TV recording ($5 = y: its file is the recording's) gets the
 # recording's own mark as well (recordedmarkup type 2, as movie-play's syncDVRbookmark
 # vid2dvr writes it), so MythTV's recordings screen and the box's player continue there.
+# "?" (the question at the start got no answer): the same, should the file be one.
+# A row equal to the new one (the same mark, minute and rate: a save that went partly
+# through, tried again) is not added twice.
 # Text from the database or the disk reaches SQL only as hex. Not 0: not saved.
 bm_save() {
   local id=$1 pos=$2 fps=$3 path=$4 dvr=${5:-} mark prev mid dt p8 hb rc
@@ -796,10 +808,10 @@ bm_save() {
     p8="ifnull(filename,'')"
   fi
   dt=$(date '+%H:%M %b %d %Y' | tr -dc '0-9A-Za-z: ')
-  db "insert into bookmarkdb select 'Video', hash, concat('$mark@@@', $mid, '@@@devhostname@@@$dt@@@$fps@@@', $p8, '@@@'), 'devhostname' from videometadata where intid=$id and ifnull(hash,'')<>''; delete from bookmarkdb where type='Video' and hostname='devhostname' and signature=(select hash from videometadata where intid=$id) and data not like '$mark@@@%@@@devhostname@@@$dt@@@$fps@@@%'" >/dev/null 2>&1
+  db "insert into bookmarkdb select 'Video', hash, concat('$mark@@@', $mid, '@@@devhostname@@@$dt@@@$fps@@@', $p8, '@@@'), 'devhostname' from videometadata where intid=$id and ifnull(hash,'')<>'' and not exists (select 1 from bookmarkdb x where x.type='Video' and x.hostname='devhostname' and x.signature=videometadata.hash and x.data like '$mark@@@%@@@devhostname@@@$dt@@@$fps@@@%'); delete from bookmarkdb where type='Video' and hostname='devhostname' and signature=(select hash from videometadata where intid=$id) and data not like '$mark@@@%@@@devhostname@@@$dt@@@$fps@@@%'" >/dev/null 2>&1
   rc=$?
   # (recordedmarkup.mark is a mediumint: a mark past it would be cut down, then deleted)
-  [ "$dvr" = y ] && [ "$mark" -le 16777215 ] || return "$rc"
+  { [ "$dvr" = y ] || [ "$dvr" = "?" ]; } && [ "$mark" -le 16777215 ] || return "$rc"
   hb=$(hexof "${path##*/}")
   db "insert ignore into recordedmarkup (chanid,starttime,mark,type,data) select chanid,starttime,$mark,2,NULL from recorded where basename=x'$hb' order by recordedid limit 1; delete from recordedmarkup where type='2' and mark<>$mark and (chanid,starttime) in (select chanid,starttime from recorded where basename=x'$hb')" >/dev/null 2>&1 || rc=1
   return "$rc"
@@ -901,10 +913,12 @@ EOF
 # asked for, quit, error). $PDIR/paused is there while mpv is paused (for "rec"). Written every 2 s, at every change of entry, and when the
 # socket closes, which is also how a killed mpv ends it. (No "mpv " in its command line:
 # the box's Home kills every process whose line has one.)
-# The entry followed is the one playing: when the next or previous one is asked for
-# (Page Down/Up), mpv 0.33 and later report the new playlist-pos before the old entry's
-# end-file, so the new one is taken over only at that end-file (earlier mpv, and an
-# entry that plays to its end, report them the other way round).
+# The entry followed is the one playing. mpv 0.33 and later name the entry in its
+# start-file and end-file messages (playlist_entry_id: 1, 2, ... in the order given, a
+# --{ }-- group being one): those decide. Page Down/Up report the new playlist-pos before
+# the old entry's end-file, and two at once (keys bunched up) skip an entry that never
+# starts: the playlist-pos is what was asked for, not what plays. Only an mpv that names
+# no entries is followed by playlist-pos, the new one taken over at the old one's end-file.
 player_watch() {
   exec python3 - "$PSOCK" "$PDIR/pos" "$PDIR/paused" <<'PY'
 import json, os, socket, sys, time
@@ -935,11 +949,14 @@ for n, name in enumerate(("playlist-pos", "time-pos", "duration", "pause"), 1):
 seen = {}
 cur = None
 nxt = None
+ids = False                 # mpv names the entries (start-file, end-file)
 last = 0.0
 def take(i):
     # an entry starts (again): its position comes fresh, an old "eof" no longer holds
     seen.setdefault(i, [0.0, 0.0, ""])[2] = ""
     return i
+def reason(m):
+    return "".join(ch for ch in str(m.get("reason", "")) if ch.isalnum())[:12]
 def write():
     tmp = "%s.%d.tmp" % (out, os.getpid())
     with open(tmp, "w") as f:
@@ -971,11 +988,13 @@ while True:
             if name == "pause":
                 paused(val is True)
             elif name == "playlist-pos":
+                # (the first answer: the entry playing when the watcher got in, its
+                # start-file perhaps already gone by)
                 if num and val >= 0:
-                    if cur is None:
+                    if cur is None and not ids:
                         cur = take(int(val))
                         now = True
-                    elif int(val) != cur:
+                    elif not ids and int(val) != cur:
                         nxt = int(val)      # asked for; the one playing has not ended yet
             elif cur is not None and num and val >= 0:
                 if name == "time-pos":
@@ -983,12 +1002,27 @@ while True:
                 elif name == "duration":
                     seen[cur][1] = float(val)
                     now = True
-        elif ev == "end-file":
-            if cur is not None:
-                seen[cur][2] = "".join(ch for ch in str(m.get("reason", "")) if ch.isalnum())[:12]
+        elif ev in ("start-file", "end-file"):
+            eid = m.get("playlist_entry_id")
+            eid = eid - 1 if isinstance(eid, int) and not isinstance(eid, bool) and eid >= 1 else None
+            if eid is not None:
+                ids = True
+                nxt = None
+            if ev == "start-file":
+                if eid is not None:
+                    cur = take(eid)
+                    now = True
+            elif eid is not None:
+                seen.setdefault(eid, [0.0, 0.0, ""])[2] = reason(m)
+                if cur == eid:
+                    cur = None
                 now = True
-            cur = take(nxt) if nxt is not None else None
-            nxt = None
+            else:
+                if cur is not None:
+                    seen[cur][2] = reason(m)
+                    now = True
+                cur = take(nxt) if nxt is not None else None
+                nxt = None
         if seen and (now or time.time() - last >= 2):
             write()
             last = time.time()
@@ -1031,25 +1065,29 @@ player_box() {
 # "xres -lock -d 0 hd 60" and MythTV in front; an app's launcher: "xres hd 60" with 4K
 # on, the screen-mode lock off): that must be over before this run sets the screen,
 # or it lands after it (a 23.976 film at 60 Hz).
+# Nothing is closed once this run is no longer the one wanted: the Stop may have come
+# from Control4 opening an app, and that app must stay open.
 player_clear_way() {
-  local st stopped=""
-  if [ -n "$(player_pids)" ] || pgrep -f '/movie-play' >/dev/null 2>&1; then
+  local token=$1 st stopped=""
+  if player_wanted "$token" && { [ -n "$(player_pids)" ] || pgrep -f '/movie-play' >/dev/null 2>&1; }; then
     plog "the box's player is playing: stopped first (movie-play -k)"
     timeout -k 2 20 movie-play -k >/dev/null 2>&1
     stopped=1
   fi
-  if pgrep -f '/tmp/chrome\.' >/dev/null 2>&1; then
+  if player_wanted "$token" && pgrep -f '/tmp/chrome\.' >/dev/null 2>&1; then
     plog "an app is open: closed first (app -k)"
     timeout -k 2 15 app -k >/dev/null 2>&1
     stopped=1
   fi
-  st=$(timeout -k 1 6 playback-stat.sh 2>/dev/null)
-  case "$st" in
-    *"active (MFE)"*|*"paused (MFE)"*)
-      plog "MythTV is playing ($st): stopped first"
-      timeout -k 1 10 modrc "mfe:play stop" >/dev/null 2>&1
-      stopped=1 ;;
-  esac
+  if player_wanted "$token"; then
+    st=$(timeout -k 1 6 playback-stat.sh 2>/dev/null)
+    case "$st" in
+      *"active (MFE)"*|*"paused (MFE)"*)
+        plog "MythTV is playing ($st): stopped first"
+        timeout -k 1 10 modrc "mfe:play stop" >/dev/null 2>&1
+        stopped=1 ;;
+    esac
+  fi
   [ -n "$stopped" ] && player_settle
   return 0
 }
@@ -1100,7 +1138,7 @@ player_run() {
 player_session() {
   local verb=$1 id=$2 queue=$3 from=$4 token=$5
   local row rows f path start first probe fps fo rate scr deint="" i=0 q
-  local qid qf qs qe qd mpid wpid rc files=() opts=() eps=" "
+  local qid qf qs qe qd mpid wpid rc files=() opts=() eps=" " tell=""
   player_recover
   rm -f "$PDIR/list" "$PDIR/pos" "$PDIR/mpv.pid"
   player_wanted "$token" || { plog "$id: replaced or stopped before it started"; player_end_run "$token"; return 0; }
@@ -1154,7 +1192,7 @@ player_session() {
   # the screen: this file's own rate; a de-interlacer for TV recorded interlaced
   case "$fo" in tt|bb|tb|bt) deint=--deinterlace=yes ;; esac
   rate=$(rate_for "$fps")
-  player_clear_way
+  player_clear_way "$token"
   player_wanted "$token" || { plog "$id: replaced or stopped before it started"; player_end_run "$token"; return 0; }
   scr=$(screen_now)
   if [ -n "$rate" ] && ! awk -v a="${scr#* }" -v b="$rate" 'BEGIN { d = a - b; exit !(d < 0.005 && d > -0.005) }'; then
@@ -1205,13 +1243,15 @@ player_session() {
   # (not a Stop, not a signal from the box's Home), and nothing played
   case "$rc" in 1|2)
     if player_wanted "$token" && ! awk '$2 >= 1 { f = 1 } END { exit !f }' "$PDIR/pos" 2>/dev/null; then
-      plog "$id: nothing played"; player_tell "Could not play this video"
+      plog "$id: nothing played"; tell="Could not play this video"
     fi ;;
   esac
   player_apply
   [ -s "$PDIR/pos" ] || rm -f "$PDIR/list"
   rm -f "$PDIR/mpv.pid" "$PSOCK" "$PDIR/paused"
   player_end_run "$token"
+  [ -n "$tell" ] && player_tell "$tell"
+  return 0
 }
 # Shows that are MythTV TV recordings keep their place with the recording, as with the
 # box's player (movie-play syncDVRbookmark). A show is one when the file played is the
@@ -1226,7 +1266,12 @@ player_dvr() {
     h=$(hexof "${qpath##*/}"); [ -n "$h" ] && hexes="${hexes:+$hexes,}x'$h'"
   done <"$PDIR/list"
   [ -n "$hexes" ] || return 0
-  marks=$(db -N "select concat_ws(' ', hex(rr.basename), ifnull(rm.mark,0)) from recorded rr left join recordedmarkup rm on rm.chanid=rr.chanid and rm.starttime=rr.starttime and rm.type=2 where rr.basename in ($hexes) order by rr.recordedid, rm.mark desc" 2>/dev/null)
+  # (no answer: whether they are recordings is not known, "?": their saves ask by name)
+  if ! marks=$(db -N "select concat_ws(' ', hex(rr.basename), ifnull(rm.mark,0)) from recorded rr left join recordedmarkup rm on rm.chanid=rr.chanid and rm.starttime=rr.starttime and rm.type=2 where rr.basename in ($hexes) order by rr.recordedid, rm.mark desc" 2>/dev/null); then
+    plog "the recordings did not answer: each save asks by name"
+    awk -F'\t' -v OFS='\t' '{ $5 = "?"; print }' "$PDIR/list" >"$PDIR/list.new" && mv -f "$PDIR/list.new" "$PDIR/list"
+    return 0
+  fi
   [ -n "$marks" ] || return 0
   : >"$PDIR/list.new" || return 0
   while IFS=$'\t' read -r idx qid start qfps dvr qpath; do
@@ -1257,7 +1302,7 @@ player_kill() {
 player_end_run() {
   local token=$1 mode=${2:-} want
   want=$(cat "$PDIR/want" 2>/dev/null)
-  if [ "$want" = "$token" ] || [ "$want" = stop ]; then
+  if [ "$want" = "$token" ] || [ "$want" = stop ] || [ "$want" = handoff ]; then
     if [ -e "$PDIR/screen.changed" ]; then
       rm -f "$PDIR/screen.changed"
       if [ "$mode" != keep ]; then
@@ -1265,8 +1310,9 @@ player_end_run() {
         timeout -k 2 25 xres -nowallp >>"$PDIR/xres.log" 2>&1
       fi
     fi
-    # (not over an app opened meanwhile: the driver ends this player before it opens one)
-    [ "$mode" = keep ] || [ "$(front_now)" = app ] || front >/dev/null 2>&1
+    # Not over what Control4 ended this player for ("player stop": an app, MythTV's
+    # Recordings or search), nor over an app opened meanwhile.
+    [ "$mode" = keep ] || [ "$want" = handoff ] || [ "$(front_now)" = app ] || front >/dev/null 2>&1
   fi
   player_left
 }
@@ -1295,7 +1341,16 @@ player_cmd() {
     on|off) mkdir -p "$STATE" 2>/dev/null; echo "$1" >"$STATE/cbplayer" ;;
     toggle) if [ "$(cbplayer_state)" = on ]; then echo off >"$STATE/cbplayer"; else echo on >"$STATE/cbplayer"; fi ;;
     check) player_check; return 0 ;;
-    stop) if cbplay_now; then player_stop; echo "stop=chewbox"; else echo "stop=none"; fi; return 0 ;;
+    stop) if cbplay_now; then player_stop handoff; echo "stop=chewbox"; else echo "stop=none"; fi; return 0 ;;
+    # (set, not toggled: Control4's Play stays Play whatever OK or the box's toggle did)
+    play|pause)
+      if cbmpv_pid >/dev/null && mpv_send "{\"command\":[\"set_property\",\"pause\",$([ "$1" = pause ] && echo true || echo false)]}" \
+           '{"command":["show-progress"]}'; then
+        echo "$1=chewbox"
+      else
+        echo "$1=none"
+      fi
+      return 0 ;;
     ""|status) ;;
     *) echo "player=bad-argument"; return 2 ;;
   esac
@@ -1574,6 +1629,6 @@ case "$1 $2" in
     thumbs_start
     print_status ;;
   *)
-    echo "usage: $(basename "$0") status | upscale on|off|toggle | perf on|off|toggle | thumbs | library | startover <id> | play <id> | open <id> | front | mythtv | rec | stop | boot | watch | health | audioshare on|off|status | glide up|down|left|right|stop | player on|off|toggle|status|check|stop" >&2
+    echo "usage: $(basename "$0") status | upscale on|off|toggle | perf on|off|toggle | thumbs | library | startover <id> | play <id> | open <id> | front | mythtv | rec | stop | boot | watch | health | audioshare on|off|status | glide up|down|left|right|stop | player on|off|toggle|status|check|stop|play|pause" >&2
     exit 2 ;;
 esac

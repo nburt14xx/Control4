@@ -37,6 +37,7 @@ mk "$S/Videos/Elf.mkv" 20 24000/1001
 mkdir -p "$S/Series/Show2"
 mk "$S/Series/Show2/s1e1.mp4" 50 30
 mk "$S/Series/Show2/s1e2.mp4" 50 30
+mk "$S/Series/Show2/s1e3.mp4" 50 30
 mk "$S/Videos/$(printf 'bad\xff.mkv')" 60 24
 ffmpeg -loglevel error -y -f lavfi -i "testsrc2=size=320x240:rate=30000/1001" -t 6 -vf setfield=tff \
   -c:v mpeg2video -flags +ilme+ildct -top 1 -an "$S/Videos/news.ts"
@@ -59,6 +60,7 @@ cat >"$T/vm" <<'EOF'
 60|Videos/Elf.mkv|0|0||Elf|h60
 70|Series/Show2/s1e1.mp4|1|1||Show2|h70
 71|Series/Show2/s1e2.mp4|1|2||Show2|h71
+72|Series/Show2/s1e3.mp4|1|3||Show2|h72
 EOF
 # a name that is not UTF-8 (the database's utf8 can't hold it)
 printf '61|Videos/bad\xff.mkv|0|0||Bad|h61\n' >>"$T/vm"
@@ -71,6 +73,10 @@ q="$1"
 echo "$q" >>"$FAKEDB/sql.log"
 # the database not answering (dbdown: every question; dbwrite: what changes it)
 [ -e "$FAKEDB/dbdown" ] && exit 1
+# a slow database (dbslow): the queue question takes 2 s
+case "$q" in *"videometadata cur"*) [ -e "$FAKEDB/dbslow" ] && sleep 2 ;; esac
+# the recordings question alone not answering (dvrdown)
+case "$q" in *"left join recordedmarkup"*) [ -e "$FAKEDB/dvrdown" ] && exit 1 ;; esac
 case "$q" in insert*|delete*) [ -e "$FAKEDB/dbwrite" ] && exit 1 ;; esac
 row() { awk -F'|' -v OFS='\037' -v i="$1" '$1 == i { print $1, $2, $3, $4, $5 }' "$FAKEDB/vm"; }
 case "$q" in
@@ -119,7 +125,7 @@ EOF
 printf '#!/bin/bash\necho "Screen 0: current 1920 x 1080"\necho "HDMI-1 connected primary 1920x1080+0+0"\necho "   1920x1080     $(cat "$FAKEDB/rate")*+"\n' >"$T/bin/xrandr"
 printf '#!/bin/bash\necho "$*" >>"$FAKEDB/wm.log"\n' >"$T/bin/wmctrl"
 printf '#!/bin/bash\ncase "$*" in *getwindowname*) cat "$FAKEDB/winname" 2>/dev/null || echo Modulus ;; *getactivewindow*) echo 12582915 ;; esac\n' >"$T/bin/xdotool"
-printf '#!/bin/bash\necho "$*" >>"$FAKEDB/modmsg.log"\n' >"$T/bin/modmsg"
+printf '#!/bin/bash\necho "$* (screen $(cat "$FAKEDB/rate"))" >>"$FAKEDB/modmsg.log"\n' >"$T/bin/modmsg"
 # pgrep: the recorder, an open app and movie-play from flag files; the rest is real
 cat >"$T/bin/pgrep" <<'EOF'
 #!/bin/bash
@@ -403,7 +409,8 @@ reset_logs; touch "$T/mpvfail"
 bash "$CTL" open 10 >/dev/null; waitfor 15 run_done; sleep 0.5
 check "failed mpv: no watcher left" "$(pgrep -fc "python3 - $P/ipc.sock")" 0
 ok "failed mpv: screen put back" "[ \"\$(tail -1 '$T/xres.log')\" = -nowallp ]"
-ok "failed mpv: the TV says so, the box's way" "grep -q -- '-subsys Chew Box player -head Could not play this video -to 5' '$T/modmsg.log'"
+ok "failed mpv: the TV says so, the box's way" "grep -q -- '-subsys Chew Box player -head Could not play this video -to 8' '$T/modmsg.log'"
+ok "failed mpv: told once the screen is back at 60 Hz" "grep -q 'Could not play this video .*(screen 60.00)' '$T/modmsg.log'"
 rm -f "$T/mpvfail"
 
 # ---- a show that is also a MythTV TV recording: starts from the recording's own mark
@@ -418,6 +425,14 @@ mpvq '{"command":["seek",31,"absolute"]}' >/dev/null; sleep 2
 bash "$CTL" stop >/dev/null; waitfor 15 run_done
 ok "recording: saved in the box's bookmarks" "grep -q 'intid=22 and' '$T/bmsave.log'"
 ok "recording: and as the recording's own mark, found by its file" "grep -Eq \"select chanid,starttime,9[0-9][0-9],2,NULL from recorded where basename=x'$hx'\" '$T/dvrsave.log'"
+# the recordings question gets no answer: not known ("?"), so the save asks by the file
+reset_logs; touch "$T/dvrdown"
+bash "$CTL" play 22 >/dev/null; waitfor 20 mpv_up
+check "recording not known: so marked in the list" "$(cut -f5 "$P/list")" "?"
+mpvq '{"command":["seek",31,"absolute"]}' >/dev/null; sleep 2
+bash "$CTL" stop >/dev/null; waitfor 15 run_done
+rm -f "$T/dvrdown"
+ok "recording not known: its mark asked for by its file" "grep -Eq \"select chanid,starttime,9[0-9][0-9],2,NULL from recorded where basename=x'$hx'\" '$T/dvrsave.log'"
 rm -f "$T/dvr"
 # its Start over clears the recording's mark (found by its file) and the box's record,
 # not with the box's clear
@@ -432,7 +447,7 @@ waitfor 20 mpv_up; bash "$CTL" stop >/dev/null; waitfor 15 run_done
 # of the new episode before the end of the old one)
 reset_logs
 bash "$CTL" open 70 >/dev/null; waitfor 20 mpv_up
-check "page down: queue" "$(cut -f2 "$P/list" | tr '\n' ' ')" "70 71 "
+check "page down: queue" "$(cut -f2 "$P/list" | tr '\n' ' ')" "70 71 72 "
 mpvq '{"command":["seek",31,"absolute"]}' >/dev/null
 waitfor 10 '[ "$(posof 0)" -ge 31 ] 2>/dev/null'
 mpvq '{"command":["keypress","PGDWN"]}' >/dev/null
@@ -444,6 +459,71 @@ m0=$(grep 'intid=70 and' "$T/bmsave.log" 2>/dev/null | sed -n "s/.*concat('\([0-
 m1=$(grep 'intid=71 and' "$T/bmsave.log" 2>/dev/null | sed -n "s/.*concat('\([0-9]*\)@@@'.*/\1/p")
 ok "page down: episode 1 saved where it was left ($m0 frames)" "[ '$m0' -ge 925 ] && [ '$m0' -le 1000 ]"
 ok "page down: episode 2 saved where it was stopped ($m1 frames)" "[ '$m1' -ge 985 ] && [ '$m1' -le 1100 ]"
+
+# ---- two Page Downs at once (keys bunched up): mpv skips episode 2, which never starts;
+# each place goes to the episode that played it
+reset_logs
+bash "$CTL" open 70 >/dev/null; waitfor 20 mpv_up
+mpvq '{"command":["seek",31,"absolute"]}' >/dev/null
+waitfor 10 '[ "$(posof 0)" -ge 31 ] 2>/dev/null'
+python3 - "$P/ipc.sock" <<'PY'
+import socket, sys, time
+s = socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect(sys.argv[1])
+s.sendall(b'{"command":["playlist-next"]}\n{"command":["playlist-next"]}\n'); time.sleep(0.5)
+PY
+waitfor 10 '[ -n "$(posof 2)" ]'; sleep 0.5
+mpvq '{"command":["seek",33,"absolute"]}' >/dev/null
+waitfor 10 '[ "$(posof 2)" -ge 33 ] 2>/dev/null'
+bash "$CTL" stop >/dev/null; waitfor 15 run_done
+m0=$(grep 'intid=70 and' "$T/bmsave.log" 2>/dev/null | sed -n "s/.*concat('\([0-9]*\)@@@'.*/\1/p")
+m2=$(grep 'intid=72 and' "$T/bmsave.log" 2>/dev/null | sed -n "s/.*concat('\([0-9]*\)@@@'.*/\1/p")
+ok "two page downs: episode 1 saved where it was left ($m0 frames)" "[ '$m0' -ge 925 ] && [ '$m0' -le 1000 ]"
+ok "two page downs: episode 3 saved where it was stopped ($m2 frames)" "[ '$m2' -ge 985 ] && [ '$m2' -le 1100 ]"
+ok "two page downs: episode 2 (never played) not saved" "! grep -q 'intid=71 and' '$T/bmsave.log'"
+check "two page downs: no mark cleared" "$(cat "$T/forget.log" 2>/dev/null)" ""
+
+# ---- the watcher on its own, fed what mpv sends (a stand-in for its control socket), in
+# orders real mpv only shows now and then: two Page Downs handled at once, Page Down and
+# Page Up at once, a watcher that got in after the first start-file, an mpv that names no
+# entries (older than 0.33)
+n=$(grep -n '^case "\$1 \$2" in' "$CTL" | cut -d: -f1)
+head -n $((n - 1)) "$CTL" >"$T/fns.sh"
+W="$T/watchtest"; mkdir -p "$W"
+watchrun() {  # the messages (one per line) -> what the watcher wrote
+  rm -f "$W/sock" "$W/pos" "$W/paused"
+  printf '%s\n' "$@" >"$W/script"
+  python3 - "$W/sock" "$W/script" <<'PY' &
+import os, socket, sys, time
+srv = socket.socket(socket.AF_UNIX); srv.bind(sys.argv[1]); srv.listen(1)
+c, _ = srv.accept(); buf = b""
+while buf.count(b"\n") < 4:          # its four observe_property commands
+    buf += c.recv(4096)
+for line in open(sys.argv[2]):
+    c.sendall(line.encode()); time.sleep(0.01)
+c.close(); srv.close(); os.remove(sys.argv[1])
+PY
+  local fp=$! i
+  for i in $(seq 1 50); do [ -S "$W/sock" ] && break; sleep 0.05; done
+  ( source "$T/fns.sh"; PSOCK="$W/sock"; PDIR="$W"; player_watch ) 2>/dev/null
+  wait "$fp"
+  tr '\n' '|' <"$W/pos" 2>/dev/null
+}
+pp() { echo "{\"event\":\"property-change\",\"id\":$1,\"name\":\"$2\",\"data\":$3}"; }
+sf() { echo "{\"event\":\"start-file\",\"playlist_entry_id\":$1}"; }
+ef() { echo "{\"event\":\"end-file\",\"reason\":\"$2\",\"playlist_entry_id\":$1}"; }
+check "watcher: two Page Downs at once (entry 2 never starts)" "$(watchrun "$(pp 1 playlist-pos 0)" "$(sf 1)" "$(pp 3 duration 50)" \
+  "$(pp 2 time-pos 31.5)" "$(pp 1 playlist-pos 1)" "$(ef 1 stop)" "$(sf 3)" "$(pp 1 playlist-pos 2)" "$(pp 3 duration 50)" \
+  "$(pp 2 time-pos 33)" "$(ef 3 quit)")" "0 31.500 50.000 stop|2 33.000 50.000 quit|"
+check "watcher: Page Down and Page Up at once (entry 1 again)" "$(watchrun "$(pp 1 playlist-pos 0)" "$(sf 1)" "$(pp 3 duration 50)" \
+  "$(pp 2 time-pos 31.5)" "$(pp 1 playlist-pos 1)" "$(pp 1 playlist-pos 0)" "$(ef 1 stop)" "$(sf 1)" "$(pp 3 duration 50)" \
+  "$(pp 2 time-pos 12)" "$(ef 1 quit)")" "0 12.000 50.000 quit|"
+check "watcher: got in after the first start-file" "$(watchrun "$(pp 1 playlist-pos 0)" "$(pp 3 duration 50)" "$(pp 2 time-pos 49.9)" \
+  "$(ef 1 eof)" "$(sf 2)" "$(pp 1 playlist-pos 1)" "$(pp 3 duration 40)" "$(pp 2 time-pos 5)" "$(ef 2 quit)")" \
+  "0 49.900 50.000 eof|1 5.000 40.000 quit|"
+check "watcher: an mpv that names no entries" "$(watchrun "$(pp 1 playlist-pos 0)" "$(pp 3 duration 50)" "$(pp 2 time-pos 31.5)" \
+  "$(pp 1 playlist-pos 1)" '{"event":"end-file","reason":"stop"}' "$(pp 3 duration 50)" "$(pp 2 time-pos 33)" \
+  '{"event":"end-file","reason":"quit"}')" "0 31.500 50.000 stop|1 33.000 50.000 quit|"
+check "watcher: paused flag gone at the end" "$(ls "$W/paused" 2>/dev/null)" ""
 
 # ---- the database not answering: the place is kept for one more try (the next play)
 reset_logs; : >"$T/state/player.log"
@@ -495,6 +575,50 @@ check "rec: after" "$(bash "$CTL" rec | sed -n 's/^cbplay=//p')" ""
 check "an app in front: the home screen left behind it" "$(grep -c -- '-F -a Modulus' "$T/wm.log" 2>/dev/null)" 0
 ok "an app in front: the screen still put back" "[ \"\$(tail -1 '$T/xres.log')\" = -nowallp ]"
 ok "no paused flag left" "[ ! -e '$P/paused' ]"
+
+# Control4's Play and Pause set the player outright (the box's key is one toggle)
+check "player pause: nothing of ours" "$(bash "$CTL" player pause)" "pause=none"
+bash "$CTL" open 30 >/dev/null; waitfor 20 mpv_up
+check "player pause" "$(bash "$CTL" player pause)" "pause=chewbox"
+check "player pause: paused" "$(mpvq '{"command":["get_property","pause"]}')" true
+bash "$CTL" player pause >/dev/null
+check "player pause twice: still paused" "$(mpvq '{"command":["get_property","pause"]}')" true
+waitfor 5 '[ -e "$P/paused" ]'
+check "player pause: rec says so" "$(bash "$CTL" rec | sed -n 's/^cbplay=//p')" paused
+check "player play" "$(bash "$CTL" player play)" "play=chewbox"
+check "player play: playing" "$(mpvq '{"command":["get_property","pause"]}')" false
+bash "$CTL" player play >/dev/null
+check "player play twice: still playing" "$(mpvq '{"command":["get_property","pause"]}')" false
+
+# "player stop" is Control4 ending ours for MythTV's Recordings (or search): the home
+# screen is not brought over MythTV; Stop (ctl:stop) still brings it back
+reset_logs
+bash "$CTL" player stop >/dev/null
+echo "MythTV Frontend" >"$T/winname"     # ctl:mythtv, jump.dvr.recorded
+waitfor 15 run_done
+check "player stop, MythTV in front: no home screen over it" "$(cat "$T/wm.log" 2>/dev/null | grep -c -- '-F -a Modulus')" 0
+rm -f "$T/winname"
+reset_logs
+bash "$CTL" open 30 >/dev/null; waitfor 20 mpv_up
+echo "MythTV Frontend" >"$T/winname"
+bash "$CTL" stop >/dev/null; waitfor 15 run_done
+rm -f "$T/winname"
+ok "Stop: the home screen back" "grep -q -- '-F -a Modulus' '$T/wm.log'"
+
+# a play still getting ready (its database questions), then an app from Control4 ("player
+# stop", then play.app: Chrome opens): the run closes nothing and leaves the app in front
+reset_logs; : >"$T/state/player.log"
+touch "$T/dbslow"
+bash "$CTL" open 21 >/dev/null
+sleep 0.5
+check "player stop while getting ready" "$(bash "$CTL" player stop)" "stop=chewbox"
+touch "$T/appopen"; echo "Netflix0 - Google Chrome" >"$T/winname"
+waitfor 15 run_done
+rm -f "$T/dbslow" "$T/appopen" "$T/winname"
+check "getting ready, then an app: the app left open" "$(cat "$T/app.log" 2>/dev/null)" ""
+check "getting ready, then an app: no mpv" "$(cat "$T/mpvargs.log" 2>/dev/null)" ""
+check "getting ready, then an app: no home screen over it" "$(cat "$T/wm.log" 2>/dev/null | grep -c -- '-F -a Modulus')" 0
+ok "getting ready, then an app: said why" "grep -q '21: replaced or stopped before it started' '$T/state/player.log'"
 
 # ---- Stop with nothing of ours playing keeps its old answer
 check "stop: nothing" "$(bash "$CTL" stop)" "stop=none"

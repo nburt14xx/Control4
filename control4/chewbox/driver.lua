@@ -93,8 +93,8 @@ local FIXED = set({
 -- It lives in our own folder: /home/mythtv/bin is the box's /opt/System/bin.
 local CTL_PATH = "/home/mythtv/chewbox/bin/chewbox-ctl.sh"
 local CTL = set({ "ctl:status", "ctl:upscale on", "ctl:upscale off", "ctl:upscale toggle", "ctl:front", "ctl:rec",
-  "ctl:mythtv", "ctl:stop", "ctl:player stop", "ctl:glide up", "ctl:glide down", "ctl:glide left", "ctl:glide right",
-  "ctl:glide stop" })
+  "ctl:mythtv", "ctl:stop", "ctl:player stop", "ctl:player play", "ctl:player pause", "ctl:glide up", "ctl:glide down",
+  "ctl:glide left", "ctl:glide right", "ctl:glide stop" })
 -- "ctl:open <library id>": the helper plays a library item (the Chew Box player,
 -- or the box's own when that is switched off). Its answer is "open=<id>".
 local function ctlOpen(req)
@@ -102,8 +102,8 @@ local function ctlOpen(req)
   return id ~= nil and #id <= 9
 end
 -- helper commands whose answer is not the status list
-local CTL_NO_STATUS = set({ "ctl:front", "ctl:mythtv", "ctl:stop", "ctl:player stop", "ctl:glide up", "ctl:glide down",
-  "ctl:glide left", "ctl:glide right", "ctl:glide stop" })
+local CTL_NO_STATUS = set({ "ctl:front", "ctl:mythtv", "ctl:stop", "ctl:player stop", "ctl:player play",
+  "ctl:player pause", "ctl:glide up", "ctl:glide down", "ctl:glide left", "ctl:glide right", "ctl:glide stop" })
 
 -- The box's pointer (Mouse Mode): mouse.<direction> moves it 10 px, with
 -- 2x/4x/8x 20/40/80 px; mouse.click clicks the left button where it is;
@@ -253,6 +253,7 @@ local queue, busy = {}, false
 local pending = {}        -- ticket -> finish fn (for ReceivedAsync delivery)
 local pollTimer, pollInFlight = nil, false
 local pollWaiters, pollCount = {}, 0
+local recFails = 0        -- helper answers (ctl:rec) missed in a row, while polling
 local keySent, keySeq = 0, 0   -- Play/Pause keys sent / answered by the box
 local hold = nil          -- { cmd=, req=, timer=, started= }
 local debugTimer = nil
@@ -659,17 +660,22 @@ function CB.PollOnce(cb)
   pollInFlight = true
   local seq, idle = keySent, keySent == keySeq
   local hadApp = S.app ~= "" or S.appOpen
+  -- One poll at a time, up to its last answer (the helper's too): a poll that starts
+  -- meanwhile waits for this one, so an older state is never applied after a newer.
+  local function apply(r)
+    -- only an answer asked for after the last Play/Pause was acknowledged counts
+    if idle and seq == keySent then S.expect = nil end
+    CB.ApplyStatus(r)
+  end
   CB.Post("state.playback", function(ok, body)
-    pollInFlight = false
     local function done()
+      pollInFlight = false
       if cb then cb(ok) end
       local w = pollWaiters
       pollWaiters = {}
       for _, f in ipairs(w) do f(ok) end
     end
     if ok then
-      -- only an answer asked for after the last Play/Pause was acknowledged counts
-      if idle and seq == keySent then S.expect = nil end
       local r = CB.ParsePlayback(body)
       -- an older "front=" doesn't describe this status line: the helper's
       -- answer below (when asked) gives a fresh one
@@ -685,16 +691,24 @@ function CB.PollOnce(cb)
       -- Chew Box player, or in the box's Mpv, reads "stopped" there, also one
       -- started on the home screen, which Control4 hears nothing of)
       -- The line is applied with the helper's answer, so it counts our player too.
+      -- A helper answer missed once (slow, or lost) keeps what it said last, so a film
+      -- in the Chew Box player doesn't read stopped and then playing again; missed
+      -- twice in a row, nothing of it is kept (no stale "a video plays in Mpv").
       if S.recByHelper and (waited or hadApp or r.app ~= "" or S.appOpen or S.recording or r.recording or S.altPlay
                             or (S.power and r.playback == "stopped")) then
         CB.Post("ctl:rec", function(okRec)
-          if not okRec then S.altPlay, S.front, S.cbPlay = false, nil, "" end
-          CB.ApplyStatus(CB.WithOurPlayer(r))
+          if okRec then
+            recFails = 0
+          else
+            recFails = recFails + 1
+            if recFails >= 2 then S.altPlay, S.cbPlay = false, "" end
+          end
+          apply(CB.WithOurPlayer(r))
           done()
         end)
         return
       end
-      CB.ApplyStatus(r)
+      apply(r)
     end
     done()
   end)
@@ -839,7 +853,10 @@ end
 -- screen at the film's own rate, the box's bookmarks), the way the home screen
 -- plays it, or in the box's player if that is what the box is set to.
 -- The helper not heard from yet (the box was still starting when the driver
--- did): it is asked first, so the item still goes to the Chew Box player.
+-- did): it is asked first ("rec": no database, quick), so the item still goes
+-- to the Chew Box player. The box's player gets it only when the box answers
+-- with no helper there; with no answer at all nothing is sent (the box is busy
+-- or stuck, and the box's player would only wait on it too).
 function CB.PlayItem(id)
   CB.PollOnce(function()
     local function go()
@@ -857,7 +874,10 @@ function CB.PlayItem(id)
         CB.Send("play.movies:" .. id)
       end
     end
-    if S.recByHelper then go() else CB.Post("ctl:status", go) end
+    if S.recByHelper then go() return end
+    CB.Post("ctl:rec", function(ok)
+      if ok or S.recByHelper then go() else dbg("not playing item", id, "- no answer from the box") end
+    end)
   end)
   return true
 end
@@ -923,17 +943,24 @@ function CB.RunAction(name)
   -- MythTV changes screen through its network port without coming forward:
   -- bring its window in front of the home screen first
   if req == "jump.dvr.recorded" then CB.Send("ctl:mythtv") end
-  return CB.Send(req)
+  return CB.SendKey(req)
 end
 
 -- PLAY and PAUSE both send the box's play/pause toggle. When the box says
 -- MythTV is already in the asked-for state, don't toggle it back out.
--- Only MythTV, the video player and the Chew Box player (through the helper)
--- report "paused"; apps and music don't, so there the toggle is always sent.
--- S.expect is what we think the last Play or Pause did, until the box's own
--- answer replaces it.
-local REPORTS_PAUSE = { MFE = true, MAV = true, CB = true }
+-- Only MythTV and the video player report "paused"; apps and music don't, so
+-- there the toggle is always sent. S.expect is what we think the last Play or
+-- Pause did, until the box's own answer replaces it.
+-- The Chew Box player is set playing or paused outright through the helper,
+-- whatever OK or the box's toggle did to it since the last poll.
+local REPORTS_PAUSE = { MFE = true, MAV = true }
 local function sendTransport(req, want)
+  if S.engine == "CB" and S.recByHelper then
+    S.expect = nil
+    return CB.Send(want == "playing" and "ctl:player play" or "ctl:player pause", function(ok)
+      if ok then CB.PollSoon(600) end
+    end)
+  end
   if REPORTS_PAUSE[S.engine] then
     local now = S.expect or S.playback
     if now == want then return true end
@@ -949,6 +976,16 @@ local function sendTransport(req, want)
 end
 function CB.Play() return sendTransport("key.play", "playing") end
 function CB.Pause() return sendTransport("key.pause", "paused") end
+
+-- In the Chew Box player OK and the box's Play/Pause key pause or resume (a
+-- toggle): the box is asked soon after, so PLAYBACK_STATE and the events follow.
+local PAUSE_TOGGLES = set({ "key.enter", "key.playpause", "key.play", "key.pause" })
+function CB.SendKey(req)
+  if S.engine == "CB" and PAUSE_TOGGLES[req] then
+    return CB.Send(req, function(ok) if ok then CB.PollSoon(800) end end)
+  end
+  return CB.Send(req)
+end
 
 local function stopHold()
   local h = hold
@@ -1249,7 +1286,7 @@ function CB.HandleProxyCommand(cmd, params)
       noteTap("plain", cmd)
     end
     if FIXED_KEYS[cmd] == "key.stop" then return CB.SendStop() end
-    return CB.Send(FIXED_KEYS[cmd])
+    return CB.SendKey(FIXED_KEYS[cmd])
   end
   local label = BOUND_KEYS[cmd]
   if label then return CB.RunAction(CB.BindingFor(label)) end

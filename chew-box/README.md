@@ -88,7 +88,8 @@ be switched back with the same command.
 | `play <id>` | Plays one item alone (no next episode). Used by playlists. |
 | `open <id>` | Plays an item; a show's following episodes come after it. From 1.5.0 all three use the **Chew Box player** (below); with `player off`, or without mpv on the box, the box's own player as before. Each answers at once (`<verb>=<id>`); `<verb>=recording` and nothing played while a stream recording runs. |
 | `player on\|off\|toggle\|status` | The Chew Box player for library plays (`on`, the default) or the box's own player (`off`). Answers `cbplayer=on\|off\|n/a`. Also on the TV: Settings > Chew Box player. |
-| `player stop` | Ends the Chew Box player only, keeping its place (`stop=chewbox`), or does nothing (`stop=none`). The driver sends it before it opens an app, the web browser or a MythTV screen, which would not end it. |
+| `player stop` | Ends the Chew Box player only, keeping its place (`stop=chewbox`), or does nothing (`stop=none`). The driver sends it before it opens an app, the web browser or a MythTV screen, which would not end it; the screen rate comes back, but the home screen is left behind what Control4 opens. |
+| `player play\|pause` | Sets the Chew Box player playing or paused outright (`play=chewbox`, `pause=chewbox`; `=none` when it is not running). Control4's Play and Pause use these: the box's own key is one toggle. |
 | `player check` | For a look over SSH: `cbplayer=`, `mpv=` (its version), `python3=`, `ffprobe=`, `sound=` (PipeWire's default output), `screen=`, `playing=`, and the player's last log lines. |
 | (log) | `~/.chewbox/player.log`: what each play did (the queue, the frame rate and the screen change, how it ended, what was saved or cleared). mpv's own messages: `~/.chewbox/player/mpv.log` (the last play). |
 | `front` | Brings the Chew Box home screen in front of the MythTV menu. While a library video plays in a window of its own (below) it answers `front=player` and raises nothing. |
@@ -145,8 +146,9 @@ Movies played at 23.98 Hz, dropping frames). The Chew Box player:
   and waits for them to finish putting the screen back before it sets its own;
 - tells Control4 what it does (driver 1.5.0): the helper's `rec` says playing
   or paused, so PLAYBACK_STATE, the Playback Started/Paused/Stopped events and
-  the "Playing:" key bindings follow it, a Play while it plays is not sent as
-  a pause, and an app or MythTV screen opened from Control4 ends it first;
+  the "Playing:" key bindings follow it, Play and Pause set it playing or
+  paused outright (never a toggle), and an app or MythTV screen opened from
+  Control4 ends it first and stays in front;
 - shows a short message on the TV, the box's way, when a video can't be played
   (mpv can't read the file, the item is gone, the database does not answer),
   then puts the screen and the home screen back.
