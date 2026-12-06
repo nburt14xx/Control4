@@ -362,9 +362,11 @@ box's files are not changed. The recording guard above still applies (`<verb>=re
   the screen back on its way out, in the background (movie-play's exit: `xres -lock -d 0 hd 60` and `winctl a
   Frontend`; an app's launcher: `xres -lock 0`, and `xres hd 60` with 4K on), so the run then waits (up to 15 s) until
   no `movie-play`, `mythavtest`, `modbrowser`, `xres` or `bookmark-manage.sh` process is left before it sets the
-  screen. The box's player and MythTV save their own place as they stop, so when anything was stopped the items'
-  marks are read again: an item opened here while it plays there continues where it was stopped. The recordings'
-  own marks and the kept places (below) are read after the stop for the same reason.
+  screen. The box's player and MythTV save their own place as they stop, so when one of them was stopped (an app
+  saves nothing) the items' marks are read again: an item opened here while it plays there continues where it was
+  stopped. Should the wait give up while it may still be saving, the marks are taken as not known. The recordings'
+  own marks and the kept places (below) are read after the stop for the same reason; a Stop or another play that
+  comes during those questions still ends the run before the screen changes.
 - **Queue:** `open` and `startover` of an episode add the same title's later episodes (season, then episode; not
   category 6; at most 60; one copy per season and episode, so a `By App` copy is skipped). Two shows of one name
   stay apart when both have an online id (`inetref`; only its number counts, the part after the last `_`, since

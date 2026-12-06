@@ -1278,13 +1278,15 @@ player_box() {
 # on, the screen-mode lock off): that must be over before this run sets the screen,
 # or it lands after it (a 23.976 film at 60 Hz).
 # Nothing is closed once this run is no longer the one wanted: the Stop may have come
-# from Control4 opening an app, and that app must stay open. 1: something was stopped.
+# from Control4 opening an app, and that app must stay open. 1: a player that saves its
+# own place as it stops (the box's, MythTV's) was stopped; 2: and the wait for it gave up
+# (it may still be saving). An app saves nothing.
 player_clear_way() {
-  local token=$1 st stopped=""
+  local token=$1 st stopped="" saver=""
   if player_wanted "$token" && { [ -n "$(player_pids)" ] || pgrep -f '/movie-play' >/dev/null 2>&1; }; then
     plog "the box's player is playing: stopped first (movie-play -k)"
     timeout -k 2 20 movie-play -k >/dev/null 2>&1
-    stopped=1
+    stopped=1 saver=1
   fi
   if player_wanted "$token" && pgrep -f '/tmp/chrome\.' >/dev/null 2>&1; then
     plog "an app is open: closed first (app -k)"
@@ -1297,12 +1299,13 @@ player_clear_way() {
       *"active (MFE)"*|*"paused (MFE)"*)
         plog "MythTV is playing ($st): stopped first"
         timeout -k 1 10 modrc "mfe:play stop" >/dev/null 2>&1
-        stopped=1 ;;
+        stopped=1 saver=1 ;;
     esac
   fi
   [ -n "$stopped" ] || return 0
-  player_settle
-  return 1
+  player_settle || { [ -n "$saver" ] && return 2; }
+  [ -n "$saver" ] && return 1
+  return 0
 }
 # up to STOP_WAIT half-seconds for the box's player (and its save), an app's launcher and
 # the screen tool to finish
@@ -1312,7 +1315,7 @@ player_settle() {
   while [ "$i" -lt "$STOP_WAIT" ] && pgrep -f '/movie-play|/mythavtest( |$)|/modbrowser( |$)|/xres( |$)|/bookmark-manage\.sh( |$)' >/dev/null 2>&1; do
     sleep 0.5; i=$((i + 1))
   done
-  [ "$i" -ge "$STOP_WAIT" ] && plog "the box is still busy after $((STOP_WAIT / 2)) s: going on"
+  [ "$i" -ge "$STOP_WAIT" ] && { plog "the box is still busy after $((STOP_WAIT / 2)) s: going on"; return 1; }
   return 0
 }
 
@@ -1323,8 +1326,10 @@ player_marks_now() {
   local from=$1 ids rows idx qid start qfps dvr base qpath qd
   ids=$(cut -f2 "$PDIR/list" | paste -sd, -)
   [[ "$ids" =~ ^[0-9]+(,[0-9]+)*$ ]] || return 0
-  rows=$(db -N "select concat_ws(char(31), vm.intid, ifnull((select data from bookmarkdb b where b.signature=vm.hash and b.type='Video' limit 1),'')) from videometadata vm where vm.intid in ($ids)" 2>/dev/null) || {
+  if [ "${2:-1}" = 2 ]; then plog "the box may still be saving: the marks not known"; rows="?"
+  else rows=$(db -N "select concat_ws(char(31), vm.intid, ifnull((select data from bookmarkdb b where b.signature=vm.hash and b.type='Video' limit 1),'')) from videometadata vm where vm.intid in ($ids)" 2>/dev/null) || {
     plog "the marks did not answer after the stop: not known"; rows="?"; }
+  fi
   : >"$PDIR/list.new" || return 0
   while IFS=$'\t' read -r idx qid start qfps dvr base qpath; do
     if [ "$rows" = "?" ]; then
@@ -1374,9 +1379,14 @@ player_run() {
 player_session() {
   local verb=$1 id=$2 queue=$3 from=$4 token=$5
   local row rows f path start first probe fps fo rate scr deint="" i=0 q
-  local qid qf qs qe qd mpid wpid rc kept files=() opts=() eps=" " tell=""
+  local qid qf qs qe qd mpid wpid rc kept files=() opts=() eps=" " tell="" cw
   player_recover
   rm -f "$PDIR/list" "$PDIR/pos" "$PDIR/mpv.pid"
+  # Start over (its mark already cleared): the item's kept place goes too, whether this
+  # play starts or not
+  if [ "$from" = start ] && awk -F'\t' -v i="$id" '$2 == i { f = 1 } END { exit !f }' "$PDIR/keep" 2>/dev/null; then
+    plog "$id: start over: its kept place dropped"; player_kept_done "$id"
+  fi
   player_wanted "$token" || { plog "$id: replaced or stopped before it started"; player_end_run "$token"; return 0; }
   export DISPLAY=${DISPLAY:-:0}
   if [ -z "${XDG_RUNTIME_DIR:-}" ] || [ ! -d "$XDG_RUNTIME_DIR" ]; then
@@ -1432,13 +1442,18 @@ player_session() {
   # the screen: this file's own rate; a de-interlacer for TV recorded interlaced
   case "$fo" in tt|bb|tb|bt) deint=--deinterlace=yes ;; esac
   rate=$(rate_for "$fps")
-  # anything else playing stopped first (it saves its own place: read again), then the
-  # recordings' own marks and the kept places: where each item starts
-  player_clear_way "$token" || player_marks_now "$from"
+  # anything else playing stopped first (the box's player and MythTV save their own place
+  # as they go: read again; not known if it may still be saving), then the recordings'
+  # own marks and the kept places: where each item starts
+  player_clear_way "$token"; cw=$?
+  [ "$cw" = 0 ] || player_marks_now "$from" "$cw"
   player_wanted "$token" || { plog "$id: replaced or stopped before it started"; player_end_run "$token"; return 0; }
   player_dvr "$from"
+  [ "$cw" = 2 ] && awk -F'\t' -v OFS='\t' '{ sub(/\/.*/, "/?", $6); print }' "$PDIR/list" >"$PDIR/list.new" && mv -f "$PDIR/list.new" "$PDIR/list"
   player_kept_start "$from"
   first=$(awk -F'\t' '$1 == 0 { print $3; exit }' "$PDIR/list")
+  # (a Stop or another play during those questions: no screen change)
+  player_wanted "$token" || { plog "$id: replaced or stopped before it started"; player_end_run "$token"; return 0; }
   scr=$(screen_now)
   if [ -n "$rate" ] && ! awk -v a="${scr#* }" -v b="$rate" 'BEGIN { d = a - b; exit !(d < 0.005 && d > -0.005) }'; then
     plog "$id: $fps fps: screen ${scr:-?} -> 1920x1080 at $rate Hz"

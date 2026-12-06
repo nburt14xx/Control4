@@ -75,6 +75,8 @@ echo "$q" >>"$FAKEDB/sql.log"
 [ -e "$FAKEDB/dbdown" ] && exit 1
 # a slow database (dbslow): the queue question takes 2 s
 case "$q" in *"videometadata cur"*) [ -e "$FAKEDB/dbslow" ] && sleep 2 ;; esac
+# the recordings question slow (dvrslow): 3 s
+case "$q" in *"left join recordedmarkup"*) [ -e "$FAKEDB/dvrslow" ] && sleep 3 ;; esac
 # the recordings question alone not answering (dvrdown)
 case "$q" in *"left join recordedmarkup"*) [ -e "$FAKEDB/dvrdown" ] && exit 1 ;; esac
 # the item question slow (itemslow): 2 s
@@ -130,6 +132,8 @@ cat >"$T/bin/movie-play" <<'EOF'
 echo "$*" >>"$FAKEDB/movieplay.log"
 case "$1" in
   -k) rm -f "$FAKEDB/mpbusy"; [ -e "$FAKEDB/mpexit" ] && { (sleep 1; xres -lock -d 0 hd 60) >/dev/null 2>&1 & }
+      # (mpslow: its save still running for 6 s after it ends, as "movie-play-save")
+      [ -e "$FAKEDB/mpslow" ] && { ( exec -a "$FAKEDB/bin/movie-play-save" sleep 6 ) >/dev/null 2>&1 & }
       # (mpsave: "id|data", the place it saves as it stops)
       if [ -e "$FAKEDB/mpsave" ]; then
         IFS='|' read -r i d <"$FAKEDB/mpsave"
@@ -748,6 +752,37 @@ ok "box's player stopped first: ours kept" "kept30 0"
 bash "$CTL" boot >/dev/null 2>&1
 ok "box's player stopped first: ours saved over its place" "grep -q '30: stopped at 4[0-9] of 60 s: position saved' '$T/state/player.log' && [ ! -e '$P/keep' ]"
 setmark 30 ''
+# an app closed first saves nothing: the marks are not read again
+reset_logs; : >"$T/state/player.log"; touch "$T/appopen"
+bash "$CTL" open 30 >/dev/null; waitfor 20 mpv_up
+rm -f "$T/appopen"
+ok "app closed first: the marks not read again" "grep -q 'an app is open: closed first' '$T/state/player.log' && ! grep -q 'vm.intid in (' '$T/sql.log'"
+bash "$CTL" stop >/dev/null; waitfor 15 run_over
+# the box's player still saving when the wait for it gives up: the marks are not known
+reset_logs; : >"$T/state/player.log"; touch "$T/mpbusy" "$T/mpslow"
+CHEWBOX_STOP_WAIT=4 bash "$CTL" open 30 >/dev/null; waitfor 25 mpv_up
+rm -f "$T/mpbusy" "$T/mpslow"
+ok "still saving: said so" "grep -q 'the box is still busy after 2 s: going on' '$T/state/player.log' && grep -q 'the box may still be saving: the marks not known' '$T/state/player.log'"
+check "still saving: the marks not known" "$(cut -f6 "$P/list")" "?/?"
+bash "$CTL" stop >/dev/null; waitfor 15 run_over
+pkill -f "$T/bin/movie-play-save" 2>/dev/null
+# a Stop while the recordings question is out: the run ends there, the screen untouched
+reset_logs; : >"$T/state/player.log"; touch "$T/dvrslow"
+bash "$CTL" open 10 >/dev/null
+waitfor 10 "grep -q 'left join recordedmarkup' '$T/sql.log' 2>/dev/null"
+bash "$CTL" stop >/dev/null; waitfor 15 run_over
+rm -f "$T/dvrslow"
+ok "stop during the questions: not started" "grep -q '10: replaced or stopped before it started' '$T/state/player.log'"
+check "stop during the questions: the screen untouched" "$(cat "$T/xres.log" 2>/dev/null)" ""
+check "stop during the questions: no mpv" "$(cat "$T/mpvargs.log" 2>/dev/null)" ""
+# Start over stopped while it is looked up: the item's kept place goes all the same
+reset_logs; : >"$T/state/player.log"
+keepline 0 30 40.000 60.000 24.000 - -/- "$O"; touch "$T/itemslow"
+bash "$CTL" startover 30 >/dev/null; sleep 0.5
+bash "$CTL" stop >/dev/null; waitfor 15 run_over
+rm -f "$T/itemslow"
+ok "start over stopped early: the kept place dropped" "[ ! -e '$P/keep' ] && grep -q '30: start over: its kept place dropped' '$T/state/player.log'"
+ok "start over stopped early: not started" "grep -q '30: replaced or stopped before it started' '$T/state/player.log' && [ ! -s '$T/mpvargs.log' ]"
 # a play asked for while the kept places are tried (writes slow): the round ends after
 # the one in hand, the play starts, the rest wait untried
 reset_logs; : >"$T/state/player.log"
