@@ -103,6 +103,10 @@ case "$q" in
   "select ifnull((select substring_index(b.data,'@@@',1)"*)
     id=$(echo "$q" | sed -n 's/.*vm\.intid=\([0-9]*\).*/\1/p')
     awk -F'|' -v i="$id" '$1 == i { d = $5; sub(/@@@.*/, "", d); print d }' "$FAKEDB/vm" ;;
+  *"from videometadata vm where vm.intid in ("*)
+    for i in $(echo "$q" | sed -n 's/.*vm\.intid in (\([0-9,]*\)).*/\1/p' | tr ',' ' '); do
+      awk -F'|' -v OFS='\037' -v i="$i" '$1 == i { print $1, $5 }' "$FAKEDB/vm"
+    done ;;
   *"from videometadata vm, videometadata cur where cur.intid="*)
     id=$(echo "$q" | sed -n 's/.*cur\.intid=\([0-9]*\).*/\1/p')
     awk -F'|' -v OFS='\037' -v i="$id" '
@@ -125,7 +129,12 @@ cat >"$T/bin/movie-play" <<'EOF'
 #!/bin/bash
 echo "$*" >>"$FAKEDB/movieplay.log"
 case "$1" in
-  -k) rm -f "$FAKEDB/mpbusy"; [ -e "$FAKEDB/mpexit" ] && { (sleep 1; xres -lock -d 0 hd 60) >/dev/null 2>&1 & } ;;
+  -k) rm -f "$FAKEDB/mpbusy"; [ -e "$FAKEDB/mpexit" ] && { (sleep 1; xres -lock -d 0 hd 60) >/dev/null 2>&1 & }
+      # (mpsave: "id|data", the place it saves as it stops)
+      if [ -e "$FAKEDB/mpsave" ]; then
+        IFS='|' read -r i d <"$FAKEDB/mpsave"
+        awk -F'|' -v OFS='|' -v i="$i" -v d="$d" '$1 == i { $5 = d } { print }' "$FAKEDB/vm" >"$FAKEDB/vm.n" && mv "$FAKEDB/vm.n" "$FAKEDB/vm"
+      fi ;;
   -i) [ -e "$FAKEDB/mplinger" ] && { sleep 20 & } ;;
 esac
 exit 0
@@ -568,7 +577,8 @@ km() { ( source "$T/fns.sh"; kept_marks "$@" ); }
 check "kept marks: a save, a recording" "$(km 1440/600 1440/600 save 960 y)" "1440+960/600+960"
 check "kept marks: to the end, a film" "$(km 1440/- 1440/- end 0 -)" "1440+-/-"
 check "kept marks: not known then" "$(km '?/?' 1440/600 save 960 y)" "1440+960/600+960"
-check "kept marks: none known" "$(km '?/?' '?/?' end 0 '?')" "-/0"
+check "kept marks: none known, still not known" "$(km '?/?' '?/?' end 0 '?')" "?/?"
+check "kept marks: the recording's not known now" "$(km 1440/600 '1440/?' save 960 '?')" "1440+960/?"
 
 # ---- the database not answering: the place is kept (~/.chewbox/player/keep) until it
 # answers again; it is where the item's next play starts, it goes in at the end of a later
@@ -705,6 +715,39 @@ bash "$CTL" stop >/dev/null; waitfor 15 run_over
 m=$(awk -F'|' '$1 == 30 { sub(/@@@.*/, "", $5); print $5 }' "$T/vm")
 ok "remembered: the newer place in ($m frames)" "[ '$m' -ge 816 ] && [ '$m' -le 936 ] && [ ! -e '$P/keep' ]"
 rm -f "$T/remember"; setmark 30 ''
+# a recording whose recordings question gets no answer at two plays in a row, neither
+# save taken: the second play's place goes in once the database answers
+reset_logs; : >"$T/state/player.log"; echo "$HX 600" >"$T/dvr"; touch "$T/dvrdown" "$T/dbwrite"
+bash "$CTL" play 22 >/dev/null; waitfor 20 mpv_up
+mpvq '{"command":["seek",32,"absolute"]}' >/dev/null; sleep 1
+bash "$CTL" stop >/dev/null; waitfor 15 run_over
+check "recording not known twice: the first kept" "$(cut -f2,7,8 "$P/keep" | tr '\t' ' ')" "22 ? 1290/?"
+bash "$CTL" play 22 >/dev/null; waitfor 20 mpv_up
+ok "recording not known twice: the second from the first's place" "grep -q '22: from its kept place' '$T/state/player.log'"
+mpvq '{"command":["seek",34,"absolute"]}' >/dev/null; sleep 1
+bash "$CTL" stop >/dev/null; waitfor 15 run_over
+rm -f "$T/dvrdown" "$T/dbwrite"
+p2=$(cut -f3 "$P/keep"); p2=${p2%.*}
+kept22() { [ "$(cut -f2 "$P/keep" 2>/dev/null)" = 22 ] && cut -f8 "$P/keep" | grep -Eqx "$1"; }
+ok "recording not known twice: the second kept, still not known" "kept22 '1290\\+[0-9]+/\\?'"
+bash "$CTL" boot >/dev/null 2>&1
+ok "recording not known twice: saved once it answers ($p2 s)" "grep -q '22: stopped at $p2 of 50 s: position saved' '$T/state/player.log' && [ ! -e '$P/keep' ]"
+rm -f "$T/dvr"
+# the box's player plays the item when it is opened here: stopped first, its own place
+# (saved as it stops: 1200 frames) is where this play starts ((1200-240)/24 = 40 s), and
+# what a kept place of this play is compared against
+reset_logs; : >"$T/state/player.log"; touch "$T/mpbusy"
+echo '30|1200@@@NULL@@@2@@@x@@@devhostname@@@x@@@24@@@x@@@' >"$T/mpsave"
+bash "$CTL" open 30 >/dev/null; waitfor 20 mpv_up
+rm -f "$T/mpsave"
+ok "box's player stopped first: from its new place (40 s)" "grep -q 'movie-play.* -k\|^-k' '$T/movieplay.log' && grep -q -- '--start=40 .*Eleven.mkv' '$T/mpvargs.log'"
+check "box's player stopped first: its mark is the one found" "$(cut -f6 "$P/list")" "1200/-"
+mpvq '{"command":["seek",42,"absolute"]}' >/dev/null; sleep 1
+touch "$T/dbwrite"; bash "$CTL" stop >/dev/null; waitfor 15 run_over; rm -f "$T/dbwrite"
+ok "box's player stopped first: ours kept" "kept30 0"
+bash "$CTL" boot >/dev/null 2>&1
+ok "box's player stopped first: ours saved over its place" "grep -q '30: stopped at 4[0-9] of 60 s: position saved' '$T/state/player.log' && [ ! -e '$P/keep' ]"
+setmark 30 ''
 # a play asked for while the kept places are tried (writes slow): the round ends after
 # the one in hand, the play starts, the rest wait untried
 reset_logs; : >"$T/state/player.log"

@@ -361,7 +361,10 @@ box's files are not changed. The recording guard above still applies (`<verb>=re
   play) and MythTV's player or live TV (`mfe:play stop` when the status line says `active`/`paused (MFE)`). Each puts
   the screen back on its way out, in the background (movie-play's exit: `xres -lock -d 0 hd 60` and `winctl a
   Frontend`; an app's launcher: `xres -lock 0`, and `xres hd 60` with 4K on), so the run then waits (up to 15 s) until
-  no `movie-play`, `mythavtest`, `modbrowser` or `xres` process is left before it sets the screen.
+  no `movie-play`, `mythavtest`, `modbrowser`, `xres` or `bookmark-manage.sh` process is left before it sets the
+  screen. The box's player and MythTV save their own place as they stop, so when anything was stopped the items'
+  marks are read again: an item opened here while it plays there continues where it was stopped. The recordings'
+  own marks and the kept places (below) are read after the stop for the same reason.
 - **Queue:** `open` and `startover` of an episode add the same title's later episodes (season, then episode; not
   category 6; at most 60; one copy per season and episode, so a `By App` copy is skipped). Two shows of one name
   stay apart when both have an online id (`inetref`; only its number counts, the part after the last `_`, since
@@ -413,7 +416,8 @@ box's files are not changed. The recording guard above still applies (`<verb>=re
   Each kept place carries the marks its play found (the box's bookmark, and a recording's own mark): it is used
   and written only while the item's marks are still those, or already show the place itself (a save that went
   partly in). Else another player saved a newer mark meanwhile (the box's player; MythTV's Recordings for a
-  recording) and the kept place is dropped, in the log, rather than written over it. A play whose item can't be
+  recording) and the kept place is dropped, in the log, rather than written over it. A mark a play could not read
+  (its question got no answer) stays "not known" with the place and is not compared. A play whose item can't be
   looked up (after one longer try) is not started, and not handed to the box's player either.
 - **Home and Stop:** the box's Home (`mainmenu.sh`) kills every process whose `ps ax | colrm 200` line matches
   `mpv ` or ends in `mpv`, so it ends ours too (intended). The run (`bash chewbox-ctl.sh player-run ...`) and its
