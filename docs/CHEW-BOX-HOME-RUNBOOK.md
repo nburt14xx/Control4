@@ -332,6 +332,10 @@ Play a movie 2 minutes, stop, go Home. Wait a minute.
   ~/.chewbox/front.log; tail -n 30 /.t/mythavtest.log` (bundle 1.4.3 writes
   front.log). For "audio not configured" add `/opt/System/bin/audio-setup.sh ad;
   /opt/System/bin/Mysql -N "select data from settings where value='AudioOutputDevice'"`.
+- A film with the "audio not configured" dialog and no sound (bundle 1.4.4):
+  `bash ~/chewbox/bin/chewbox-ctl.sh audioshare on`, then play it again.
+  **Pass:** sound, no dialog; `audioshare=yes` in `status`. **Undo:**
+  `audioshare off`.
 
 ## Stage 6. Playlists, Search, Movies
 

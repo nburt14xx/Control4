@@ -498,6 +498,22 @@ What 1.4.0 does about all this (ours):
   (rate switching off, probably set the day before), `stickyfps="y"`, `switch4k="y"`, `mpswitch4k="y"`,
   `stswitch4k="n"`, `mfegui4k="n"`, `srecqual=""` (apps open at 60), `~/.xresrc fps=24.00`. After: as planned, all six
   checked, `fps=60.00`.
+- **Sound (6 Dec 2026):** the sound server is **PipeWire** (`pactl` says so; no `pulseaudio` process), and it holds the
+  HDMI device open all the time (`/dev/snd/pcmC1D3p held by: pipewire`). The apps and MythTV's own player go through it.
+  The film player's wrapper (`mythavtest`) does not: on an M2 with `passthru=""` it takes the passthrough path, writes
+  `AudioOutputDevice=ALSA:hdmi:CARD=PCH,DEV=0` to the database and opens that device directly (`pasuspender` only
+  when a `pulseaudio` process exists, so never here). The open fails, `ALSA: snd_pcm_open(...): Device or resource
+  busy`, and MythTV logs `Disabling Audio, reason is: AudioOutput has not been successfully configured` (the dialog
+  on the TV). The database has every passthrough flag at 0 and `MaxChannels=2`; the encoder's ELD offers LPCM,
+  2 channels, 48 kHz only (so the whole chain is stereo PCM, whatever the box is told). Fix: `chewbox-ctl.sh
+  audioshare on` (helper 1.4.4) redefines the `hdmi` ALSA device in `~/.asoundrc` as the PipeWire plugin, which
+  the box has (`libasound_module_pcm_pipewire.so`, `/etc/alsa/conf.d/99-pipewire-default.conf`).
+- **Rate rule (6 Dec 2026):** `movie-play` picks the rate by folder: `Stream Recordings`, `Trailers`, `Series` get
+  1080p60, DVDs 59.94, everything else the default 23.97; only the 4K path (`use4k=y`) uses the measured
+  `vidfps`. A stream recording added to the movie library is a link in `Top/Movies` to the file in `Stream
+  Recordings`, and `dirname` sees `Movies`: a 30 fps recording then plays at 23.98 Hz (skipped frames). With
+  `switch4k=y` it plays at 2160p30 (the JAP's 4K limit), so `switch4k` was set back to `y` on the box; the
+  proper rule (measured rate for every library video) is a roadmap item.
   Streaming apps ask for their own rate when they open (`xres $appfps`, modbrowser:2797): 60, or 23.98 when the
   stream-recording quality `srecqual` is 6, 7 or 8. Which of these the box actually runs at while an app streams:
   **box**.

@@ -27,7 +27,7 @@ export PATH="$T/fake:$PATH" CHEWBOX_UI="$H/braun" CHEWBOX_HOME="$H/chewbox" CHEW
   CHEWBOX_HTSRV="$T/htsrv" CHEWBOX_AUTOSTART="$H/.config/autostart" CHEWBOX_STATE="$H/.chewbox" \
   CHEWBOX_PROFILE="$H/.config/braun-kiosk" CHEWBOX_OLDPROFILE="$T/tmp-braun-kiosk" CHEWBOX_THUMBS="$H/braun/thumbs" \
   CHEWBOX_ARTDIR="$T/art" CHEWBOX_MAINMENU="$T/mainmenu.sh" CHEWBOX_SYSCPU="$T/cpu" CHEWBOX_WATCH_SECS=3600 \
-  CHEWBOX_BACKUP="$H/chewbox/backup" CHEWBOX_MODBROWSER="$T/modbrowser"
+  CHEWBOX_BACKUP="$H/chewbox/backup" CHEWBOX_MODBROWSER="$T/modbrowser" CHEWBOX_ASOUNDRC="$H/.asoundrc"
 cp "$HERE/fixtures/modbrowser-standin.sh" "$T/modbrowser"
 mkdir -p "$T/htsrv" "$T/art" "$H/.config/autostart" "$H/bin" "$H/braun"
 echo 'chrome -k' >"$T/mainmenu.sh"
@@ -60,8 +60,10 @@ check "old autostart entry out (kept)" "$(ls "$H/.config/autostart" | tr '\n' ' 
 check "profile copied from /tmp" "$(cat "$H/.config/braun-kiosk/Default/Preferences" 2>/dev/null)" prefs
 check "stock Home warned" "$(echo "$out" | grep -c 'apply-braun-hook.sh')" 1
 check "app highlight offered" "$(echo "$out" | grep -c 'apply-appnav.sh')" 1
+check "film sound offered" "$(echo "$out" | grep -c 'audioshare on')" 1
+check "installer never writes .asoundrc" "$([ -e "$H/.asoundrc" ] && echo there || echo none)" none
 check "installer never edits the box's modbrowser" "$(grep -c CHEWBOX-APPNAV "$T/modbrowser")" 0
-check "version shown" "$(echo "$out" | grep -c '^Installed (version 1\.4\.3)')" 1
+check "version shown" "$(echo "$out" | grep -c '^Installed (version 1\.4\.4)')" 1
 check "restart the box's way" "$(echo "$out" | grep -c 'boot r')" 1
 check "no box file edited" "$(cat "$T/mainmenu.sh")" "chrome -k"
 sleep 0.3

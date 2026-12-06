@@ -35,13 +35,15 @@
 #   chewbox-ctl.sh watch                   keep-alive loop started by braun-launch.sh (see watch_loop)
 #   chewbox-ctl.sh health                  load, database pile-up and screen mode (see health); safe
 #                                          while the box is overloaded
+#   chewbox-ctl.sh audioshare on|off|status   sound for library films on this PipeWire box: route the
+#                                          film player's HDMI device through PipeWire (see audioshare)
 #   chewbox-ctl.sh glide up|down|left|right|stop   Mouse Mode: glide the pointer while an arrow is
 #                                          held, until "stop" (the driver sends both; see glide)
 #
 # Every set command prints the full status afterwards, so callers need one request.
 
 export PATH=/opt/System/bin:$PATH:/usr/local/bin:/usr/bin:/bin
-VERSION=1.4.3
+VERSION=1.4.4
 STATE=${CHEWBOX_STATE:-/home/mythtv/.chewbox}
 SYSCPU=${CHEWBOX_SYSCPU:-/sys/devices/system/cpu}
 THUMBS=${CHEWBOX_THUMBS:-/home/mythtv/braun/thumbs}
@@ -50,6 +52,8 @@ HTSRV=${CHEWBOX_HTSRV:-/.t/htsrv}
 UI=${CHEWBOX_UI:-/home/mythtv/braun}
 MAINMENU=${CHEWBOX_MAINMENU:-/opt/System/bin/mainmenu.sh}
 MODBROWSER=${CHEWBOX_MODBROWSER:-/opt/System/bin/modbrowser}
+ASOUNDRC=${CHEWBOX_ASOUNDRC:-/home/mythtv/.asoundrc}
+BACKUP=${CHEWBOX_BACKUP:-/home/mythtv/chewbox/backup}
 XLOCKDIR=${CHEWBOX_XLOCKDIR:-/tmp}
 HERE=$(dirname "$(readlink -f "$0")")
 LAUNCH=${CHEWBOX_LAUNCH:-$HERE/braun-launch.sh}
@@ -577,6 +581,71 @@ appnav_state() {
   grep -q 'CHEWBOX-APPNAV' "$MODBROWSER" && echo yes || echo no
 }
 
+# ---------------------------------------------------------------- audioshare
+# Sound for library films and shows outside the Series folder. The box's film player
+# (the mythavtest wrapper) opens the HDMI sound device "hdmi:CARD=PCH,DEV=0" directly,
+# the way it did with PulseAudio (which it paused first). This box runs PipeWire, which
+# keeps that device open, so the direct open fails ("Device or resource busy") and the
+# player shows "audio not configured" and plays mute. Everything else (the apps,
+# MythTV's own player) goes through PipeWire. "audioshare on" writes a block to
+# ~/.asoundrc that sends that device name through PipeWire too (the pipewire ALSA
+# plugin, present on the box). Passthrough is off in the box's database and the Just Add
+# Power link takes 2-channel PCM only, so nothing is lost. Nothing of the box is edited;
+# any other content of ~/.asoundrc is kept (a copy goes to the backup folder first).
+AS_BEGIN='# CHEWBOX-AUDIOSHARE begin (chewbox-ctl.sh audioshare on; remove with: audioshare off)'
+AS_END='# CHEWBOX-AUDIOSHARE end'
+audioshare_block() {
+  cat <<EOF2
+$AS_BEGIN
+# The box's film player opens "hdmi:CARD=PCH,DEV=0" directly, but PipeWire holds that
+# HDMI device, so the open fails and the player plays mute. This sends that device
+# name through PipeWire instead, as Netflix and MythTV's own player already go.
+pcm.!hdmi {
+  @args [ CARD DEV AES0 AES1 AES2 AES3 ]
+  @args.CARD { type string default "PCH" }
+  @args.DEV { type integer default 0 }
+  @args.AES0 { type string default "" }
+  @args.AES1 { type string default "" }
+  @args.AES2 { type string default "" }
+  @args.AES3 { type string default "" }
+  type pipewire
+  hint { show on description "HDMI through PipeWire (Chew Box)" }
+}
+$AS_END
+EOF2
+}
+audioshare_state() {
+  [ -e "$ASOUNDRC" ] || { echo no; return; }
+  grep -q 'CHEWBOX-AUDIOSHARE begin' "$ASOUNDRC" 2>/dev/null && echo yes || echo no
+}
+audioshare_strip() {   # the file without our block, on stdout
+  [ -e "$ASOUNDRC" ] || return 0
+  awk '/CHEWBOX-AUDIOSHARE begin/ { skip = 1 } !skip { print } /CHEWBOX-AUDIOSHARE end/ { skip = 0 }' "$ASOUNDRC"
+}
+audioshare() {
+  local tmp rest
+  case "$1" in
+    on)
+      if [ -e "$ASOUNDRC" ] && [ "$(audioshare_state)" = no ]; then
+        mkdir -p "$BACKUP" 2>/dev/null
+        cp -p "$ASOUNDRC" "$BACKUP/asoundrc.$(date +%Y%m%d-%H%M%S)" 2>/dev/null || { echo "audioshare=failed"; return 1; }
+      fi
+      tmp=$(mktemp "${ASOUNDRC}.XXXXXX") || { echo "audioshare=failed"; return 1; }
+      { audioshare_strip; audioshare_block; } >"$tmp" && mv -f "$tmp" "$ASOUNDRC" || { rm -f "$tmp"; echo "audioshare=failed"; return 1; }
+      ;;
+    off)
+      if [ -e "$ASOUNDRC" ]; then
+        rest=$(audioshare_strip)
+        if [ -z "$(printf '%s' "$rest" | tr -d '[:space:]')" ]; then rm -f "$ASOUNDRC"
+        else printf '%s\n' "$rest" >"$ASOUNDRC"; fi
+      fi
+      ;;
+    ""|status) ;;
+    *) echo "audioshare=bad-argument"; return 2 ;;
+  esac
+  echo "audioshare=$(audioshare_state)"
+}
+
 # ---------------------------------------------------------------- health
 # A quick look at what took the box down in Dec 2026, safe to run while the box is
 # overloaded: it reads only /proc, asks the database one question without the
@@ -607,6 +676,7 @@ print_status() {
   echo "thumbs=$(thumbs_count)"
   echo "homehook=$(homehook_state)"
   echo "appnav=$(appnav_state)"
+  echo "audioshare=$(audioshare_state)"
   rec_lines | grep '^recording='
 }
 
@@ -748,6 +818,7 @@ case "$1 $2" in
   "stop ")           stop_alt ;;
   "watch ")          watch_loop ;;
   "health ")         health ;;
+  "audioshare "*)    audioshare "$2" ;;
   "glide "*)         glide "$2" ;;
   "boot ")
     link_fix
@@ -757,6 +828,6 @@ case "$1 $2" in
     thumbs_start
     print_status ;;
   *)
-    echo "usage: $(basename "$0") status | upscale on|off|toggle | perf on|off|toggle | thumbs | library | startover <id> | play <id> | open <id> | front | mythtv | rec | stop | boot | watch | health | glide up|down|left|right|stop" >&2
+    echo "usage: $(basename "$0") status | upscale on|off|toggle | perf on|off|toggle | thumbs | library | startover <id> | play <id> | open <id> | front | mythtv | rec | stop | boot | watch | health | audioshare on|off|status | glide up|down|left|right|stop" >&2
     exit 2 ;;
 esac
