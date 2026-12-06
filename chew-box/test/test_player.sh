@@ -80,8 +80,29 @@ case "$q" in *"left join recordedmarkup"*) [ -e "$FAKEDB/dvrdown" ] && exit 1 ;;
 # the item question slow (itemslow): 2 s
 case "$q" in *"from videometadata vm where vm.intid="*) [ -e "$FAKEDB/itemslow" ] && sleep 2 ;; esac
 case "$q" in insert*|delete*) [ -e "$FAKEDB/dbwrite" ] && exit 1 ;; esac
+# writes that take 3 s (writeslow)
+case "$q" in insert*|delete*) [ -e "$FAKEDB/writeslow" ] && sleep 3 ;; esac
+# remember: what is saved or cleared is what the next question finds (vm's bookmark
+# data, the recording's mark in dvr)
+setbm() { awk -F'|' -v OFS='|' -v i="$1" -v d="$2" '$1 == i { $5 = d } { print }' "$FAKEDB/vm" >"$FAKEDB/vm.n" && mv "$FAKEDB/vm.n" "$FAKEDB/vm"; }
+setdvr() { [ -e "$FAKEDB/dvr" ] && awk -v h="$1" -v m="$2" '$1 == h { $2 = m } { print }' "$FAKEDB/dvr" >"$FAKEDB/dvr.n" && mv "$FAKEDB/dvr.n" "$FAKEDB/dvr"; }
+if [ -e "$FAKEDB/remember" ]; then
+  case "$q" in
+    *"insert into bookmarkdb"*)
+      setbm "$(echo "$q" | sed -n 's/.*where intid=\([0-9]*\) and.*/\1/p')" "$(echo "$q" | sed -n "s/.*concat('\([0-9]*\)@@@'.*/\1/p")@@@NULL@@@2@@@x@@@devhostname@@@x@@@x@@@x@@@" ;;
+    "delete from bookmarkdb where signature in"*)
+      setbm "$(echo "$q" | sed -n 's/.*where intid=\([0-9]*\)).*/\1/p')" "" ;;
+    *"into recordedmarkup"*)
+      setdvr "$(echo "$q" | sed -n "s/.*basename=x'\([0-9a-f]*\)'.*/\1/p" | tr a-f A-F)" "$(echo "$q" | sed -n 's/.*select chanid,starttime,\([0-9]*\),2,NULL.*/\1/p')" ;;
+    "delete from recordedmarkup where type='2' and (chanid,starttime) in (select chanid,starttime from recorded where basename="*)
+      setdvr "$(echo "$q" | sed -n "s/.*basename=x'\([0-9a-f]*\)'.*/\1/p" | tr a-f A-F)" 0 ;;
+  esac
+fi
 row() { awk -F'|' -v OFS='\037' -v i="$1" '$1 == i { print $1, $2, $3, $4, $5 }' "$FAKEDB/vm"; }
 case "$q" in
+  "select ifnull((select substring_index(b.data,'@@@',1)"*)
+    id=$(echo "$q" | sed -n 's/.*vm\.intid=\([0-9]*\).*/\1/p')
+    awk -F'|' -v i="$id" '$1 == i { d = $5; sub(/@@@.*/, "", d); print d }' "$FAKEDB/vm" ;;
   *"from videometadata vm, videometadata cur where cur.intid="*)
     id=$(echo "$q" | sed -n 's/.*cur\.intid=\([0-9]*\).*/\1/p')
     awk -F'|' -v OFS='\037' -v i="$id" '
@@ -339,7 +360,7 @@ CHEWBOX_MPV="$T/none" bash "$CTL" status | grep -q '^cbplayer=n/a$'; check "no m
 # ---- positions left by a run that died with the box: saved at boot
 reset_logs
 mkdir -p "$P"
-printf '0\t10\t0\t23.976\t-\t%s\n' "$S/Stream Recordings/Love Hard.mkv" >"$P/list"
+printf '0\t10\t0\t23.976\t-\t1440/-\t%s\n' "$S/Stream Recordings/Love Hard.mkv" >"$P/list"
 printf '0 40.000 70.000 -\n' >"$P/pos"
 bash "$CTL" boot >/dev/null 2>&1
 ok "recover: saved at boot" "grep -q \"concat('959@@@'\" '$T/bmsave.log'"
@@ -527,21 +548,50 @@ check "watcher: an mpv that names no entries" "$(watchrun "$(pp 1 playlist-pos 0
   '{"event":"end-file","reason":"quit"}')" "0 31.500 50.000 stop|1 33.000 50.000 quit|"
 check "watcher: paused flag gone at the end" "$(ls "$W/paused" 2>/dev/null)" ""
 
+# ---- a kept place against the item's marks now (kept_fresh), and what it is compared
+# with from then on (kept_marks)
+fresh() { ( source "$T/fns.sh"; kept_fresh "$@" && echo yes || echo no ); }
+check "fresh: marks as they were" "$(fresh 1440/- save 960 - 1440/-)" yes
+check "fresh: its own mark (a save partly in)" "$(fresh 1440/- save 960 - 960/-)" yes
+check "fresh: a newer mark (the box's player)" "$(fresh 1440/- save 960 - 2000/-)" no
+check "fresh: cleared since (watched to the end elsewhere)" "$(fresh 1440/- save 960 - -/-)" no
+check "fresh: to the end, cleared already" "$(fresh 1440/- end 0 - -/-)" yes
+check "fresh: a recording's newer mark (MythTV)" "$(fresh 1440/600 save 960 y 1440/700)" no
+check "fresh: a recording's own mark, ours" "$(fresh 1440/600 save 960 y 1440/960)" yes
+check "fresh: a recording's mark cleared, to the end" "$(fresh 1440/600 end 0 y -/0)" yes
+check "fresh: not known then" "$(fresh '?/?' save 960 y 5/5)" yes
+check "fresh: not known now" "$(fresh 1440/600 save 960 y '?/?')" yes
+check "fresh: a list, any of it" "$(fresh 1440+960/- save 1100 - 960/-)" yes
+check "fresh: not a recording, its mark not asked" "$(fresh 1440/- save 960 - 1440/5)" yes
+check "fresh: kept with no marks (older line)" "$(fresh '' save 960 - 1/-)" yes
+km() { ( source "$T/fns.sh"; kept_marks "$@" ); }
+check "kept marks: a save, a recording" "$(km 1440/600 1440/600 save 960 y)" "1440+960/600+960"
+check "kept marks: to the end, a film" "$(km 1440/- 1440/- end 0 -)" "1440+-/-"
+check "kept marks: not known then" "$(km '?/?' 1440/600 save 960 y)" "1440+960/600+960"
+check "kept marks: none known" "$(km '?/?' '?/?' end 0 '?')" "-/0"
+
 # ---- the database not answering: the place is kept (~/.chewbox/player/keep) until it
-# answers again; it is tried at the end of a later play (once the screen is back) and at
-# boot, never while a play waits on it; a newer place of the item replaces it
-kept30() { awk -F'\t' -v t="$1" '$1 == t && $2 == 30 && $8 ~ /Ocean/' "$P/keep" 2>/dev/null | grep -q .; }
+# answers again; it is where the item's next play starts, it goes in at the end of a later
+# play (once the screen is back) and at boot, never while a play waits on it; a newer
+# place of the item replaces it, a newer mark saved by another player drops it
+# (the run's end: kept places are tried after the screen is back, the run lock still held)
+run_over() { run_done && flock -n "$P/run.lock" true 2>/dev/null; }
+kept30() { awk -F'\t' -v t="$1" '$1 == t && $2 == 30 && $9 ~ /Ocean/' "$P/keep" 2>/dev/null | grep -q .; }
+keepline() { printf '%s\t%s\t%s\t%s\t-\t%s\t%s\t%s\t%s\n' "$@" >>"$P/keep"; }  # tries id pos dur fps rec marks file
+O="$S/Videos/Ocean's Eleven.mkv"
+setmark() { awk -F'|' -v OFS='|' -v i="$1" -v d="$2" '$1 == i { $5 = d } { print }' "$T/vm" >"$T/vm.n" && mv "$T/vm.n" "$T/vm"; }
 reset_logs; : >"$T/state/player.log"
 bash "$CTL" open 30 >/dev/null; waitfor 20 mpv_up
 mpvq '{"command":["seek",33,"absolute"]}' >/dev/null; sleep 2
 touch "$T/dbwrite"
-bash "$CTL" stop >/dev/null; waitfor 15 run_done
+bash "$CTL" stop >/dev/null; waitfor 15 run_over
 ok "db down: said so" "grep -q '30: stopped at 3[0-9] s: the database did not answer, not saved' '$T/state/player.log'"
 ok "db down: the place kept" "kept30 0"
+check "db down: kept with the marks its play found (none)" "$(cut -f8 "$P/keep")" "-/-"
 ok "db down: the play's files gone" "[ ! -e '$P/pos' ] && [ ! -e '$P/list' ]"
 # still down at the next play (not even the item answers): kept, untried
 rm -f "$T/dbwrite"; touch "$T/dbdown"; reset_logs
-bash "$CTL" open 10 >/dev/null; waitfor 15 run_done
+bash "$CTL" open 10 >/dev/null; waitfor 15 run_over
 rm -f "$T/dbdown"
 ok "db still down: the next play not played" "grep -q '10: the database did not answer: not played' '$T/state/player.log'"
 ok "db still down: the place still kept, untried" "kept30 0 && ! grep -q '30: a kept place, tried again' '$T/state/player.log'"
@@ -550,36 +600,139 @@ reset_logs
 bash "$CTL" open 10 >/dev/null; waitfor 20 mpv_up
 ok "db back: not tried while the play starts" "! grep -qs 'intid=30 and' '$T/bmsave.log'"
 ok "db back: the new play goes on" "grep -q 'Love Hard' '$P/list'"
-bash "$CTL" stop >/dev/null; waitfor 15 run_done
+bash "$CTL" stop >/dev/null; waitfor 15 run_over
 ok "db back: saved at the end of the play" "grep -q 'intid=30 and' '$T/bmsave.log'"
 ok "db back: no longer kept" "[ ! -e '$P/keep' ]"
 # writes refused though the database answers: tried, counted; given up after 3 tries
 reset_logs; : >"$T/state/player.log"
-printf '1\t30\t40.000\t60.000\t-\t24.000\t-\t%s\n' "$S/Videos/Ocean's Eleven.mkv" >"$P/keep"
+keepline 1 30 40.000 60.000 24.000 - -/- "$O"
 touch "$T/dbwrite"
 bash "$CTL" boot >/dev/null 2>&1
 ok "kept: tried at boot, counted" "kept30 2"
 bash "$CTL" boot >/dev/null 2>&1
 rm -f "$T/dbwrite"
 ok "kept: given up after 3 tries" "[ ! -e '$P/keep' ] && grep -q '30: a kept place, not taken after 3 tries: given up' '$T/state/player.log'"
-# a newer place of the item (saved at the end of its next play) replaces the kept one
+# the first one not taken ends the round: the others wait, their tries not counted
+reset_logs; : >"$T/state/player.log"
+keepline 0 30 40.000 60.000 24.000 - -/- "$O"; keepline 0 60 15.000 20.000 23.976 - -/- "$S/Videos/Elf.mkv"
+touch "$T/dbwrite"
+bash "$CTL" boot >/dev/null 2>&1
+rm -f "$T/dbwrite"
+check "kept: one not taken ends the round" "$(cut -f1,2 "$P/keep" | tr '\t\n' ': ')" "1:30 0:60 "
+ok "kept: the next untried" "! grep -q '60: a kept place, tried again' '$T/state/player.log'"
+rm -f "$P/keep"
+# the next play of the item starts from its kept place (40 s at 24 fps: 960 frames, less
+# 240: 30 s); stopped before 30 s, the mark is left as it was: the kept place, which goes
+# in at the end; a save of the item's next play replaces it
+reset_logs; : >"$T/state/player.log"
+keepline 0 30 40.000 60.000 24.000 - -/- "$O"
+bash "$CTL" open 30 >/dev/null; waitfor 20 mpv_up
+ok "kept: the next play starts from it" "grep -q -- '--start=30 .*Eleven.mkv' '$T/mpvargs.log' && grep -q '30: from its kept place (30 s)' '$T/state/player.log'"
+ok "kept: the play says so" "grep -q '30: playing (open; 1 in the queue; from 30 s)' '$T/state/player.log'"
+check "kept: its marks go on with the item" "$(cut -f6 "$P/list")" "-+960/-"
+mpvq '{"command":["seek",10,"absolute"]}' >/dev/null; sleep 2
+bash "$CTL" stop >/dev/null; waitfor 15 run_over
+ok "kept: stopped at 10 s, the kept place goes in" "grep -q '30: stopped at 1[0-9] s: mark left as it was' '$T/state/player.log' && grep -q \"concat('960@@@'\" '$T/bmsave.log' && [ ! -e '$P/keep' ]"
 reset_logs
-printf '0\t30\t40.000\t60.000\t-\t24.000\t-\t%s\n' "$S/Videos/Ocean's Eleven.mkv" >"$P/keep"
+keepline 0 30 40.000 60.000 24.000 - -/- "$O"
 bash "$CTL" open 30 >/dev/null; waitfor 20 mpv_up
 mpvq '{"command":["seek",33,"absolute"]}' >/dev/null; sleep 2
-bash "$CTL" stop >/dev/null; waitfor 15 run_done
+bash "$CTL" stop >/dev/null; waitfor 15 run_over
 check "kept: replaced by the newer place (one save)" "$(grep -c 'intid=30 and' "$T/bmsave.log")" 1
 mark=$(sed -n "s/.*concat('\([0-9]*\)@@@'.*/\1/p" "$T/bmsave.log")
 ok "kept: the newer place ($mark frames)" "[ '$mark' -ge 790 ] && [ '$mark' -le 900 ]"
 ok "kept: none left" "[ ! -e '$P/keep' ]"
 # saved at boot when the database answers
 reset_logs
-printf '0\t30\t40.000\t60.000\t-\t24.000\t-\t%s\n' "$S/Videos/Ocean's Eleven.mkv" >"$P/keep"
+keepline 0 30 40.000 60.000 24.000 - -/- "$O"
 bash "$CTL" boot >/dev/null 2>&1
 ok "kept: saved at boot" "grep -q \"concat('960@@@'\" '$T/bmsave.log' && [ ! -e '$P/keep' ]"
+# a save that went partly in (its mark already there): still the item's latest
+reset_logs; setmark 30 '960@@@NULL@@@2@@@x@@@devhostname@@@x@@@24@@@x@@@'
+keepline 0 30 40.000 60.000 24.000 - -/- "$O"
+bash "$CTL" boot >/dev/null 2>&1
+ok "kept: partly in, saved" "grep -q \"concat('960@@@'\" '$T/bmsave.log' && [ ! -e '$P/keep' ]"
+# a newer mark saved since by the box's player (1200 frames): the kept place dropped, at
+# boot and at the item's next play, which starts from that mark ((1200-240)/24 = 40 s)
+reset_logs; : >"$T/state/player.log"; setmark 30 '1200@@@NULL@@@2@@@x@@@devhostname@@@x@@@24@@@x@@@'
+keepline 0 30 40.000 60.000 24.000 - -/- "$O"
+bash "$CTL" boot >/dev/null 2>&1
+ok "newer mark: not saved over at boot" "! grep -qs 'intid=30 and' '$T/bmsave.log'"
+ok "newer mark: the kept place dropped" "[ ! -e '$P/keep' ] && grep -q '30: a newer mark went in since its place was kept: the kept place dropped' '$T/state/player.log'"
+reset_logs; : >"$T/state/player.log"
+keepline 0 30 40.000 60.000 24.000 - -/- "$O"
+bash "$CTL" open 30 >/dev/null; waitfor 20 mpv_up
+ok "newer mark: the next play starts from it (40 s)" "grep -q -- '--start=40 .*Eleven.mkv' '$T/mpvargs.log'"
+ok "newer mark: the kept place dropped at the start" "[ ! -e '$P/keep' ] && grep -q '30: a newer mark went in' '$T/state/player.log'"
+bash "$CTL" stop >/dev/null; waitfor 15 run_over
+setmark 30 ''
+# Start Over: the kept place dropped
+reset_logs; : >"$T/state/player.log"
+keepline 0 30 40.000 60.000 24.000 - -/- "$O"
+bash "$CTL" startover 30 >/dev/null; waitfor 20 mpv_up
+ok "start over: from the start" "! grep -q -- '--start' '$T/mpvargs.log'"
+ok "start over: the kept place dropped" "[ ! -e '$P/keep' ] && grep -q '30: start over: its kept place dropped' '$T/state/player.log'"
+bash "$CTL" stop >/dev/null; waitfor 15 run_over
+# a TV recording: MythTV's Recordings saved a newer mark of its own (900): dropped; with
+# the mark it was kept against (600): saved, the recording's own mark too
+hx=$(printf '%s' s1e2.mp4 | od -An -v -tx1 | tr -d ' \n'); HX=$(echo "$hx" | tr a-f A-F)
+reset_logs; : >"$T/state/player.log"; echo "$HX 900" >"$T/dvr"
+keepline 0 22 35.000 50.000 30.000 y 1290/600 "$S/Series/Show/s1e2.mp4"
+bash "$CTL" boot >/dev/null 2>&1
+ok "recording, newer mark: not saved over" "! grep -qs 'intid=22 and' '$T/bmsave.log' && [ ! -e '$P/keep' ]"
+reset_logs; echo "$HX 600" >"$T/dvr"
+keepline 0 22 35.000 50.000 30.000 y 1290/600 "$S/Series/Show/s1e2.mp4"
+bash "$CTL" boot >/dev/null 2>&1
+ok "recording, its mark unchanged: saved" "grep -q 'intid=22 and' '$T/bmsave.log' && grep -q 'select chanid,starttime,1050,2,NULL' '$T/dvrsave.log' && [ ! -e '$P/keep' ]"
+# kept at a play's start, the recording's own place: 35 s as it is (no step back)
+reset_logs; : >"$T/state/player.log"
+keepline 0 22 35.000 50.000 30.000 y 1290/600 "$S/Series/Show/s1e2.mp4"
+bash "$CTL" play 22 >/dev/null; waitfor 20 mpv_up
+ok "recording: the next play starts from its kept place" "grep -q -- '--start=35 $S/Series/Show/s1e2.mp4' '$T/mpvargs.log'"
+check "recording: its marks go on" "$(cut -f6 "$P/list")" "1290+1050/600+1050"
+bash "$CTL" stop >/dev/null; waitfor 15 run_over
+rm -f "$T/dvr" "$P/keep"
+# the database remembering what it is given: a save not taken, then the item's next play
+# (from the kept place), stopped where a save is taken: the newer place in, nothing kept
+reset_logs; : >"$T/state/player.log"; touch "$T/remember"
+bash "$CTL" open 30 >/dev/null; waitfor 20 mpv_up
+mpvq '{"command":["seek",40,"absolute"]}' >/dev/null; sleep 2
+touch "$T/dbwrite"; bash "$CTL" stop >/dev/null; waitfor 15 run_over; rm -f "$T/dbwrite"
+bash "$CTL" open 30 >/dev/null; waitfor 20 mpv_up
+ok "remembered: the next play from the kept place" "grep -q -- '--start=3[0-4] .*Eleven.mkv' '$T/mpvargs.log'"
+mpvq '{"command":["seek",34,"absolute"]}' >/dev/null; sleep 2
+bash "$CTL" stop >/dev/null; waitfor 15 run_over
+m=$(awk -F'|' '$1 == 30 { sub(/@@@.*/, "", $5); print $5 }' "$T/vm")
+ok "remembered: the newer place in ($m frames)" "[ '$m' -ge 816 ] && [ '$m' -le 936 ] && [ ! -e '$P/keep' ]"
+rm -f "$T/remember"; setmark 30 ''
+# a play asked for while the kept places are tried (writes slow): the round ends after
+# the one in hand, the play starts, the rest wait untried
+reset_logs; : >"$T/state/player.log"
+keepline 0 30 40.000 60.000 24.000 - -/- "$O"; keepline 0 60 15.000 20.000 23.976 - -/- "$S/Videos/Elf.mkv"
+touch "$T/writeslow"
+( bash "$CTL" boot >/dev/null 2>&1 & )
+waitfor 10 "grep -q '30: a kept place, tried again' '$T/state/player.log'"
+bash "$CTL" open 10 >/dev/null
+waitfor 20 mpv_up; ok "retry: the waiting play starts" "mpv_up"
+rm -f "$T/writeslow"
+ok "retry: the round ended for it" "grep -q 'kept places: a play or a Stop came: the rest later' '$T/state/player.log'"
+check "retry: the rest wait, untried" "$(cut -f1,2 "$P/keep" | tr '\t\n' ': ')" "0:60 "
+bash "$CTL" stop >/dev/null; waitfor 15 run_over
+ok "retry: in at the end of that play" "[ ! -e '$P/keep' ]"
+# a play replaced by a newer one does not try them: the newer one waits for nothing
+reset_logs; : >"$T/state/player.log"
+keepline 0 60 15.000 20.000 23.976 - -/- "$S/Videos/Elf.mkv"
+bash "$CTL" open 30 >/dev/null; waitfor 20 mpv_up
+mpvq '{"command":["seek",33,"absolute"]}' >/dev/null; sleep 2
+first=$(run_pid)
+bash "$CTL" open 10 >/dev/null
+waitfor 25 '[ "$(run_pid)" != "$first" ] && grep -q "Love Hard" "$P/list" 2>/dev/null && mpv_up'
+ok "hand-over: the kept place not tried by the one replaced" "! grep -q '60: a kept place, tried again' '$T/state/player.log'"
+bash "$CTL" stop >/dev/null; waitfor 15 run_over
+ok "hand-over: tried at the end of the newer one" "grep -q '60: a kept place, tried again' '$T/state/player.log' && [ ! -e '$P/keep' ]"
 # and nothing plays when the item can't be looked up
 reset_logs; : >"$T/state/player.log"; touch "$T/dbdown"
-bash "$CTL" open 10 >/dev/null; waitfor 15 run_done
+bash "$CTL" open 10 >/dev/null; waitfor 15 run_over
 rm -f "$T/dbdown"
 ok "db down: not played, said so" "grep -q '10: the database did not answer: not played' '$T/state/player.log'"
 check "db down: no mpv, no screen change" "$(cat "$T/mpvargs.log" "$T/xres.log" 2>/dev/null)" ""

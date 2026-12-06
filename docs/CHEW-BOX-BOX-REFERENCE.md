@@ -403,12 +403,18 @@ box's files are not changed. The recording guard above still applies (`<verb>=re
   for: it changes before the old entry ends, and two Page Downs handled at once skip an entry that never starts). An
   mpv that names no entries is followed by `playlist-pos`, the new entry taken over at the old one's end.
 - **The database not answering** (each question has a time limit, section 11): a place it did not take waits in
-  `~/.chewbox/player/keep` (one line each, the last 30 at most) until it answers again. It is tried at the end of a
-  later play (once the screen and the home screen are back, so no play waits on it) and at boot, each time only
-  after a short question (`select 1`, 3 s) is answered: an outage costs no tries. One the database answers for but
-  still does not take is tried three times, then given up (in the log). A newer place of the same item, saved or
-  cleared, replaces it. A play whose item can't be looked up (after one longer try) is not started, and not handed
-  to the box's player either.
+  `~/.chewbox/player/keep` (one line each, the newest of an item only, the last 30 at most) until it answers again.
+  It is where the item's next play starts (nothing is written for that: the play does not wait), and it goes in at
+  the end of a later play (once the screen and the home screen are back) and at boot, each time only after a short
+  question (`select 1`, 3 s) is answered: an outage costs no tries. The first one the database still does not take
+  ends that round (it is tried three times in all, then given up, in the log); so does a play or a Stop asked for
+  meanwhile, after the one in hand: the rest wait, untried. A run replaced by a newer play does not try them (the
+  newer one waits for its lock). A newer place of the same item, saved or cleared, replaces it; Start over drops it.
+  Each kept place carries the marks its play found (the box's bookmark, and a recording's own mark): it is used
+  and written only while the item's marks are still those, or already show the place itself (a save that went
+  partly in). Else another player saved a newer mark meanwhile (the box's player; MythTV's Recordings for a
+  recording) and the kept place is dropped, in the log, rather than written over it. A play whose item can't be
+  looked up (after one longer try) is not started, and not handed to the box's player either.
 - **Home and Stop:** the box's Home (`mainmenu.sh`) kills every process whose `ps ax | colrm 200` line matches
   `mpv ` or ends in `mpv`, so it ends ours too (intended). The run (`bash chewbox-ctl.sh player-run ...`) and its
   watcher (`python3 -`) never have `mpv ` in their command lines, so they survive it and save; the watcher writes

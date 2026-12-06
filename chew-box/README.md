@@ -130,8 +130,9 @@ Movies played at 23.98 Hz, dropping frames). The Chew Box player:
   last quarter) has its mark cleared; one stopped in its first 30 s keeps the
   mark it had. The new record is written before the old one goes, so a failed
   write never loses the place; when the database does not answer, the place
-  is kept until it does, and saved at the end of a later play or at boot (no
-  play waits on it). A show that is a MythTV TV
+  is kept until it does: the item's next play starts there, and it is saved
+  at the end of a later play or at boot (no play waits on it), unless another
+  player saved a newer mark of the item meanwhile. A show that is a MythTV TV
   recording (its library file is a link to the recording's file) keeps its
   place with the recording, as the box does: it starts from the recording's
   own mark and saves there too (and in bookmarkdb, for Continue Watching). It

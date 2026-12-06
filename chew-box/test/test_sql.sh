@@ -134,11 +134,18 @@ run "bm_save 22 300 29.97 $D y"
 
 # ---- the queue: a recording's own mark is where it starts (player_dvr)
 mkdir -p "$T/state/player"
-printf '0\t22\t0\t29.970\t-\t/s/DVR/1051_20261101200000.ts\n1\t23\t0\t-\t-\t/s/DVR/1051_20261108200000.ts\n2\t24\t45\t-\t-\t/s/The Show/s1e4.mkv\n3\t50\t0\t29.970\t-\t/s/DVR/1051_20261101.ts\n' >"$T/state/player/list"
+printf '0\t22\t0\t29.970\t-\t-/-\t/s/DVR/1051_20261101200000.ts\n1\t23\t0\t-\t-\t-/-\t/s/DVR/1051_20261108200000.ts\n2\t24\t45\t-\t-\t-/-\t/s/The Show/s1e4.mkv\n3\t50\t0\t29.970\t-\t-/-\t/s/DVR/1051_20261101.ts\n' >"$T/state/player/list"
 run "player_dvr resume"
 check "queue: recordings marked, each from its own mark" "$(cut -f2,3,5 "$T/state/player/list" | tr '\t\n' ' |')" \
   "22 300 y|23 11 y|24 45 -|50 1800 y|"
-printf '0\t22\t0\t29.970\t-\t/s/DVR/1051_20261101200000.ts\n' >"$T/state/player/list"
+check "queue: the recordings' own marks kept with the list" "$(cut -f2,6 "$T/state/player/list" | tr '\t\n' ' |')" \
+  "22 -/8991|23 -/700|24 -/-|50 -/53946|"
+# the marks of an item now, as a kept place is checked against them (item_marks)
+check "marks now: a recording (the box's record, its own mark)" "$(run "item_marks 22 /s/DVR/1051_20261101200000.ts y")" "8991/8991"
+check "marks now: no record, not a recording" "$(run "item_marks 24 '/s/The Show/s1e4.mkv' -")" "-/-"
+check "marks now: not known a recording, and not one" "$(run "item_marks 11 /x/Elf.mkv '?'")" "4800/-"
+check "marks now: an item gone" "$(run "item_marks 999 /x/none.mkv y")" "-/-"
+printf '0\t22\t0\t29.970\t-\t-/-\t/s/DVR/1051_20261101200000.ts\n' >"$T/state/player/list"
 run "player_dvr start"
 check "queue: start over: the first from the start" "$(cut -f2,3,5 "$T/state/player/list" | tr '\t\n' ' |')" "22 0 y|"
 

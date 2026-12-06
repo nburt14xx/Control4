@@ -634,7 +634,8 @@ stop_alt() {
 #                the screen and the home screen are left to the new one). "handoff"
 #                ("player stop": Control4 opens an app or a MythTV screen next): the
 #                run puts the screen's rate back, and leaves the front to that.
-#   $PDIR/list   idx, id, start (s), fps, y if a TV recording, file: what mpv was given
+#   $PDIR/list   idx, id, start (s), fps, y if a TV recording, the marks the play
+#                found ("bookmark/recording's", see kept_fresh), file: what mpv was given
 #   $PDIR/pos    idx, position (s), length (s), why it ended: what mpv played
 #   $PDIR/keep   places the database did not take yet (see player_keep)
 # What it did: $STATE/player.log; mpv's own messages: $PDIR/mpv.log.
@@ -778,6 +779,20 @@ bm_secs() {
   awk -F'@@@' '{ s = 0; if ($1 ~ /^[0-9]+$/ && $7 ~ /^[0-9]+(\.[0-9]+)?$/ && $7 > 0) s = int(($1 - 240) / $7); print (s > 0 ? s : 0); exit }' <<<"$1"
 }
 hexof() { printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n'; }
+# a bookmark's frame rate (one that makes no sense: 29.97), and a position's frame mark
+bm_fps() {
+  [[ "$1" =~ ^[0-9]+(\.[0-9]+)?$ ]] && awk -v f="$1" 'BEGIN { exit !(f > 1) }' && { echo "$1"; return; }
+  echo 29.97
+}
+bm_mark() { awk -v p="$1" -v f="$2" 'BEGIN { printf "%d", p * f }'; }
+# a bookmark record's mark, as the marks a play found: digits, "-" none, "?" not known
+mark_of() {
+  local m=${1%%@@@*}
+  if [ -z "$1" ] || [ "$m" = - ]; then echo -
+  elif [[ "$m" =~ ^[0-9]{1,12}$ ]]; then echo "$m"
+  else echo "?"
+  fi
+}
 # Save a position the way bookmark-manage.sh does for a Video: one bookmarkdb row,
 #   <frame mark>@@@<offset>@@@<type>@@@<file>@@@devhostname@@@<time>@@@<fps>@@@<path>@@@
 # keyed by the item's hash, host 'devhostname'. Fields 2-4 (MythTV's own bookmark row:
@@ -796,8 +811,8 @@ hexof() { printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n'; }
 # Text from the database or the disk reaches SQL only as hex. Not 0: not saved.
 bm_save() {
   local id=$1 pos=$2 fps=$3 path=$4 dvr=${5:-} mark prev mid dt p8 hb rc
-  [[ "$fps" =~ ^[0-9]+(\.[0-9]+)?$ ]] && awk -v f="$fps" 'BEGIN { exit !(f > 1) }' || fps=29.97
-  mark=$(awk -v p="$pos" -v f="$fps" 'BEGIN { printf "%d", p * f }')
+  fps=$(bm_fps "$fps")
+  mark=$(bm_mark "$pos" "$fps")
   [[ "$mark" =~ ^[0-9]+$ ]] || return 1
   prev=$(db -N "select hex(substring_index(substring_index(b.data,'@@@',4),'@@@',-3)) from bookmarkdb b, videometadata vm where vm.intid=$id and b.signature=vm.hash and b.type='Video' limit 1" 2>/dev/null | head -1 | tr -dc '0-9A-Fa-f')
   if [ -n "$prev" ] && [ $((${#prev} % 2)) = 0 ]; then mid="convert(x'$prev' using utf8)"
@@ -822,38 +837,50 @@ bm_save() {
 # at most the last quarter): the mark is cleared. Stopped after 30 s: saved. Earlier:
 # left as it was. (mpv's own "why" is not always heard: it can quit before its last
 # message is out, and a killed mpv says nothing. The position decides.)
+# A position (s), the length (s) and mpv's why: end (the mark is cleared), save, left.
+place_kind() {
+  local secs=${1%.*} dsecs=${2%.*} why=$3 tail
+  tail=$((dsecs / 20)); [ "$tail" -ge 60 ] || tail=60; [ "$tail" -le $((dsecs / 4)) ] || tail=$((dsecs / 4))
+  if [ "$why" = eof ] || { [ "$dsecs" -gt 0 ] && [ "$secs" -ge $((dsecs - tail)) ]; }; then echo end
+  elif [ "$secs" -ge 30 ]; then echo save
+  else echo left
+  fi
+}
 # One entry: 0 saved or cleared, 1 the database did not take it (or, "later", would have
 # been asked), 2 left as it was.
 player_entry() {
-  local id=$1 pos=$2 dur=$3 why=$4 fps=$5 dvr=$6 path=$7 mode=${8:-} secs dsecs tail
-  secs=${pos%.*} dsecs=${dur%.*}
-  tail=$((dsecs / 20)); [ "$tail" -ge 60 ] || tail=60; [ "$tail" -le $((dsecs / 4)) ] || tail=$((dsecs / 4))
-  if [ "$why" = eof ] || { [ "$dsecs" -gt 0 ] && [ "$secs" -ge $((dsecs - tail)) ]; }; then
-    [ "$mode" = later ] && return 1
-    if forget_position "$id" "$path"; then plog "$id: watched to the end ($secs of $dsecs s): mark cleared"; return 0; fi
-    plog "$id: watched to the end: the database did not answer, mark not cleared"
-    return 1
-  elif [ "$secs" -ge 30 ]; then
-    [ "$mode" = later ] && return 1
-    [ -n "$fps" ] || fps=$(probe_video "$path" | awk '{ print $1 }')
-    if bm_save "$id" "$pos" "$fps" "$path" "$dvr"; then plog "$id: stopped at $secs of $dsecs s: position saved"; return 0; fi
-    plog "$id: stopped at $secs s: the database did not answer, not saved"
-    return 1
-  fi
+  local id=$1 pos=$2 dur=$3 why=$4 fps=$5 dvr=$6 path=$7 mode=${8:-} secs=${2%.*} dsecs=${3%.*}
+  case "$(place_kind "$pos" "$dur" "$why")" in
+    end)
+      [ "$mode" = later ] && return 1
+      if forget_position "$id" "$path"; then plog "$id: watched to the end ($secs of $dsecs s): mark cleared"; return 0; fi
+      plog "$id: watched to the end: the database did not answer, mark not cleared"
+      return 1 ;;
+    save)
+      [ "$mode" = later ] && return 1
+      [ -n "$fps" ] || fps=$(probe_video "$path" | awk '{ print $1 }')
+      if bm_save "$id" "$pos" "$fps" "$path" "$dvr"; then plog "$id: stopped at $secs of $dsecs s: position saved"; return 0; fi
+      plog "$id: stopped at $secs s: the database did not answer, not saved"
+      return 1 ;;
+  esac
   plog "$id: stopped at $secs s: mark left as it was"
   return 2
 }
 # What the database did not take waits in $PDIR/keep, one line each (tries, id, position,
-# length, why, fps, recording, file: the file last), for when it answers again: at the end
-# of a later play, and at boot (player_retry). At most the last 30.
+# length, why, fps, recording, the marks its play found, file: the file last), the newest
+# of an item only. It is where the item's next play starts (player_kept_start), and goes
+# in once the database answers again: at the end of a later play, and at boot
+# (player_retry). At most the last 30.
 player_keep() {
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$@" >>"$PDIR/keep" 2>/dev/null || return 0
+  player_kept_done "$2"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$@" >>"$PDIR/keep" 2>/dev/null || return 0
   if [ "$(wc -l <"$PDIR/keep")" -gt 30 ]; then
     tail -n 30 "$PDIR/keep" >"$PDIR/keep.cut" && mv -f "$PDIR/keep.cut" "$PDIR/keep"
   fi
   return 0
 }
-# A newer place of the item went in (saved or cleared): its older kept ones go.
+# A newer place of the item went in (saved or cleared), or the kept one is no longer
+# wanted: the item's kept ones go.
 player_kept_done() {
   local f
   for f in "$PDIR/keep" "$PDIR/keep.new"; do
@@ -863,45 +890,162 @@ player_kept_done() {
   done
   return 0
 }
+# The marks of an item, as a play finds them and a kept place is compared with them:
+# "<bookmark>/<recording's>", each a mark, "-" none (a recording's own: "-" not a
+# recording, 0 no mark), "?" not known; a kept place's are "+"-lists.
+# Lists joined, each mark once ("?" when none is known).
+marks_join() {
+  local out="" m a
+  IFS='+ ' read -r -a a <<<"$*"
+  for m in "${a[@]}"; do
+    case "$m" in ""|"?") continue ;; esac
+    case "+$out+" in *"+$m+"*) ;; *) out=${out:+$out+}$m ;; esac
+  done
+  echo "${out:-?}"
+}
+marks_has() { case "+$1+" in *"+$2+"*) return 0 ;; esac; return 1; }
+# The item's marks now (the same questions as a play's); 1: the database did not answer.
+item_marks() {
+  local id=$1 path=$2 dvr=$3 bm rec=- hb
+  bm=$(db -N "select ifnull((select substring_index(b.data,'@@@',1) from bookmarkdb b where b.signature=vm.hash and b.type='Video' limit 1),'') from videometadata vm where vm.intid=$id" 2>/dev/null) || return 1
+  bm=$(mark_of "$(head -1 <<<"$bm")")
+  case "$dvr" in y|"?")
+    hb=$(hexof "${path##*/}")
+    rec=$(db -N "select concat_ws(' ', hex(rr.basename), ifnull(rm.mark,0)) from recorded rr left join recordedmarkup rm on rm.chanid=rr.chanid and rm.starttime=rr.starttime and rm.type=2 where rr.basename=x'$hb' order by rr.recordedid, rm.mark desc" 2>/dev/null) || return 1
+    rec=$(awk -v h="$(tr 'a-f' 'A-F' <<<"$hb")" '$1 == h { print $2; exit }' <<<"$rec")
+    [[ "$rec" =~ ^[0-9]+$ ]] || rec=- ;;
+  esac
+  echo "$bm/$rec"
+}
+# A kept place is still the item's latest while the item's marks ($5) are among those it
+# was kept against ($1), or show the place itself (a save that went partly in). Else a
+# newer mark went in since: the box's player saved one, or MythTV's (a recording's own
+# mark: its Recordings screen), and the kept place must not go over it. "?": not known,
+# not compared. $2 its kind (end, save), $3 its frame mark, $4 recording (y, ?).
+kept_fresh() {
+  local kb=$1 kind=$2 mark=$3 dvr=$4 now=$5 ours=-
+  [[ "$kb" == */* && "$now" == */* ]] || return 0
+  [ "$kind" = save ] && ours=$mark
+  case "${kb%%/*}|${now%%/*}" in
+    *"?"*) ;;
+    *) marks_has "${kb%%/*}+$ours" "${now%%/*}" || return 1 ;;
+  esac
+  case "$dvr" in y|"?") ;; *) return 0 ;; esac
+  [ "$kind" = save ] || ours=0
+  case "${kb#*/}|${now#*/}" in *"?"*|-*|*"|-") return 0 ;; esac
+  marks_has "${kb#*/}+$ours" "${now#*/}"
+}
+# what a kept place is compared with from now on: what it was kept against, the item's
+# marks now, and its own (kept-marks now-marks kind mark recording)
+kept_marks() {
+  local kb=$1 nb=$2 ob=- orr=0
+  [[ "$kb" == */* ]] || kb="?/?"
+  [[ "$nb" == */* ]] || nb="?/?"
+  [ "$3" = save ] && ob=$4 orr=$4
+  case "$5" in y|"?") ;; *) orr="" ;; esac
+  echo "$(marks_join "${kb%%/*}" "${nb%%/*}" "$ob")/$(marks_join "${kb#*/}" "${nb#*/}" "$orr")"
+}
+# where a kept place starts its item: the box's rule (240 frames before the mark), a
+# recording's own mark as it is (as player_dvr); watched to the end: from the start
+kept_secs() {  # kind mark fps recording
+  [ "$1" = save ] || { echo 0; return; }
+  awk -v m="$2" -v f="$3" -v d="$4" 'BEGIN { s = (d == "y") ? int(m / f) : int((m - 240) / f); print (s > 0 ? s : 0) }'
+}
+# The kept places of this play's items: where each starts, while it is the item's latest
+# (kept_fresh; else dropped, as on Start Over). Its marks go on with the item, for the
+# kept place this play may leave in its turn.
+player_kept_start() {
+  local from=$1 idx qid start qfps dvr base qpath k kpos kdur kwhy kfps kbase kind f mark=0
+  [ -s "$PDIR/keep" ] || return 0
+  : >"$PDIR/list.new" || return 0
+  while IFS=$'\t' read -r idx qid start qfps dvr base qpath; do
+    k=$(awk -F'\t' -v i="$qid" '$2 == i { l = $0 } END { print l }' "$PDIR/keep" 2>/dev/null)
+    if [ -n "$k" ]; then
+      IFS=$'\t' read -r _ _ kpos kdur kwhy kfps _ kbase _ <<<"$k"
+      kind=left
+      [[ "$kpos" =~ ^[0-9]+(\.[0-9]+)?$ && "$kdur" =~ ^[0-9]+(\.[0-9]+)?$ ]] && kind=$(place_kind "$kpos" "$kdur" "$kwhy")
+      f=""
+      if [ "$kind" = save ]; then
+        f=$kfps; [ "$f" = - ] && f=$qfps; [ "$f" = - ] && f=$(probe_video "$qpath" | awk '{ print $1 }')
+        f=$(bm_fps "$f"); mark=$(bm_mark "$kpos" "$f")
+      fi
+      if [ "$idx" = 0 ] && [ "$from" = start ]; then
+        plog "$qid: start over: its kept place dropped"; player_kept_done "$qid"
+      elif [ "$kind" = left ]; then
+        player_kept_done "$qid"
+      elif kept_fresh "$kbase" "$kind" "$mark" "$dvr" "$base"; then
+        start=$(kept_secs "$kind" "$mark" "$f" "$dvr")
+        base=$(kept_marks "$kbase" "$base" "$kind" "$mark" "$dvr")
+        plog "$qid: from its kept place ($start s)"
+      else
+        plog "$qid: a newer mark went in since its place was kept: the kept place dropped"
+        player_kept_done "$qid"
+      fi
+    fi
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$idx" "$qid" "$start" "$qfps" "$dvr" "$base" "$qpath" >>"$PDIR/list.new"
+  done <"$PDIR/list"
+  mv -f "$PDIR/list.new" "$PDIR/list"
+}
 # The database answers a short question (else nothing is tried now: no play waits on it).
 db_up() { db_t 3 -N "select 1" >/dev/null 2>&1; }
 # $PDIR/pos into the bookmarks ("later": nothing asked, all of it kept); 1 if any was kept.
 player_apply() {
-  local idx pos dur why id fps dvr path _ rc kept=0
+  local idx pos dur why id fps dvr base path _ rc kept=0
   if [ ! -s "$PDIR/pos" ] || [ ! -s "$PDIR/list" ]; then rm -f "$PDIR/pos"; return 0; fi
   while read -r -u 6 idx pos dur why; do
     [[ "$idx" =~ ^[0-9]+$ && "$pos" =~ ^[0-9]+(\.[0-9]+)?$ && "$dur" =~ ^[0-9]+(\.[0-9]+)?$ ]] || continue
-    id="" fps="" dvr="" path=""
-    IFS=$'\t' read -r _ id _ fps dvr path < <(awk -F'\t' -v i="$idx" '$1 == i { print; exit }' "$PDIR/list")
+    id="" fps="" dvr="" base="" path=""
+    IFS=$'\t' read -r _ id _ fps dvr base path < <(awk -F'\t' -v i="$idx" '$1 == i { print; exit }' "$PDIR/list")
     [[ "$id" =~ ^[0-9]{1,9}$ ]] || continue
     [ "$fps" = - ] && fps=""
     player_entry "$id" "$pos" "$dur" "$why" "$fps" "$dvr" "$path" "${1:-}"; rc=$?
     case "$rc" in
       0) player_kept_done "$id" ;;
-      1) player_keep 0 "$id" "$pos" "$dur" "${why:--}" "${fps:--}" "${dvr:--}" "$path"; kept=1 ;;
+      1) player_keep 0 "$id" "$pos" "$dur" "${why:--}" "${fps:--}" "${dvr:--}" "${base:-?/?}" "$path"; kept=1 ;;
     esac
   done 6<"$PDIR/pos"
   rm -f "$PDIR/pos"
   return "$kept"
 }
-# The kept places, tried again once the database answers. One it still does not take is
-# tried twice more (when it answers), then given up, in the log.
+# The kept places, tried again once the database answers, each while it is still the
+# item's latest (kept_fresh: else dropped). The first one the database does not take ends
+# the round (it is tried twice more, later, then given up, in the log), and so does a play
+# or a Stop asked for meanwhile (it waits for this run): the rest stay for the next time.
 player_retry() {
-  local tries id pos dur why fps dvr path rc
+  local line tries id pos dur why fps dvr base path rc w0 now kind f mark=0 rest=""
   [ -s "$PDIR/keep" ] || return 0
+  w0=$(cat "$PDIR/want" 2>/dev/null)
   db_up || { plog "kept places: the database does not answer yet: kept"; return 0; }
   : >"$PDIR/keep.new" || return 0
-  while IFS=$'\t' read -r -u 6 tries id pos dur why fps dvr path; do
+  while IFS= read -r -u 6 line; do
+    if [ -z "$rest" ] && [ "$(cat "$PDIR/want" 2>/dev/null)" != "$w0" ]; then
+      plog "kept places: a play or a Stop came: the rest later"; rest=1
+    fi
+    [ -n "$rest" ] && { printf '%s\n' "$line" >>"$PDIR/keep.new"; continue; }
+    IFS=$'\t' read -r tries id pos dur why fps dvr base path <<<"$line"
     [[ "$tries" =~ ^[0-9]+$ && "$id" =~ ^[0-9]{1,9}$ && "$pos" =~ ^[0-9]+(\.[0-9]+)?$ && "$dur" =~ ^[0-9]+(\.[0-9]+)?$ ]] || continue
     [ "$fps" = - ] && fps=""
     plog "$id: a kept place, tried again"
-    player_entry "$id" "$pos" "$dur" "$why" "$fps" "$dvr" "$path"; rc=$?
+    kind=$(place_kind "$pos" "$dur" "$why") f=$fps
+    if [ "$kind" = save ]; then
+      [ -n "$f" ] || f=$(probe_video "$path" | awk '{ print $1 }')
+      f=$(bm_fps "$f"); mark=$(bm_mark "$pos" "$f")
+    fi
+    if ! now=$(item_marks "$id" "$path" "$dvr"); then
+      plog "$id: the database did not answer"; rc=1
+    elif ! kept_fresh "$base" "$kind" "$mark" "$dvr" "$now"; then
+      plog "$id: a newer mark went in since its place was kept: the kept place dropped"
+      player_kept_done "$id"; continue
+    else
+      player_entry "$id" "$pos" "$dur" "$why" "$f" "$dvr" "$path"; rc=$?
+    fi
     case "$rc" in
       0) player_kept_done "$id" ;;
       1) tries=$((tries + 1))
          if [ "$tries" -ge 3 ]; then plog "$id: a kept place, not taken after $tries tries: given up"
-         else printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$tries" "$id" "$pos" "$dur" "$why" "${fps:--}" "$dvr" "$path" >>"$PDIR/keep.new"
-         fi ;;
+         else printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$tries" "$id" "$pos" "$dur" "$why" "${fps:--}" "$dvr" "$base" "$path" >>"$PDIR/keep.new"
+         fi
+         plog "kept places: the database does not take them yet: tried again later"; rest=1 ;;
     esac
   done 6<"$PDIR/keep"
   if [ -s "$PDIR/keep.new" ]; then mv -f "$PDIR/keep.new" "$PDIR/keep"; else rm -f "$PDIR/keep" "$PDIR/keep.new"; fi
@@ -1242,7 +1386,7 @@ player_session() {
   if [ "$from" = start ]; then first=0; else first=$(bm_secs "$qd"); fi
   probe=$(probe_video "$path"); fps=${probe%% *}; fo=${probe#* }
   awk -v f="$fps" 'BEGIN { exit !(f > 1) }' || fps=-
-  printf '0\t%s\t%s\t%s\t-\t%s\n' "$id" "$first" "$fps" "$path" >"$PDIR/list"
+  printf '0\t%s\t%s\t%s\t-\t%s/-\t%s\n' "$id" "$first" "$fps" "$(mark_of "$qd")" "$path" >"$PDIR/list"
   eps=" ${qs}x${qe} "
   if [ "$queue" = next ]; then
     rows=$(db -N "select concat_ws(char(31), vm.intid, ifnull(vm.filename,''), ifnull(vm.season,0), ifnull(vm.episode,0), ifnull((select data from bookmarkdb b where b.signature=vm.hash and b.type='Video' limit 1),'')) from videometadata vm, videometadata cur where cur.intid=$id and (ifnull(cur.season,0)>0 or ifnull(cur.episode,0)>0) and vm.title=cur.title and vm.intid<>cur.intid and (ifnull(cur.inetref,'') in ('','00000000') or ifnull(vm.inetref,'') in ('','00000000') or substring_index(vm.inetref,'_',-1)=substring_index(cur.inetref,'_',-1)) and (ifnull(cur.season,0)>0 or ifnull(vm.season,0)=0) and ifnull(vm.category,0)<>6 and ifnull(vm.filename,'') not like '%.bookmark:%.bm' and (ifnull(vm.season,0)>ifnull(cur.season,0) or (ifnull(vm.season,0)=ifnull(cur.season,0) and ifnull(vm.episode,0)>ifnull(cur.episode,0))) order by ifnull(vm.season,0), ifnull(vm.episode,0), vm.intid limit $PLAYER_QUEUE" 2>/dev/null)
@@ -1253,10 +1397,12 @@ player_session() {
       path=$(item_path "$qf") || continue
       eps="$eps${qs}x${qe} "
       i=$((i + 1))
-      printf '%s\t%s\t%s\t-\t-\t%s\n' "$i" "$qid" "$(bm_secs "$qd")" "$path" >>"$PDIR/list"
+      printf '%s\t%s\t%s\t-\t-\t%s/-\t%s\n' "$i" "$qid" "$(bm_secs "$qd")" "$(mark_of "$qd")" "$path" >>"$PDIR/list"
     done <<<"$rows"
   fi
   player_dvr "$from"
+  player_kept_start "$from"
+  first=$(awk -F'\t' '$1 == 0 { print $3; exit }' "$PDIR/list")
 
   # the screen: this file's own rate; a de-interlacer for TV recorded interlaced
   case "$fo" in tt|bb|tb|bt) deint=--deinterlace=yes ;; esac
@@ -1284,7 +1430,7 @@ player_session() {
         --hwdec=vaapi --ao=pulse,alsa --audio-device=auto --audio-channels=stereo
         --osd-duration=2500 '--osd-playing-msg=${media-title}' --quiet)
   [ -n "$deint" ] && opts+=("$deint")
-  while IFS=$'\t' read -r _ qid start _ _ path; do
+  while IFS=$'\t' read -r _ qid start _ _ _ path; do
     if [[ "$start" =~ ^[0-9]+$ ]] && [ "$start" -gt 0 ]; then files+=('--{' "--start=$start" "$path" '--}')
     else files+=("$path")
     fi
@@ -1320,8 +1466,10 @@ player_session() {
   player_end_run "$token"
   [ -n "$tell" ] && player_tell "$tell"
   # places the database did not take earlier: now that it took this play's (the screen and
-  # the home screen are back: nothing waits on this but a next play)
-  [ "$kept" = 0 ] && player_retry
+  # the home screen are back), unless a newer play waits for this run to end
+  if [ "$kept" = 0 ]; then
+    case "$(cat "$PDIR/want" 2>/dev/null)" in "$token"|stop|handoff) player_retry ;; esac
+  fi
   return 0
 }
 # Shows that are MythTV TV recordings keep their place with the recording, as with the
@@ -1332,31 +1480,31 @@ player_session() {
 # there too), and the recording's own mark, when it has one, is where they start
 # (MythTV's mark: no step back). One question for the whole list; names go as hex.
 player_dvr() {
-  local from=$1 hexes="" marks idx qid start qfps dvr qpath h m f
-  while IFS=$'\t' read -r _ _ _ _ _ qpath; do
+  local from=$1 hexes="" marks idx qid start qfps dvr base qpath h m f
+  while IFS=$'\t' read -r _ _ _ _ _ _ qpath; do
     h=$(hexof "${qpath##*/}"); [ -n "$h" ] && hexes="${hexes:+$hexes,}x'$h'"
   done <"$PDIR/list"
   [ -n "$hexes" ] || return 0
   # (no answer: whether they are recordings is not known, "?": their saves ask by name)
   if ! marks=$(db -N "select concat_ws(' ', hex(rr.basename), ifnull(rm.mark,0)) from recorded rr left join recordedmarkup rm on rm.chanid=rr.chanid and rm.starttime=rr.starttime and rm.type=2 where rr.basename in ($hexes) order by rr.recordedid, rm.mark desc" 2>/dev/null); then
     plog "the recordings did not answer: each save asks by name"
-    awk -F'\t' -v OFS='\t' '{ $5 = "?"; print }' "$PDIR/list" >"$PDIR/list.new" && mv -f "$PDIR/list.new" "$PDIR/list"
+    awk -F'\t' -v OFS='\t' '{ $5 = "?"; sub(/\/.*/, "/?", $6); print }' "$PDIR/list" >"$PDIR/list.new" && mv -f "$PDIR/list.new" "$PDIR/list"
     return 0
   fi
   [ -n "$marks" ] || return 0
   : >"$PDIR/list.new" || return 0
-  while IFS=$'\t' read -r idx qid start qfps dvr qpath; do
+  while IFS=$'\t' read -r idx qid start qfps dvr base qpath; do
     h=$(hexof "${qpath##*/}" | tr 'a-f' 'A-F')
     m=$(awk -v h="$h" '$1 == h { print $2; exit }' <<<"$marks")
     if [[ "$m" =~ ^[0-9]+$ ]]; then
-      dvr=y
+      dvr=y base="${base%%/*}/$m"
       if [ "$m" -gt 0 ] && ! { [ "$idx" = 0 ] && [ "$from" = start ]; }; then
         f=$qfps; [ "$f" = - ] && f=$(probe_video "$qpath" | awk '{ print $1 }')
         m=$(awk -v m="$m" -v f="$f" 'BEGIN { if (f > 1) printf "%d", m / f }')
         [ -n "$m" ] && start=$m
       fi
     fi
-    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$idx" "$qid" "$start" "$qfps" "$dvr" "$qpath" >>"$PDIR/list.new"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$idx" "$qid" "$start" "$qfps" "$dvr" "$base" "$qpath" >>"$PDIR/list.new"
   done <"$PDIR/list"
   mv -f "$PDIR/list.new" "$PDIR/list"
 }
