@@ -17,16 +17,25 @@ menus on the TV; this driver sends it remote keys and reports what it is doing.<
 <li>Actions tab: <b>Test Connection</b> should print <code>OK</code> and fill <b>Chew Box API Version</b>.</li>
 <li>Actions tab: <b>Refresh App List</b> fills <b>Installed Apps</b> and the app list for the <b>Launch App</b> command.</li>
 </ol>
-<p>The box needs the Chew Box bundle 1.4.0 or later. Its helper, <code>chewbox-ctl.sh</code>, lives in
-<code>/home/mythtv/chewbox/bin</code>; the driver uses it to see stream recordings and to switch the upscaler.
-Without it, recordings are read from the box's own status line, which is less reliable.</p>
+<p>The box needs the Chew Box bundle 1.4.0 or later (1.5.0 for the Chew Box player, below). Its helper,
+<code>chewbox-ctl.sh</code>, lives in <code>/home/mythtv/chewbox/bin</code>; the driver uses it to see stream
+recordings, the Chew Box player and to switch the upscaler. Without it, recordings are read from the box's own
+status line, which is less reliable.</p>
+
+<h2>The Chew Box player (bundle 1.5.0)</h2>
+<p>Films and shows from the library, started on the home screen or with <b>Play Library Item</b>, play in the Chew
+Box player (mpv) instead of MythTV's. MythTV still records, plays live TV and runs its own menus. The box's status
+line does not see this player, so the driver asks the helper: PLAYBACK_STATE, the Playback Started/Paused/Stopped
+events and the "Playing:" key bindings follow a film in it, also one started on the home screen (with the room on).
+Launch App, the web browser, MythTV Recordings and Search, Restart MythTV Frontend and Stop Playback end it first
+(its place is kept), and what they open stays in front.</p>
 
 <h2>Remote and touchscreen</h2>
 <table>
 <tr><th>Button</th><th>Sends</th></tr>
 <tr><td>Arrows, OK, Back/Cancel, Menu</td><td>Same key on the box (works in the Chew Box UI, streaming apps and MythTV). Holding an arrow on a touchscreen repeats it (not Left/Right inside an app, see below).</td></tr>
-<tr><td>Play, Pause</td><td>Play/pause. In MythTV and the box's video player the driver skips a Play that would pause (the box only has a toggle). In streaming apps Play and Pause are the same toggle.</td></tr>
-<tr><td>Stop</td><td>Stop in MythTV / the video player, and in the box's other player (Mpv), which plays .mkv files that have no index yet, such as a stream recording still being written or cut off (the helper stops that one). In streaming apps (they have no stop) it sends the same play/pause toggle, so a second Stop resumes.</td></tr>
+<tr><td>Play, Pause</td><td>Play/pause. In the Chew Box player Play plays and Pause pauses, whatever OK did meanwhile (sent through the helper). In MythTV and the box's video player the driver skips a Play that would pause (the box only has a toggle). In streaming apps Play and Pause are the same toggle.</td></tr>
+<tr><td>Stop</td><td>Stop in MythTV / the video player, in the Chew Box player (its place is kept), and in the box's other player (Mpv), which plays .mkv files that have no index yet, such as a stream recording still being written or cut off (the helper stops that one). In streaming apps (they have no stop) it sends the same play/pause toggle, so a second Stop resumes.</td></tr>
 <tr><td>Skip Fwd / Rev</td><td>Skip ahead / back (commercial skip in MythTV; End / Home in an app)</td></tr>
 <tr><td>Scan Fwd / Rev</td><td>Right / Left</td></tr>
 <tr><td>Page Up / Down, digits</td><td>Same key</td></tr>
@@ -119,8 +128,9 @@ Stop Playback, Stream Record, Set Upscaler, Set Mouse Mode, Restart MythTV Front
 <li><b>Launch App</b>: names come from the box's list (Refresh App List). When the box lists none, a standard list
 stands in (Amazon, AppleTV, Disney, Hulu, Max, Netflix, Paramount, YouTube, YouTubeTV) and Installed Apps says so. Opening an app closes the open one. The
 same app asked for twice within 5 seconds opens once.</li>
-<li><b>Play Library Item</b> plays the box's usual way: a series episode rolls on through the rest of its season.
-Stop ends that reliably; Back may not. Library ids can change if the box's library is reset.</li>
+<li><b>Play Library Item</b> plays the box's usual way: a series episode rolls on through the rest of its season
+(in the Chew Box player with bundle 1.5.0, continuing from its saved place). Stop ends that reliably. Library ids
+can change if the box's library is reset.</li>
 <li><b>Run Action</b> "Web Browser" opens the box's web browser (not while a stream recording runs). Control4
 cannot type into it (Mouse Mode moves its pointer and clicks); Go Home, Exit App or Stop Playback close it. "MythTV Recordings" brings MythTV's own window to the front.</li>
 </ul>
