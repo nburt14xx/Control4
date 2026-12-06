@@ -1221,15 +1221,20 @@ player_session() {
   # play is given up, not handed to the box's player (mute here, and its own database
   # calls would only add to the queue).
   q="select concat_ws(char(31), vm.intid, ifnull(vm.filename,''), ifnull(vm.season,0), ifnull(vm.episode,0), ifnull((select data from bookmarkdb b where b.signature=vm.hash and b.type='Video' limit 1),'')) from videometadata vm where vm.intid=$id"
+  # (the message only for a play still wanted, and once the screen is back)
   row=$(db -N "$q" 2>/dev/null) || row=$(db_t 12 -N "$q" 2>/dev/null) || {
-    plog "$id: the database did not answer: not played"; player_tell "Could not play: the library did not answer"
-    player_end_run "$token"; return 0; }
+    plog "$id: the database did not answer: not played"
+    player_wanted "$token" && tell="Could not play: the library did not answer"
+    player_end_run "$token"; [ -n "$tell" ] && player_tell "$tell"; return 0; }
   row=$(head -1 <<<"$row")
-  [ -n "$row" ] || { plog "$id: no such item: not played"; player_tell "Could not play: not in the library"
-    player_end_run "$token"; return 0; }
+  [ -n "$row" ] || { plog "$id: no such item: not played"
+    player_wanted "$token" && tell="Could not play: not in the library"
+    player_end_run "$token"; [ -n "$tell" ] && player_tell "$tell"; return 0; }
   IFS=$'\x1f' read -r _ f qs qe qd <<<"$row"
   path=$(item_path "$f")
   if [ -z "$path" ]; then
+    # (a Stop or another play while the item was looked up: the box's player not started)
+    player_wanted "$token" || { plog "$id: replaced or stopped before it started"; player_end_run "$token"; return 0; }
     player_box "$verb" "$id" "not a file it plays: $f"
     player_end_run "$token" keep
     return 0

@@ -77,6 +77,8 @@ echo "$q" >>"$FAKEDB/sql.log"
 case "$q" in *"videometadata cur"*) [ -e "$FAKEDB/dbslow" ] && sleep 2 ;; esac
 # the recordings question alone not answering (dvrdown)
 case "$q" in *"left join recordedmarkup"*) [ -e "$FAKEDB/dvrdown" ] && exit 1 ;; esac
+# the item question slow (itemslow): 2 s
+case "$q" in *"from videometadata vm where vm.intid="*) [ -e "$FAKEDB/itemslow" ] && sleep 2 ;; esac
 case "$q" in insert*|delete*) [ -e "$FAKEDB/dbwrite" ] && exit 1 ;; esac
 row() { awk -F'|' -v OFS='\037' -v i="$1" '$1 == i { print $1, $2, $3, $4, $5 }' "$FAKEDB/vm"; }
 case "$q" in
@@ -656,6 +658,23 @@ check "getting ready, then an app: the app left open" "$(cat "$T/app.log" 2>/dev
 check "getting ready, then an app: no mpv" "$(cat "$T/mpvargs.log" 2>/dev/null)" ""
 check "getting ready, then an app: no home screen over it" "$(cat "$T/wm.log" 2>/dev/null | grep -c -- '-F -a Modulus')" 0
 ok "getting ready, then an app: said why" "grep -q '21: replaced or stopped before it started' '$T/state/player.log'"
+
+# a hand-over that ends in "not in the library": told once the screen is back at 60 Hz
+reset_logs
+bash "$CTL" open 10 >/dev/null; waitfor 20 mpv_up
+bash "$CTL" open 99 >/dev/null; waitfor 15 run_done; sleep 0.5
+ok "not in the library: said so" "grep -q 'Could not play: not in the library' '$T/modmsg.log'"
+ok "not in the library: told once the screen is back at 60 Hz" "grep -q 'not in the library .*(screen 60.00)' '$T/modmsg.log'"
+# a disc (the box's player plays it) asked for, then Stop or "player stop" while the item is
+# looked up: the box's player is not started (it would close the app Control4 opens)
+for how in "player stop" stop; do
+  reset_logs; touch "$T/itemslow"
+  bash "$CTL" open 50 >/dev/null; sleep 0.5
+  bash "$CTL" $how >/dev/null; waitfor 15 run_done
+  rm -f "$T/itemslow"
+  check "disc, then $how while looked up: the box's player not started" "$(cat "$T/movieplay.log" 2>/dev/null)" ""
+  check "disc, then $how while looked up: nothing told" "$(cat "$T/modmsg.log" 2>/dev/null)" ""
+done
 
 # ---- Stop with nothing of ours playing keeps its old answer
 check "stop: nothing" "$(bash "$CTL" stop)" "stop=none"
