@@ -337,13 +337,16 @@ Whether it ends a real Mpv playback cleanly: **box** (runbook stage 11).
   (`recordedmarkup` / `filemarkup` type 2), never in `bookmarkdb`: our library shows no resume point for them.
 - Personal videos and trailers are never saved. Discs use their own types and layouts; our library reads only
   `Video`.
-- Start over (helper `startover <id>`): removes the item's type-2 `filemarkup` rows; for an item that matches a TV
-  recording only that recording's type-2 mark; otherwise `bookmark-manage.sh -c <hash>`. Then it plays the item like
-  `play.movies` (a series episode starts a season run). The box's own clear, used alone, leaves the `filemarkup`
-  row behind and deletes **every** `recordedmarkup` row of a matching recording (seek table, commercial marks).
-  1.5.0's clear (`forget_position`, used by Start over and by the Chew Box player when a film is watched to the
-  end) deletes a matching recording's type-2 `recordedmarkup` rows and its `bookmarkdb` record directly, so the
-  seek table and commercial marks stay.
+- Start over (helper `startover <id>`) clears the item's place, then plays it like `play.movies` (a series
+  episode starts a season run). The clear (`forget_position`, 1.5.0; also used by the Chew Box player when a film
+  is watched to the end) deletes, all directly: the type-2 `filemarkup` rows of the file (by
+  `videometadata.filename`, and by the name in its `bookmarkdb` record); the type-2 `recordedmarkup` mark of the
+  TV recording whose file it is (`recorded.basename`, see the Chew Box player below), or, when the file is not on
+  disk, of the one recording with its title, season and episode (none when two match); and every `bookmarkdb`
+  record of its hash. Other kinds of mark stay (a recording's seek table, commercial marks, cut list). The box's
+  own clear (`bookmark-manage.sh -c`) is not used: it takes the record type from the file's folder and gives up
+  outside the folders it knows (the item stays in Continue Watching), leaves the `filemarkup` row behind, and
+  deletes **every** `recordedmarkup` row of a recording it matches by title.
 
 **The Chew Box player (1.5.0, ours; tested in the fake box with the real mpv, ffprobe and python3).** With the
 switch on (`~/.chewbox/cbplayer`, `player on|off`, Settings > Playback; on when `/usr/bin/mpv` and python3 exist),
@@ -360,8 +363,10 @@ box's files are not changed. The recording guard above still applies (`<verb>=re
   Frontend`; an app's launcher: `xres -lock 0`, and `xres hd 60` with 4K on), so the run then waits (up to 15 s) until
   no `movie-play`, `mythavtest`, `modbrowser` or `xres` process is left before it sets the screen.
 - **Queue:** `open` and `startover` of an episode add the same title's later episodes (season, then episode; not
-  category 6; at most 60; one copy per season and episode, so a `By App` copy is skipped). `play` (playlists) plays
-  one item.
+  category 6; at most 60; one copy per season and episode, so a `By App` copy is skipped). Two shows of one name
+  stay apart when both have an online id (`inetref`; only its number counts, the part after the last `_`, since
+  grabbers write one show as `tvdb_78804`, `ttvdb.py_78804` or `ttvdb4.py_78804`); a special (season 0) queues
+  only the later specials. `play` (playlists) plays one item.
 - **Screen rate:** `ffprobe` gives the frame rate and field order. The screen goes to 1080p at that rate with the
   box's own `xres -nowallp hd <rate>` (23.976 -> 23.98, 24, 25; 29.97 -> 59.94 and 30 -> 60, each frame twice;
   59.94 and 60 as they are; any other rate leaves the screen alone) only when it is not there already, and back
@@ -379,30 +384,61 @@ box's files are not changed. The recording guard above still applies (`<verb>=re
   record (Start over: 0). It saves on every stop in the box's own layout (`mark` = position x fps, the middle fields
   copied from the old record, or `NULL@@@2@@@` and the file by MythTV's own name for it, `videometadata.filename`, as
   the box's save takes it from `filemarkup`; the path last; host `devhostname`, the file's fps), so the box's player
-  resumes there too. **A show that is also a MythTV TV recording** (same title, season, episode: the box keeps its
-  place with the recording, movie-play's `syncDVRbookmark`) starts from the recording's own mark (`recordedmarkup`
-  type 2, mark / fps, no step back, as `dvr2vid` restores it) when it has one, and its place is saved there too (as
-  `vid2dvr` writes it) as well as in `bookmarkdb` (for Continue Watching). Stopped within the last minute or the last 5 %, whichever is longer (at most the last quarter of a short
-  clip), or played to the end: the mark is cleared as by Start over. Stopped in the first 30 s: the old mark is kept.
+  resumes there too. The new record goes in first and only then the older ones go, so a write that fails leaves
+  the last place. A path the database's `utf8` (3 bytes a character) cannot hold (not UTF-8, or emoji) is written
+  as MythTV's name instead (an insert with it would fail outright). **A show that is a MythTV TV recording** (the
+  library's file is a link to the recording's own file: `recorded.basename` is the played file's name, which is how
+  the box's `manage-recordings.sh` mirrors recordings into the library) starts from the recording's own mark
+  (`recordedmarkup` type 2, mark / fps, no step back, as movie-play's `dvr2vid` restores it) when it has one, and its
+  place is saved there too (as `vid2dvr` writes it; not past the column's limit) as well as in `bookmarkdb` (for
+  Continue Watching). The box's own player matches recordings by title, season and episode instead (`LIMIT 1`):
+  unnumbered recordings and films of one name would share a mark, so the Chew Box player goes by the file. Stopped
+  within the last minute or the last 5 %, whichever is longer (at most the last quarter of a short clip), or played
+  to the end: the mark is cleared as by Start over. Stopped in the first 30 s: the old mark is kept. Page Down/Up
+  (the next or previous episode) keeps each episode's own place: mpv 0.33 and later announce the new episode before
+  the old one's end, and the watcher waits for that end.
+- **The database not answering** (each question has a time limit, section 11): a place it did not take stays in
+  `~/.chewbox/player/pos` with its list and is saved at the next play or boot (then given up, in the log). A play
+  whose item can't be looked up (after one longer try) is not started, and not handed to the box's player either.
 - **Home and Stop:** the box's Home (`mainmenu.sh`) kills every process whose `ps ax | colrm 200` line matches
   `mpv ` or ends in `mpv`, so it ends ours too (intended). The run (`bash chewbox-ctl.sh player-run ...`) and its
   watcher (`python3 -`) never have `mpv ` in their command lines, so they survive it and save; the watcher writes
   the position every 2 s (`~/.chewbox/player/pos`), so a kill loses at most that. `key.stop` does not touch mpv
   (above); the helper's `stop` (which the driver sends with it) asks mpv to quit over its socket. The driver
   (1.5.0) sends the helper's `stop` before every Home as well: ours then saves and ends itself, and a play still
-  getting ready (no mpv yet for Home to kill) is called off instead of starting over the home screen.
-- **Status line:** a lone `/usr/bin/mpv` reads `Playback is stopped`; the helper's `rec` answers `altplay=1` while
-  ours plays, so the driver counts it as playing and playlists wait for it.
+  getting ready (no mpv yet for Home to kill) is called off instead of starting over the home screen. Known
+  limit: the box's own Home pressed in those few seconds (not through Control4) is not heard by the helper, so the
+  film still starts; Stop or Home again ends it. (Hearing it would mean a change to the Home hook in the box's
+  `mainmenu.sh`.)
+- **Status line and Control4:** a lone `/usr/bin/mpv` reads `Playback is stopped`; the helper's `rec` answers
+  `altplay=1` while ours plays (playlists wait for it) and `cbplay=playing`, `paused` (the watcher keeps
+  `~/.chewbox/player/paused` while mpv is paused), `busy` (getting ready, or saving after) or empty. While the room
+  is on the driver asks `rec` with every poll the line says stopped, and takes `cbplay` as the state (engine `CB`):
+  PLAYBACK_STATE, the Playback Started/Paused/Stopped events, the status text and the `Playing:` key bindings follow
+  a film in our player, also one started on the home screen; a Play while it plays (or a Pause while paused) is not
+  sent (the box types the same Ctrl+P toggle for Play, Pause and Play/Pause).
+- **Apps and MythTV screens:** neither the box's app launcher (`app -k` kills Chrome only; modbrowser's
+  `nkill -f "mpv --fs --ontop"` does not match our command line) nor MythTV's screens end our player, which stays on
+  top with its sound. So the driver sends the helper's `player stop` (ours only; `stop=chewbox|none`) before Launch
+  App, the web browser, MythTV Recordings and Search, Restart MythTV and Stop Playback, in the order of its
+  requests. At its end a run does not bring the home screen over an app that has the keyboard.
+- **A play that can't start** (mpv exits with its error 1 or 2 having played nothing, the item not found, the
+  database not answering): a five-second message on the TV the box's way (`modmsg -subsys "Chew Box player"`), as
+  the box's player shows "Invalid or missing video content"; then the screen rate and the home screen come back.
 - **One at a time:** a new play replaces the one playing (its place saved): the run holds `~/.chewbox/player/run.lock`
   on its own descriptor only (nothing it starts inherits it: the box's player, `xres` and their background helpers
   would otherwise hold it); the next asks mpv to quit, then TERM after 10 s, KILL after 20 s. A run that is replaced
   while it waits leaves at once and never ends a newer play's mpv. A play that is replaced before it starts never
   opens a window. Positions left by a run that died are saved by the next run or at boot (`boot`).
-- **Files:** `~/.chewbox/player/` (`list`, `pos`, `want`, `run.pid`, `mpv.pid`, `ipc.sock`, `conf/input.conf`); log
+- **Files:** `~/.chewbox/player/` (`list`, `pos`, `want`, `run.pid`, `mpv.pid`, `ipc.sock`, `paused`,
+  `screen.changed`, `conf/input.conf`); log
   `~/.chewbox/player.log` (the last 300 lines). `player check` prints the switch, mpv's version, python3, ffprobe,
   the PipeWire default sink, the screen mode and the last log lines.
 - **Box (to confirm, runbook stage 5b):** the box's mpv version accepts every option (0.37 tested); sound through
-  `pulse`; VAAPI decode; `xres` changes and restores the rate; mpv gets the keyboard over the home screen.
+  `pulse`; VAAPI decode; `xres` changes and restores the rate; mpv gets the keyboard over the home screen; the
+  Control4 status follows a film (playing, paused, stopped); the failure message shows.
+- **Tests:** `chew-box/test/test_player.sh` (real mpv, fakes for the box), `chew-box/test/test_sql.sh` (every
+  database statement of the player on a real MariaDB with MythTV's tables, where `mariadbd` is installed).
 
 ## 8. Recording (stream apps)
 
@@ -478,8 +514,8 @@ recording right after worked. If it happens again, the frontend-restart capture 
 
 What 1.4.0 does about all this (ours):
 - `chewbox-ctl.sh rec` lists recordings from the process list: `recording=<App>:<n>[,...]` (empty when none) and one
-  `rec=<App>:<n>|<seconds running>|<length>|<file>` line each, plus `altplay=` (a library video in Mpv, section 7)
-  and `appopen=` (an app window is open). The driver and the UI use it, not the status line. Without the 1.4.0
+  `rec=<App>:<n>|<seconds running>|<length>|<file>` line each, plus `altplay=` (a library video in Mpv or the Chew Box
+  player, section 7), `cbplay=` (the Chew Box player's own state, section 7) and `appopen=` (an app window is open). The driver and the UI use it, not the status line. Without the 1.4.0
   helper the driver refuses nothing and holds back no key.
 - While a recording runs, these are refused: opening an app (driver Launch App, UI tiles), the web browser
   (driver Run Action "Web Browser", the UI's Web button), library play (driver Play Library Item; helper `play`, `open`, `startover`)

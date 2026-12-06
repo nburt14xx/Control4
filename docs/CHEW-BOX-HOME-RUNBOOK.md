@@ -387,12 +387,30 @@ in stage 8 (Update Driver), so Control4's plays go the same way.
 4. A show episode (Series, and one outside Series such as Twin Peaks). **Pass:**
    it plays from the bookmark; at its end the next episode starts on its own
    (Next skips there at once); Stop saves the episode you were on.
+   - Page Down two minutes into an episode, watch the next one for a minute,
+     Stop. **Pass:** both are in Continue Watching, each near where you left it.
+   - A show recorded by MythTV (one that MythTV's Recordings also lists): play
+     it from the home screen, Stop after a few minutes, then play the same
+     recording from MythTV's own Recordings screen. **Pass:** MythTV offers to
+     continue at about the same place (the two share the recording's own mark).
 5. The remote's Home in the middle of a film. **Pass:** the film ends, the home screen shows, and Continue
    Watching has it at about where you were.
 6. Hand-over: while a film plays, start another film from Control4. **Pass:** the first stops (its place
    saved), the second starts; only one player runs (`pgrep -a mpv` lists one).
 7. MythTV's own side is unchanged: live TV and a recording from MythTV's own
    menus play in MythTV, with sound, as before.
+8. Control4 (driver 1.5.0), with the room on. In Composer watch the driver's
+   variables while a film plays from the home screen. **Pass:** PLAYBACK_STATE
+   reads `playing` within a few seconds, `paused` after Pause, `stopped` after
+   Stop (programming on Playback Started/Paused/Stopped fires the same way);
+   Channel Up/Down and Guide do what their "Playing:" properties say, not the
+   "Menus:" ones; Play on the touchscreen while it plays does not pause it.
+9. While a film plays, open Netflix from Control4 (Launch App). **Pass:** the
+   film stops first (Continue Watching has its place), Netflix opens, and no
+   film sound plays behind it. The same for MythTV Recordings from Control4.
+- If a video can't be played (a damaged file, say), a message "Could not play
+  this video" shows for a few seconds and the home screen comes back;
+  `player.log` says why.
 - A DVD or Blu-ray folder or disc image still plays in the box's player:
   that is expected (`the box's player plays it` in `player.log`).
 - **Undo:** `bash ~/chewbox/bin/chewbox-ctl.sh player off` (or Settings >
