@@ -636,6 +636,7 @@ stop_alt() {
 #                run puts the screen's rate back, and leaves the front to that.
 #   $PDIR/list   idx, id, start (s), fps, y if a TV recording, file: what mpv was given
 #   $PDIR/pos    idx, position (s), length (s), why it ended: what mpv played
+#   $PDIR/keep   places the database did not take yet (see player_keep)
 # What it did: $STATE/player.log; mpv's own messages: $PDIR/mpv.log.
 STORAGE=${CHEWBOX_STORAGE:-/home/mythtv/storage}
 PDIR="$STATE/player"
@@ -816,14 +817,57 @@ bm_save() {
   db "insert ignore into recordedmarkup (chanid,starttime,mark,type,data) select chanid,starttime,$mark,2,NULL from recorded where basename=x'$hb' order by recordedid limit 1; delete from recordedmarkup where type='2' and mark<>$mark and (chanid,starttime) in (select chanid,starttime from recorded where basename=x'$hb')" >/dev/null 2>&1 || rc=1
   return "$rc"
 }
-# The positions mpv played (player_watch's $PDIR/pos) into the box's bookmarks. What the
-# database did not take stays in $PDIR/pos (with the list) for one more try, at the
-# next play or boot (player_recover); the rest goes. Watched to the end (mpv says so, or stopped in the last 5 %, at least
-# the last minute, at most the last quarter): the mark is cleared. Stopped after 30 s:
-# saved. Earlier: left as it was. (mpv's own "why" is not always heard: it can quit
-# before its last message is out, and a killed mpv says nothing. The position decides.)
+# The positions mpv played (player_watch's $PDIR/pos) into the box's bookmarks.
+# Watched to the end (mpv says so, or stopped in the last 5 %, at least the last minute,
+# at most the last quarter): the mark is cleared. Stopped after 30 s: saved. Earlier:
+# left as it was. (mpv's own "why" is not always heard: it can quit before its last
+# message is out, and a killed mpv says nothing. The position decides.)
+# One entry: 0 saved or cleared, 1 the database did not take it (or, "later", would have
+# been asked), 2 left as it was.
+player_entry() {
+  local id=$1 pos=$2 dur=$3 why=$4 fps=$5 dvr=$6 path=$7 mode=${8:-} secs dsecs tail
+  secs=${pos%.*} dsecs=${dur%.*}
+  tail=$((dsecs / 20)); [ "$tail" -ge 60 ] || tail=60; [ "$tail" -le $((dsecs / 4)) ] || tail=$((dsecs / 4))
+  if [ "$why" = eof ] || { [ "$dsecs" -gt 0 ] && [ "$secs" -ge $((dsecs - tail)) ]; }; then
+    [ "$mode" = later ] && return 1
+    if forget_position "$id" "$path"; then plog "$id: watched to the end ($secs of $dsecs s): mark cleared"; return 0; fi
+    plog "$id: watched to the end: the database did not answer, mark not cleared"
+    return 1
+  elif [ "$secs" -ge 30 ]; then
+    [ "$mode" = later ] && return 1
+    [ -n "$fps" ] || fps=$(probe_video "$path" | awk '{ print $1 }')
+    if bm_save "$id" "$pos" "$fps" "$path" "$dvr"; then plog "$id: stopped at $secs of $dsecs s: position saved"; return 0; fi
+    plog "$id: stopped at $secs s: the database did not answer, not saved"
+    return 1
+  fi
+  plog "$id: stopped at $secs s: mark left as it was"
+  return 2
+}
+# What the database did not take waits in $PDIR/keep, one line each (tries, id, position,
+# length, why, fps, recording, file: the file last), for when it answers again: at the end
+# of a later play, and at boot (player_retry). At most the last 30.
+player_keep() {
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$@" >>"$PDIR/keep" 2>/dev/null || return 0
+  if [ "$(wc -l <"$PDIR/keep")" -gt 30 ]; then
+    tail -n 30 "$PDIR/keep" >"$PDIR/keep.cut" && mv -f "$PDIR/keep.cut" "$PDIR/keep"
+  fi
+  return 0
+}
+# A newer place of the item went in (saved or cleared): its older kept ones go.
+player_kept_done() {
+  local f
+  for f in "$PDIR/keep" "$PDIR/keep.new"; do
+    [ -s "$f" ] || continue
+    awk -F'\t' -v i="$1" '$2 != i' "$f" >"$f.cut" && mv -f "$f.cut" "$f"
+    [ -s "$f" ] || rm -f "$f"
+  done
+  return 0
+}
+# The database answers a short question (else nothing is tried now: no play waits on it).
+db_up() { db_t 3 -N "select 1" >/dev/null 2>&1; }
+# $PDIR/pos into the bookmarks ("later": nothing asked, all of it kept); 1 if any was kept.
 player_apply() {
-  local idx pos dur why id fps dvr path secs dsecs tail _ keep=""
+  local idx pos dur why id fps dvr path _ rc kept=0
   if [ ! -s "$PDIR/pos" ] || [ ! -s "$PDIR/list" ]; then rm -f "$PDIR/pos"; return 0; fi
   while read -r -u 6 idx pos dur why; do
     [[ "$idx" =~ ^[0-9]+$ && "$pos" =~ ^[0-9]+(\.[0-9]+)?$ && "$dur" =~ ^[0-9]+(\.[0-9]+)?$ ]] || continue
@@ -831,31 +875,51 @@ player_apply() {
     IFS=$'\t' read -r _ id _ fps dvr path < <(awk -F'\t' -v i="$idx" '$1 == i { print; exit }' "$PDIR/list")
     [[ "$id" =~ ^[0-9]{1,9}$ ]] || continue
     [ "$fps" = - ] && fps=""
-    secs=${pos%.*} dsecs=${dur%.*}
-    tail=$((dsecs / 20)); [ "$tail" -ge 60 ] || tail=60; [ "$tail" -le $((dsecs / 4)) ] || tail=$((dsecs / 4))
-    if [ "$why" = eof ] || { [ "$dsecs" -gt 0 ] && [ "$secs" -ge $((dsecs - tail)) ]; }; then
-      if forget_position "$id" "$path"; then plog "$id: watched to the end ($secs of $dsecs s): mark cleared"
-      else plog "$id: watched to the end: the database did not answer, mark not cleared"; keep="$keep$idx $pos $dur $why"$'\n'
-      fi
-    elif [ "$secs" -ge 30 ]; then
-      [ -n "$fps" ] || fps=$(probe_video "$path" | awk '{ print $1 }')
-      if bm_save "$id" "$pos" "$fps" "$path" "$dvr"; then plog "$id: stopped at $secs of $dsecs s: position saved"
-      else plog "$id: stopped at $secs s: the database did not answer, not saved"; keep="$keep$idx $pos $dur $why"$'\n'
-      fi
-    else
-      plog "$id: stopped at $secs s: mark left as it was"
-    fi
+    player_entry "$id" "$pos" "$dur" "$why" "$fps" "$dvr" "$path" "${1:-}"; rc=$?
+    case "$rc" in
+      0) player_kept_done "$id" ;;
+      1) player_keep 0 "$id" "$pos" "$dur" "${why:--}" "${fps:--}" "${dvr:--}" "$path"; kept=1 ;;
+    esac
   done 6<"$PDIR/pos"
-  if [ -n "$keep" ]; then printf '%s' "$keep" >"$PDIR/pos"; else rm -f "$PDIR/pos"; fi
-}
-# A run that died with the box (power cut, crash) left its last positions behind: saved
-# now, under the run lock (held by the caller).
-player_recover() {
-  [ -s "$PDIR/pos" ] || return 0
-  plog "positions left by an earlier run: saving them"
-  player_apply
-  [ -s "$PDIR/pos" ] && plog "positions left by an earlier run: still not taken, given up"
   rm -f "$PDIR/pos"
+  return "$kept"
+}
+# The kept places, tried again once the database answers. One it still does not take is
+# tried twice more (when it answers), then given up, in the log.
+player_retry() {
+  local tries id pos dur why fps dvr path rc
+  [ -s "$PDIR/keep" ] || return 0
+  db_up || { plog "kept places: the database does not answer yet: kept"; return 0; }
+  : >"$PDIR/keep.new" || return 0
+  while IFS=$'\t' read -r -u 6 tries id pos dur why fps dvr path; do
+    [[ "$tries" =~ ^[0-9]+$ && "$id" =~ ^[0-9]{1,9}$ && "$pos" =~ ^[0-9]+(\.[0-9]+)?$ && "$dur" =~ ^[0-9]+(\.[0-9]+)?$ ]] || continue
+    [ "$fps" = - ] && fps=""
+    plog "$id: a kept place, tried again"
+    player_entry "$id" "$pos" "$dur" "$why" "$fps" "$dvr" "$path"; rc=$?
+    case "$rc" in
+      0) player_kept_done "$id" ;;
+      1) tries=$((tries + 1))
+         if [ "$tries" -ge 3 ]; then plog "$id: a kept place, not taken after $tries tries: given up"
+         else printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$tries" "$id" "$pos" "$dur" "$why" "${fps:--}" "$dvr" "$path" >>"$PDIR/keep.new"
+         fi ;;
+    esac
+  done 6<"$PDIR/keep"
+  if [ -s "$PDIR/keep.new" ]; then mv -f "$PDIR/keep.new" "$PDIR/keep"; else rm -f "$PDIR/keep" "$PDIR/keep.new"; fi
+  return 0
+}
+# A run that died with the box (power cut, crash) left its last positions in $PDIR/pos:
+# saved now if the database answers, else kept for later (under the run lock, held by the
+# caller). "all" (boot): the kept places are tried too.
+player_recover() {
+  if [ -s "$PDIR/pos" ]; then
+    if db_up; then
+      plog "positions left by an earlier run: saving them"; player_apply
+    else
+      plog "positions left by an earlier run: the database does not answer: kept for later"; player_apply later
+    fi
+  fi
+  [ "${1:-}" = all ] && player_retry
+  return 0
 }
 
 # The remote. The box's server types each key into the window in front (xdotool):
@@ -1138,7 +1202,7 @@ player_run() {
 player_session() {
   local verb=$1 id=$2 queue=$3 from=$4 token=$5
   local row rows f path start first probe fps fo rate scr deint="" i=0 q
-  local qid qf qs qe qd mpid wpid rc files=() opts=() eps=" " tell=""
+  local qid qf qs qe qd mpid wpid rc kept files=() opts=() eps=" " tell=""
   player_recover
   rm -f "$PDIR/list" "$PDIR/pos" "$PDIR/mpv.pid"
   player_wanted "$token" || { plog "$id: replaced or stopped before it started"; player_end_run "$token"; return 0; }
@@ -1246,11 +1310,13 @@ player_session() {
       plog "$id: nothing played"; tell="Could not play this video"
     fi ;;
   esac
-  player_apply
-  [ -s "$PDIR/pos" ] || rm -f "$PDIR/list"
-  rm -f "$PDIR/mpv.pid" "$PSOCK" "$PDIR/paused"
+  player_apply; kept=$?
+  rm -f "$PDIR/list" "$PDIR/mpv.pid" "$PSOCK" "$PDIR/paused"
   player_end_run "$token"
   [ -n "$tell" ] && player_tell "$tell"
+  # places the database did not take earlier: now that it took this play's (the screen and
+  # the home screen are back: nothing waits on this but a next play)
+  [ "$kept" = 0 ] && player_retry
   return 0
 }
 # Shows that are MythTV TV recordings keep their place with the recording, as with the
@@ -1625,7 +1691,7 @@ case "$1 $2" in
     [ "$(saved perf)" = on ] && perf_set on
     # positions a player that died with the box left behind (none while one plays); the
     # box has just set the screen from its own setting
-    ( exec 7>"$PDIR/run.lock"; flock -n 7 && { player_recover 7>&-; rm -f "$PDIR/screen.changed"; } ) 2>/dev/null
+    ( exec 7>"$PDIR/run.lock"; flock -n 7 && { player_recover all 7>&-; rm -f "$PDIR/screen.changed"; } ) 2>/dev/null
     thumbs_start
     print_status ;;
   *)

@@ -97,7 +97,7 @@ be switched back with the same command.
 | `mythtv` | Brings MythTV's own window to the front (for MythTV screens opened from Control4). |
 | `rec` | Stream recordings running now, read from the process list: `recording=<App>:<n>,...` plus one `rec=` line each (app, seconds running, length, file name). Also `altplay=1` while a library video plays in the Chew Box player or in the box's other player, Mpv (see `stop`), `cbplay=` the Chew Box player's state (`playing`, `paused`, `busy` while it gets ready or saves, empty when not running: the box's status line calls it stopped, so the driver takes this), `appopen=1` while an app window is open (the box's status line calls an open app "stopped" once MythTV's music player has played), and `front=` for the window that has the keyboard: `app`, `mythtv`, `home`, `player` or `other` (empty without an answer from X). While a recording runs the box keeps MythTV in front and the app behind it, so remote keys belong to MythTV. |
 | `stop` | Ends the Chew Box player, keeping the position (`stop=chewbox`; the screen rate and the home screen come back), or a library video playing in the box's Mpv player with the box's own `movie-play -k`, then brings the home screen back in front once the box has finished (as after any other video); does nothing otherwise (`stop=alt` / `stop=none`). The box's Stop request only ends MythTV and its main player; Mpv plays .mkv files that have no index yet: a stream recording while it is being written or before the box has indexed it after its timer, or one that was cut off. The driver sends this with every Stop. |
-| `boot` | Re-applies saved settings, re-links `/braun`, clears a stale lock, saves positions a Chew Box player that died with the box left behind, builds thumbnails. The launcher runs it at login. |
+| `boot` | Re-applies saved settings, re-links `/braun`, clears a stale lock, saves positions a Chew Box player that died with the box left behind and places the database did not take earlier (`~/.chewbox/player/keep`), builds thumbnails. The launcher runs it at login. |
 | `watch` | The keep-alive loop (below). Started by the launcher and the installer; only one copy runs. |
 | `health` | `load=`, `dbwaiting=` (the box's `Mysql` wrapper calls waiting), `dbkilled=` (database connections stuck in "Killed"), `screen=` (mode and rate). Safe to run while the box is overloaded: each check gives up after a few seconds (`?`). Healthy: a load of a few, `dbwaiting` 0-2, `dbkilled=0`, `screen=1920x1080@60.00` at the menus. |
 | `audioshare off\|status` | **Withdrawn in 1.4.5.** 1.4.4's `audioshare on` redefined the `hdmi` ALSA device in `~/.asoundrc` as the PipeWire plugin so the film player could share it. PipeWire opens its own HDMI sink by that same name and reads the same file, so it was sent back to itself and the sound server hung (`pactl` and every player with sound stalled). `on` now refuses; `off` removes the block; the installer removes it too. |
@@ -130,7 +130,8 @@ Movies played at 23.98 Hz, dropping frames). The Chew Box player:
   last quarter) has its mark cleared; one stopped in its first 30 s keeps the
   mark it had. The new record is written before the old one goes, so a failed
   write never loses the place; when the database does not answer, the place
-  is kept and saved at the next play or boot. A show that is a MythTV TV
+  is kept until it does, and saved at the end of a later play or at boot (no
+  play waits on it). A show that is a MythTV TV
   recording (its library file is a link to the recording's file) keeps its
   place with the recording, as the box does: it starts from the recording's
   own mark and saves there too (and in bookmarkdb, for Continue Watching). It

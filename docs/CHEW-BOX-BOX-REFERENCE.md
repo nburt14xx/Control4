@@ -402,9 +402,13 @@ box's files are not changed. The recording guard above still applies (`<verb>=re
   `start-file` and `end-file` messages, and the watcher goes by those, not by `playlist-pos` (which is what was asked
   for: it changes before the old entry ends, and two Page Downs handled at once skip an entry that never starts). An
   mpv that names no entries is followed by `playlist-pos`, the new entry taken over at the old one's end.
-- **The database not answering** (each question has a time limit, section 11): a place it did not take stays in
-  `~/.chewbox/player/pos` with its list and is saved at the next play or boot (then given up, in the log). A play
-  whose item can't be looked up (after one longer try) is not started, and not handed to the box's player either.
+- **The database not answering** (each question has a time limit, section 11): a place it did not take waits in
+  `~/.chewbox/player/keep` (one line each, the last 30 at most) until it answers again. It is tried at the end of a
+  later play (once the screen and the home screen are back, so no play waits on it) and at boot, each time only
+  after a short question (`select 1`, 3 s) is answered: an outage costs no tries. One the database answers for but
+  still does not take is tried three times, then given up (in the log). A newer place of the same item, saved or
+  cleared, replaces it. A play whose item can't be looked up (after one longer try) is not started, and not handed
+  to the box's player either.
 - **Home and Stop:** the box's Home (`mainmenu.sh`) kills every process whose `ps ax | colrm 200` line matches
   `mpv ` or ends in `mpv`, so it ends ours too (intended). The run (`bash chewbox-ctl.sh player-run ...`) and its
   watcher (`python3 -`) never have `mpv ` in their command lines, so they survive it and save; the watcher writes
@@ -444,10 +448,11 @@ box's files are not changed. The recording guard above still applies (`<verb>=re
   on its own descriptor only (nothing it starts inherits it: the box's player, `xres` and their background helpers
   would otherwise hold it); the next asks mpv to quit, then TERM after 10 s, KILL after 20 s. A run that is replaced
   while it waits leaves at once and never ends a newer play's mpv. A play that is replaced before it starts never
-  opens a window. Positions left by a run that died are saved by the next run or at boot (`boot`).
+  opens a window. Positions left by a run that died are saved by the next run or at boot (`boot`) when the
+  database answers, else kept as above.
 - **Files:** `~/.chewbox/player/` (`list`, `pos`, `want` (the run's token, `stop` or `handoff`), `run.pid`,
   `mpv.pid`, `ipc.sock`, `paused`,
-  `screen.changed`, `conf/input.conf`); log
+  `screen.changed`, `keep`, `conf/input.conf`); log
   `~/.chewbox/player.log` (the last 300 lines). `player check` prints the switch, mpv's version, python3, ffprobe,
   the PipeWire default sink, the screen mode and the last log lines.
 - **Box (to confirm, runbook stage 5b):** the box's mpv version accepts every option (0.37 tested); sound through

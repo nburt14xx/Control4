@@ -525,19 +525,56 @@ check "watcher: an mpv that names no entries" "$(watchrun "$(pp 1 playlist-pos 0
   '{"event":"end-file","reason":"quit"}')" "0 31.500 50.000 stop|1 33.000 50.000 quit|"
 check "watcher: paused flag gone at the end" "$(ls "$W/paused" 2>/dev/null)" ""
 
-# ---- the database not answering: the place is kept for one more try (the next play)
+# ---- the database not answering: the place is kept (~/.chewbox/player/keep) until it
+# answers again; it is tried at the end of a later play (once the screen is back) and at
+# boot, never while a play waits on it; a newer place of the item replaces it
+kept30() { awk -F'\t' -v t="$1" '$1 == t && $2 == 30 && $8 ~ /Ocean/' "$P/keep" 2>/dev/null | grep -q .; }
 reset_logs; : >"$T/state/player.log"
 bash "$CTL" open 30 >/dev/null; waitfor 20 mpv_up
 mpvq '{"command":["seek",33,"absolute"]}' >/dev/null; sleep 2
 touch "$T/dbwrite"
 bash "$CTL" stop >/dev/null; waitfor 15 run_done
 ok "db down: said so" "grep -q '30: stopped at 3[0-9] s: the database did not answer, not saved' '$T/state/player.log'"
-ok "db down: the place kept, with its list" "[ -s '$P/pos' ] && grep -q Ocean '$P/list'"
-rm -f "$T/dbwrite"; reset_logs
+ok "db down: the place kept" "kept30 0"
+ok "db down: the play's files gone" "[ ! -e '$P/pos' ] && [ ! -e '$P/list' ]"
+# still down at the next play (not even the item answers): kept, untried
+rm -f "$T/dbwrite"; touch "$T/dbdown"; reset_logs
+bash "$CTL" open 10 >/dev/null; waitfor 15 run_done
+rm -f "$T/dbdown"
+ok "db still down: the next play not played" "grep -q '10: the database did not answer: not played' '$T/state/player.log'"
+ok "db still down: the place still kept, untried" "kept30 0 && ! grep -q '30: a kept place, tried again' '$T/state/player.log'"
+# back: the next play plays first, and the kept place goes in at its end
+reset_logs
 bash "$CTL" open 10 >/dev/null; waitfor 20 mpv_up
-ok "db back: saved at the next play" "grep -q 'intid=30 and' '$T/bmsave.log'"
+ok "db back: not tried while the play starts" "! grep -qs 'intid=30 and' '$T/bmsave.log'"
 ok "db back: the new play goes on" "grep -q 'Love Hard' '$P/list'"
 bash "$CTL" stop >/dev/null; waitfor 15 run_done
+ok "db back: saved at the end of the play" "grep -q 'intid=30 and' '$T/bmsave.log'"
+ok "db back: no longer kept" "[ ! -e '$P/keep' ]"
+# writes refused though the database answers: tried, counted; given up after 3 tries
+reset_logs; : >"$T/state/player.log"
+printf '1\t30\t40.000\t60.000\t-\t24.000\t-\t%s\n' "$S/Videos/Ocean's Eleven.mkv" >"$P/keep"
+touch "$T/dbwrite"
+bash "$CTL" boot >/dev/null 2>&1
+ok "kept: tried at boot, counted" "kept30 2"
+bash "$CTL" boot >/dev/null 2>&1
+rm -f "$T/dbwrite"
+ok "kept: given up after 3 tries" "[ ! -e '$P/keep' ] && grep -q '30: a kept place, not taken after 3 tries: given up' '$T/state/player.log'"
+# a newer place of the item (saved at the end of its next play) replaces the kept one
+reset_logs
+printf '0\t30\t40.000\t60.000\t-\t24.000\t-\t%s\n' "$S/Videos/Ocean's Eleven.mkv" >"$P/keep"
+bash "$CTL" open 30 >/dev/null; waitfor 20 mpv_up
+mpvq '{"command":["seek",33,"absolute"]}' >/dev/null; sleep 2
+bash "$CTL" stop >/dev/null; waitfor 15 run_done
+check "kept: replaced by the newer place (one save)" "$(grep -c 'intid=30 and' "$T/bmsave.log")" 1
+mark=$(sed -n "s/.*concat('\([0-9]*\)@@@'.*/\1/p" "$T/bmsave.log")
+ok "kept: the newer place ($mark frames)" "[ '$mark' -ge 790 ] && [ '$mark' -le 900 ]"
+ok "kept: none left" "[ ! -e '$P/keep' ]"
+# saved at boot when the database answers
+reset_logs
+printf '0\t30\t40.000\t60.000\t-\t24.000\t-\t%s\n' "$S/Videos/Ocean's Eleven.mkv" >"$P/keep"
+bash "$CTL" boot >/dev/null 2>&1
+ok "kept: saved at boot" "grep -q \"concat('960@@@'\" '$T/bmsave.log' && [ ! -e '$P/keep' ]"
 # and nothing plays when the item can't be looked up
 reset_logs; : >"$T/state/player.log"; touch "$T/dbdown"
 bash "$CTL" open 10 >/dev/null; waitfor 15 run_done
