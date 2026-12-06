@@ -204,6 +204,15 @@ const CTL = '/home/mythtv/chewbox/bin/chewbox-ctl.sh';
 
   // ---- Settings still work
   await gotoMenu('Settings');
+  // the first row: the Chew Box player (on), off and on again
+  await page.waitForFunction(() => document.getElementById('sw-cbplayer').textContent === 'On');
+  await key('Enter');
+  await page.waitForFunction(() => document.getElementById('sw-cbplayer').textContent === 'Off');
+  ok((await mock()).cbplayer === 'off', 'player switch: the box\'s player');
+  await key('Enter');
+  await page.waitForFunction(() => document.getElementById('sw-cbplayer').textContent === 'On');
+  ok((await mock()).cbplayer === 'on', 'player switch: the Chew Box player again');
+  await key('ArrowDown');
   await page.waitForFunction(() => document.getElementById('sw-upscale').textContent === 'Off');
   await key('Enter');
   await page.waitForFunction(() => document.getElementById('sw-upscale').textContent === 'On');

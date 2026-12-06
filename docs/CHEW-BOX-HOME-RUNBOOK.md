@@ -1,4 +1,4 @@
-# Chew Box: at-home runbook (1.4.0)
+# Chew Box: at-home runbook (1.4.0, with the 1.4.x and 1.5.0 additions)
 
 One step at a time. Each step has a **pass check**, **what to send back if it
 fails**, and **how to undo it**. Don't start a step until the one before it
@@ -323,19 +323,83 @@ Play a movie 2 minutes, stop, go Home. Wait a minute.
   next episodes, as the box's own Play does.
 - Repeat with an episode from a show outside the Series folder (Twin Peaks)
   and with a film (bundle 1.4.2: Twin Peaks has no episode in progress, so
-  its sheet offers Episodes; the list must show on top of the sheet). Both
-  play in the box's other player,
-  `mythavtest`. **Pass:** the picture comes up and the home screen goes
+  its sheet offers Episodes; the list must show on top of the sheet). From
+  bundle 1.5.0 both play in the Chew Box player: test them in stage 5b. With
+  that player switched off they play in the box's other player, `mythavtest`,
+  as before. **Pass:** the picture comes up and the home screen goes
   away within a few seconds, and the remote's Pause works on the video.
   **Fail, send:** while it is stuck, `export DISPLAY=:0; wmctrl -lp; xdotool
   getactivewindow getwindowname; tail -n 25 /.t/movie-play.log; tail -n 40
   ~/.chewbox/front.log; tail -n 30 /.t/mythavtest.log` (bundle 1.4.3 writes
   front.log). For "audio not configured" add `/opt/System/bin/audio-setup.sh ad;
   /opt/System/bin/Mysql -N "select data from settings where value='AudioOutputDevice'"`.
-- A film with the "audio not configured" dialog and no sound (bundle 1.4.4):
-  `bash ~/chewbox/bin/chewbox-ctl.sh audioshare on`, then play it again.
-  **Pass:** sound, no dialog; `audioshare=yes` in `status`. **Undo:**
-  `audioshare off`.
+- 1.4.4's sound fix (`audioshare on`) is withdrawn: it hung the sound server.
+  Stage 5b takes it out.
+
+## Stage 5b. The Chew Box player (bundle 1.5.0)
+
+From bundle 1.5.0, films and shows started from the home screen or from
+Control4 play in Chew Box's own player (mpv), not in MythTV's. MythTV still
+records, plays live TV and runs its own menus. Nothing of MythTV or the box
+is changed or removed: `player off` (or the switch in Settings) gives every
+film and show back to the box's player at once.
+
+**First:** nothing playing, nothing recording. If you tried 1.4.4's sound fix
+or the sound wizard's "PCM (Forced)", put both back (the installer also takes
+out 1.4.4's block):
+```bash
+bash ~/chewbox/bin/chewbox-ctl.sh audioshare off
+/opt/System/bin/audio-setup.sh pcm
+```
+Install 1.5.0 as in stage 2 (unpack fresh, `bash ~/chewbox-pkg/install.sh`),
+then restart once: `/opt/System/bin/boot r`. Load driver 1.5.0 in Composer as
+in stage 8 (Update Driver), so Control4's plays go the same way.
+
+1. Check: `bash ~/chewbox/bin/chewbox-ctl.sh player check`.
+   - **Pass:** `cbplayer=on`; `mpv=` a version number; `python3=yes`;
+     `ffprobe=yes`; `sound=` the name of an HDMI output; `screen=1920x1080 60.00`;
+     `playing=no`. The installer's last lines also said "Films and shows from
+     the home screen and Control4 play in the Chew Box player (mpv)".
+   - **Fail, send:** the whole output. `cbplayer=n/a` or `mpv=missing` means
+     the box has no mpv; then nothing changed, the box's player plays as before.
+     `sound=no answer from PipeWire`: restart the box first and check again.
+2. A film from Movies (one you have not started). Start it from its poster.
+   - **Pass, within a few seconds:** the picture full screen with the film's
+     name for a moment, **sound**, the home screen gone. The screen changes to
+     the film's own rate (most films: 23.98; the TV may blank a second as it
+     does), so motion is smooth.
+   - Keys: OK or Play/Pause pauses and shows the time bar; Right and Fast
+     forward +30 s; Left and Rewind -10 s; Up/Down +/-5 min; Skip forward/back
+     +/-10 min; 1-9 jump to 10%-90%, 0 to the start; Info or Menu show the
+     name and time; Page Up/Down go to the previous/next episode of a show;
+     Subtitles turns subtitles on and off; Back or Stop end it. Volume and
+     mute stay with the box, as before.
+   - Then Stop (or Back). **Pass:** the home screen is back in a few seconds
+     and the screen is at 60 again (`bash ~/chewbox/bin/chewbox-ctl.sh health`
+     shows `screen=1920x1080@60.00`); the film shows in Continue Watching.
+   - **Fail, send:** `bash ~/chewbox/bin/chewbox-ctl.sh player check; cat
+     ~/.chewbox/player.log | tail -n 30; cat ~/.chewbox/player/list 2>/dev/null`
+     and say what you saw and heard (no picture, no sound, stutter, keys dead).
+3. Continue it: Continue Watching > the film > Continue. **Pass:** it starts
+   a few seconds before where you stopped. Stop again after a minute.
+   Start over: it starts at 0:00. Then let it run to its end (press 9, then
+   Up until it ends): it leaves Continue Watching.
+4. A show episode (Series, and one outside Series such as Twin Peaks). **Pass:**
+   it plays from the bookmark; at its end the next episode starts on its own
+   (Next skips there at once); Stop saves the episode you were on.
+5. The remote's Home in the middle of a film. **Pass:** the film ends, the home screen shows, and Continue
+   Watching has it at about where you were.
+6. Hand-over: while a film plays, start another film from Control4. **Pass:** the first stops (its place
+   saved), the second starts; only one player runs (`pgrep -a mpv` lists one).
+7. MythTV's own side is unchanged: live TV and a recording from MythTV's own
+   menus play in MythTV, with sound, as before.
+- A DVD or Blu-ray folder or disc image still plays in the box's player:
+  that is expected (`the box's player plays it` in `player.log`).
+- **Undo:** `bash ~/chewbox/bin/chewbox-ctl.sh player off` (or Settings >
+  Playback > Chew Box player off on the TV). Every film and show goes back to
+  MythTV's player at once; `player on` brings ours back. Nothing else needs
+  putting back: the player only reads the box's files and writes the same
+  bookmarks MythTV keeps.
 
 ## Stage 6. Playlists, Search, Movies
 
@@ -592,6 +656,9 @@ helper keeps its saved settings there.
 
 - State of everything, any time: `bash ~/chewbox/bin/chewbox-investigate.sh <label>` (read-only).
 - Which recordings run now: `bash ~/chewbox/bin/chewbox-ctl.sh rec` (read-only).
+- The Chew Box player (1.5.0): `bash ~/chewbox/bin/chewbox-ctl.sh player check` (read-only);
+  `player off` gives films and shows back to MythTV's player, `player on` brings ours back;
+  `tail -n 30 ~/.chewbox/player.log` says what it did with each play.
 - Keep the home screen closed on purpose: `touch ~/.chewbox/kiosk-off`; `rm ~/.chewbox/kiosk-off` to resume.
 - Reload the home screen: `DISPLAY=:0 wmctrl -F -a Modulus && DISPLAY=:0 xdotool key F5`.
 - Home hook: `bash ~/chewbox/bin/apply-braun-hook.sh --check` / `--undo`.

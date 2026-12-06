@@ -116,6 +116,14 @@ if "$BIN/chewbox-ctl.sh" status | grep -q '^audioshare=yes'; then
   "$BIN/chewbox-ctl.sh" audioshare off >/dev/null
   echo "Removed the audioshare block from ~/.asoundrc (it hangs the sound server). Restart the box."
 fi
+case "$("$BIN/chewbox-ctl.sh" player status)" in
+  cbplayer=on)  echo "Films and shows from the home screen and Control4 play in the Chew Box player (mpv)."
+                echo "  Back to the box's own player: Settings > Chew Box player on the TV, or"
+                echo "  $BIN/chewbox-ctl.sh player off" ;;
+  cbplayer=off) echo "Films and shows play in the box's own player (Chew Box player switched off):"
+                echo "  $BIN/chewbox-ctl.sh player on   to use the Chew Box player" ;;
+  *)            echo "Note: no mpv on this box: films and shows play in the box's own player." ;;
+esac
 echo "Installed (version $("$BIN/chewbox-ctl.sh" status | sed -n 's/^version=//p'))."
 echo "Restart the box once when convenient so the home screen starts from its new place."
 echo "Use the box's own restart, which shuts its database down cleanly:  /opt/System/bin/boot r"

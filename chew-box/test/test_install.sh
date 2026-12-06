@@ -21,13 +21,15 @@ cp "$REPO/chew-box/scripts/install.sh" "$P/install.sh"
 mkdir -p "$T/fake"
 for c in pgrep wmctrl xdotool Mysql playback-stat.sh; do printf '#!/bin/bash\necho "%s $*" >>"%s/calls.log"\nexit 1\n' "$c" "$T" >"$T/fake/$c"; chmod +x "$T/fake/$c"; done
 printf '#!/bin/bash\n[ "$1" = -n ] && shift\nexec "$@"\n' >"$T/fake/sudo"; chmod +x "$T/fake/sudo"
+printf '#!/bin/bash\necho "mpv 0.34.1"\n' >"$T/fake/mpv"; chmod +x "$T/fake/mpv"   # the box has mpv
 
 H="$T/home"
 export PATH="$T/fake:$PATH" CHEWBOX_UI="$H/braun" CHEWBOX_HOME="$H/chewbox" CHEWBOX_OLDBIN="$H/bin" \
   CHEWBOX_HTSRV="$T/htsrv" CHEWBOX_AUTOSTART="$H/.config/autostart" CHEWBOX_STATE="$H/.chewbox" \
   CHEWBOX_PROFILE="$H/.config/braun-kiosk" CHEWBOX_OLDPROFILE="$T/tmp-braun-kiosk" CHEWBOX_THUMBS="$H/braun/thumbs" \
   CHEWBOX_ARTDIR="$T/art" CHEWBOX_MAINMENU="$T/mainmenu.sh" CHEWBOX_SYSCPU="$T/cpu" CHEWBOX_WATCH_SECS=3600 \
-  CHEWBOX_BACKUP="$H/chewbox/backup" CHEWBOX_MODBROWSER="$T/modbrowser" CHEWBOX_ASOUNDRC="$H/.asoundrc"
+  CHEWBOX_BACKUP="$H/chewbox/backup" CHEWBOX_MODBROWSER="$T/modbrowser" CHEWBOX_ASOUNDRC="$H/.asoundrc" \
+  CHEWBOX_MPV="$T/fake/mpv"
 cp "$HERE/fixtures/modbrowser-standin.sh" "$T/modbrowser"
 mkdir -p "$T/htsrv" "$T/art" "$H/.config/autostart" "$H/bin" "$H/braun"
 echo 'chrome -k' >"$T/mainmenu.sh"
@@ -63,7 +65,8 @@ check "app highlight offered" "$(echo "$out" | grep -c 'apply-appnav.sh')" 1
 check "film sound fix not offered (withdrawn)" "$(echo "$out" | grep -c 'audioshare on')" 0
 check "installer never writes .asoundrc" "$([ -e "$H/.asoundrc" ] && echo there || echo none)" none
 check "installer never edits the box's modbrowser" "$(grep -c CHEWBOX-APPNAV "$T/modbrowser")" 0
-check "version shown" "$(echo "$out" | grep -c '^Installed (version 1\.4\.5)')" 1
+check "version shown" "$(echo "$out" | grep -c '^Installed (version 1\.5\.0)')" 1
+check "player named, with the way back" "$(echo "$out" | grep -c -e 'play in the Chew Box player (mpv)' -e 'player off')" 2
 check "restart the box's way" "$(echo "$out" | grep -c 'boot r')" 1
 check "no box file edited" "$(cat "$T/mainmenu.sh")" "chrome -k"
 sleep 0.3

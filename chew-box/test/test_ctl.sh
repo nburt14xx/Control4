@@ -42,7 +42,7 @@ esac
 EOF
 chmod +x "$T/bin/Mysql"
 export PATH="$T/bin:$PATH" FAKEDB="$T" CHEWBOX_STATE="$T/state" CHEWBOX_SYSCPU="$T/cpu" CHEWBOX_ASOUNDRC="$T/home/.asoundrc" CHEWBOX_BACKUP="$T/backup" \
-       CHEWBOX_THUMBS="$T/thumbs" CHEWBOX_ARTDIR="$T/art"
+       CHEWBOX_THUMBS="$T/thumbs" CHEWBOX_ARTDIR="$T/art" CHEWBOX_MPV="$T/no-mpv"
 # the watch that every play starts (player-front) ends quickly here
 export CHEWBOX_PF_TRIES=4 CHEWBOX_PF_SECS=0.05
 printf '1 bilinear\n2 bilinear\n3 bicubic\n' >"$T/db"

@@ -1298,5 +1298,40 @@ test("while recording, Skip and the keys bound to Skip or Page are not sent into
   ReceivedFromProxy(5002, "SKIP_FWD", {}); answer("key.comskip")
 end)
 
+-- 1.5.0: library items through the helper (the Chew Box player)
+test("with the helper a library item plays through it (ctl:open)", function()
+  withHelper()
+  ExecuteCommand("Play Library Item", { ["Item ID"] = "12" })
+  answer("state.playback", "Playback is stopped")
+  answer(CTL .. "rec", "recording=\naltplay=0\n")
+  answer(CTL .. "open 12", "open=12\n")
+  eq(#unanswered(), 0, "nothing else sent")
+  assert(not has(sent(), "play.movies:12"), "not the box's play.movies")
+end)
+
+test("ctl:open takes a library number only", function()
+  assert(CB.Allowed("ctl:open 12"))
+  assert(CB.Allowed("ctl:open 123456789"))
+  for _, r in ipairs({ "ctl:open 1234567890", "ctl:open 12;ls", "ctl:open", "ctl:open -1", "ctl:open 1 2",
+    "ctl:play 12", "ctl:player off", "ctl:player-run open 12 next resume x" }) do
+    assert(not CB.Allowed(r), "should refuse: " .. r)
+  end
+end)
+
+test("a video the helper says plays (altplay) counts as playing until it says it ended", function()
+  withHelper()
+  CB.ApplyStatus(CB.ParsePlayback("Playback is stopped"))
+  eq(CB.InPlaybackMode(), false)
+  CB.Post("ctl:rec"); answer(CTL .. "rec", "recording=\naltplay=1\n")
+  eq(CB.InPlaybackMode(), true)
+  -- the next poll asks the helper again, though the status line says stopped
+  CB.PollOnce(); answer("state.playback", "Playback is stopped")
+  answer(CTL .. "rec", "recording=\naltplay=0\n")
+  eq(CB.InPlaybackMode(), false)
+  -- then plain polls again
+  CB.PollOnce(); answer("state.playback", "Playback is stopped")
+  eq(#unanswered(), 0)
+end)
+
 print(("chewbox: %d passed, %d failed"):format(passed, failed))
 if failed > 0 then os.exit(1) end

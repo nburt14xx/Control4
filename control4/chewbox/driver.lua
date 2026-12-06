@@ -21,7 +21,7 @@
   its property, or ACTIONS["Stream Record"] here.
 ]]
 
-DRIVER_VERSION = "1.4.2"
+DRIVER_VERSION = "1.5.0"
 
 local PROXY_BINDING = 5002
 local NET_BINDING = 6001
@@ -95,6 +95,12 @@ local CTL_PATH = "/home/mythtv/chewbox/bin/chewbox-ctl.sh"
 local CTL = set({ "ctl:status", "ctl:upscale on", "ctl:upscale off", "ctl:upscale toggle", "ctl:front", "ctl:rec",
   "ctl:mythtv", "ctl:stop", "ctl:glide up", "ctl:glide down", "ctl:glide left", "ctl:glide right",
   "ctl:glide stop" })
+-- "ctl:open <library id>": the helper plays a library item (the Chew Box player,
+-- or the box's own when that is switched off). Its answer is "open=<id>".
+local function ctlOpen(req)
+  local id = type(req) == "string" and req:match("^ctl:open (%d+)$")
+  return id ~= nil and #id <= 9
+end
 -- helper commands whose answer is not the status list
 local CTL_NO_STATUS = set({ "ctl:front", "ctl:mythtv", "ctl:stop", "ctl:glide up", "ctl:glide down",
   "ctl:glide left", "ctl:glide right", "ctl:glide stop" })
@@ -110,6 +116,7 @@ end
 local function Allowed(req)
   if type(req) ~= "string" or #req > 80 then return false end
   if FIXED[req] or CTL[req] or MOUSE[req] then return true end
+  if ctlOpen(req) then return true end
   local k = req:match("^key%.(.+)$")
   if k then return KEYS[k] == true end
   local app = req:match("^play%.app:(.+)$")
@@ -339,7 +346,7 @@ function CB.Post(req, cb)
     watchdog = startTimer(REQUEST_TIMEOUT_MS, function() dbg("timeout", req) finish(false, "timeout") end)
   end
   dbg("->", req)
-  local cmdText = CTL[req] and (CTL_PATH .. " " .. req:sub(5)) or ("api://" .. req)
+  local cmdText = (CTL[req] or ctlOpen(req)) and (CTL_PATH .. " " .. req:sub(5)) or ("api://" .. req)
   local body = "cmd=" .. urlencode(cmdText)
   local headers = { ["Content-Type"] = "application/x-www-form-urlencoded" }
   local ok, ret = pcall(function()
@@ -602,8 +609,10 @@ function CB.InApp()
   return S.engine == "app"
 end
 
+-- (S.altPlay: the helper says a library video plays in the Chew Box player or
+-- the box's Mpv, which the box's status line reports as stopped)
 function CB.InPlaybackMode()
-  return S.playback == "playing" or S.playback == "paused" or S.playback == "app" or CB.InApp()
+  return S.playback == "playing" or S.playback == "paused" or S.playback == "app" or CB.InApp() or S.altPlay
 end
 
 -- A stream recording runs, as the helper reads it from the process list.
@@ -653,7 +662,8 @@ function CB.PollOnce(cb)
       local waited = cb ~= nil or #pollWaiters > 0
       -- (the line's "App Recording" alone is not trusted, but worth asking about:
       -- a recording app is behind MythTV, so no app shows in front then)
-      if S.recByHelper and (waited or hadApp or S.app ~= "" or S.appOpen or S.recording or r.recording) then
+      -- (and while it said a video plays in Mpv or the Chew Box player: until it ends)
+      if S.recByHelper and (waited or hadApp or S.app ~= "" or S.appOpen or S.recording or r.recording or S.altPlay) then
         CB.Post("ctl:rec", function(okRec)
           if not okRec then S.altPlay, S.front = false, nil end
           done()
@@ -787,9 +797,13 @@ function CB.OpenBrowser()
 end
 
 -- Library items. Every play by the box's player starts with "app -k", which
--- closes the open app window (the home screen is not one, it stays). During a
--- stream recording that window is the one being recorded, and its recorder
--- would go on recording a closed window: so not while a recording runs.
+-- closes the open app window (the home screen is not one, it stays); the Chew
+-- Box player closes it too. During a stream recording that window is the one
+-- being recorded, and its recorder would go on recording a closed window: so
+-- not while a recording runs. With the helper the item goes through it
+-- ("open"): it plays in the Chew Box player (mpv: sound through PipeWire, the
+-- screen at the film's own rate, the box's bookmarks), the way the home screen
+-- plays it, or in the box's player if that is what the box is set to.
 function CB.PlayItem(id)
   CB.PollOnce(function()
     if recConfirmed() then
@@ -797,7 +811,7 @@ function CB.PlayItem(id)
       fire("Refused While Recording")
       return
     end
-    CB.Send("play.movies:" .. id)
+    if S.recByHelper then CB.Send("ctl:open " .. id) else CB.Send("play.movies:" .. id) end
   end)
   return true
 end
@@ -829,9 +843,9 @@ end
 
 -- The box's Stop (key.stop) ends MythTV and its video player, not its other
 -- player (Mpv), which plays files the first can't index: a stream recording
--- still being written or not yet indexed, or one that was cut off. The helper
--- ends that one the box's own way (movie-play -k) when it plays, and does
--- nothing otherwise.
+-- still being written or not yet indexed, or one that was cut off, nor the
+-- Chew Box player. The helper ends either (Mpv the box's own way, movie-play
+-- -k; ours keeping the position) when one plays, and does nothing otherwise.
 function CB.SendStop()
   if S.recByHelper then CB.Post("ctl:stop") end
   return CB.Send("key.stop")

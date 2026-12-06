@@ -6,7 +6,7 @@
 'use strict';
 
 /* ---------- CONFIG ---------- */
-const UI_VERSION = '1.4.5';
+const UI_VERSION = '1.5.0';
 const ROOM = 'LIVING ROOM';
 const RECENT_COUNT = 10;        // cards in Continue Watching
 const API_BASE = '';            // '' = same origin. Remote dev: 'http://192.168.1.72:6555'
@@ -20,11 +20,12 @@ const BOX_CMDS = {
   status: CTL + ' status',
   upscaleOn: CTL + ' upscale on', upscaleOff: CTL + ' upscale off',
   perfOn: CTL + ' perf on', perfOff: CTL + ' perf off',
+  cbplayerOn: CTL + ' player on', cbplayerOff: CTL + ' player off',   // the Chew Box player (mpv) / the box's
   thumbs: CTL + ' thumbs',
   library: CTL + ' library',
   startover: CTL + ' startover',     // + numeric library id
   playone: CTL + ' play',            // + numeric library id (plays it alone: no auto next episode)
-  open: CTL + ' open',               // + numeric library id (plays it the box's usual way)
+  open: CTL + ' open',               // + numeric library id (plays it; a show's next episodes follow)
   rec: CTL + ' rec',                 // stream recordings running now (recording=<App>:<n>,...)
   front: CTL + ' front',             // bring this screen back in front of the MythTV menu
 };
@@ -1064,15 +1065,15 @@ async function doAction(el) {
 }
 
 /* ---------- SETTINGS ---------- */
-const LABEL = { upscale: 'Upscaler', perf: 'Performance mode' };
-let SETTINGS = { upscale: '?', perf: '?', thumbs: '0', version: '' }, BOX_VERSION = '';
+const LABEL = { upscale: 'Upscaler', perf: 'Performance mode', cbplayer: 'Chew Box player' };
+let SETTINGS = { upscale: '?', perf: '?', cbplayer: '?', thumbs: '0', version: '' }, BOX_VERSION = '';
 function isLite() { return document.body.classList.contains('lite'); }
 function setLite(on) {
   document.body.classList.toggle('lite', on);
   try { localStorage.setItem('braun.lite', on ? '1' : '0'); } catch (_) {}
 }
 function applyStatus(kv) {
-  ['upscale', 'perf', 'thumbs', 'version', 'homehook', 'recording'].forEach(k => { if (kv[k] !== undefined) SETTINGS[k] = kv[k]; });
+  ['upscale', 'perf', 'cbplayer', 'thumbs', 'version', 'homehook', 'recording'].forEach(k => { if (kv[k] !== undefined) SETTINGS[k] = kv[k]; });
   if (kv.thumbs !== undefined) {
     THUMBS_OK = (parseInt(kv.thumbs) || 0) > 0;
     try { localStorage.setItem('braun.thumbs', THUMBS_OK ? '1' : '0'); } catch (_) {}
@@ -1087,6 +1088,7 @@ function paintSettings() {
   const st = v => v === 'on' ? 'on' : v === 'off' ? 'off' : v === 'n/a' ? 'na' : 'unknown';
   paintSwitch('upscale', st(SETTINGS.upscale));
   paintSwitch('perf', st(SETTINGS.perf));
+  paintSwitch('cbplayer', st(SETTINGS.cbplayer));
   paintSwitch('lite', isLite() ? 'on' : 'off');
   renderAbout();
 }
@@ -1105,7 +1107,7 @@ async function toggleSetting(name) {
     try { applyStatus(parseKV(await boxcmd('status', { timeout: 5000 }))); paintSettings(); } catch (_) {}
   }
   const cur = SETTINGS[name];
-  if (cur === 'n/a') { toast(name === 'perf' ? 'This box has no CPU speed control' : 'Not available on this box'); return; }
+  if (cur === 'n/a') { toast(name === 'perf' ? 'This box has no CPU speed control' : name === 'cbplayer' ? 'The box has no mpv: its own player plays' : 'Not available on this box'); return; }
   if (cur !== 'on' && cur !== 'off') { toast('Settings helper not installed yet'); return; }
   const want = cur === 'on' ? 'off' : 'on';
   paintSwitch(name, 'busy');
@@ -1113,7 +1115,7 @@ async function toggleSetting(name) {
   try { kv = parseKV(await boxcmd(name + (want === 'on' ? 'On' : 'Off'))); } catch (_) {}
   applyStatus(kv); paintSettings();
   if (kv.perf_error) toast('Performance mode needs permission on the box');
-  else if (SETTINGS[name] === want) toast(LABEL[name] + (want === 'on' ? ' on' : ' off') + (name === 'upscale' ? ' · applies to the next video you start' : ''));
+  else if (SETTINGS[name] === want) toast(LABEL[name] + (want === 'on' ? ' on' : ' off') + (name === 'upscale' ? ' · applies to the next video you start' : name === 'cbplayer' ? (want === 'on' ? ' · films and shows play in mpv' : " · the box's own player plays them") : ''));
   else toast('Could not change ' + LABEL[name]);
 }
 function renderAbout() {

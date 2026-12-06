@@ -341,6 +341,55 @@ Whether it ends a real Mpv playback cleanly: **box** (runbook stage 11).
   recording only that recording's type-2 mark; otherwise `bookmark-manage.sh -c <hash>`. Then it plays the item like
   `play.movies` (a series episode starts a season run). The box's own clear, used alone, leaves the `filemarkup`
   row behind and deletes **every** `recordedmarkup` row of a matching recording (seek table, commercial marks).
+  1.5.0's clear (`forget_position`, used by Start over and by the Chew Box player when a film is watched to the
+  end) deletes a matching recording's type-2 `recordedmarkup` rows and its `bookmarkdb` record directly, so the
+  seek table and commercial marks stay.
+
+**The Chew Box player (1.5.0, ours; tested in the fake box with the real mpv, ffprobe and python3).** With the
+switch on (`~/.chewbox/cbplayer`, `player on|off`, Settings > Playback; on when `/usr/bin/mpv` and python3 exist),
+the helper's `open`, `startover` and `play` and the driver's Play Library Item (`ctl:open <id>`) start the box's
+`/usr/bin/mpv` themselves instead of `movie-play`. MythTV's players are not used for library films and shows; the
+box's files are not changed. The recording guard above still applies (`<verb>=recording`).
+- **Which file:** `videometadata.filename` under `/home/mythtv/storage/Top` (links followed; `By App/<app>/...`
+  and `myth://` names resolved as the library does). A disc folder or image, the box's link files, a file under
+  1 MB, or one it cannot find or read go to the box's player as before (`movie-play -i <id>`; `play` adds
+  `-noautonext`).
+- **What it stops first:** the box's player (`movie-play -k`), an open app (`app -k`, as movie-play does on every
+  play) and MythTV's player or live TV (`mfe:play stop` when the status line says `active`/`paused (MFE)`).
+- **Queue:** `open` and `startover` of an episode add the same title's later episodes (season, then episode; not
+  category 6; at most 60; one copy per season and episode, so a `By App` copy is skipped). `play` (playlists) plays
+  one item.
+- **Screen rate:** `ffprobe` gives the frame rate and field order. The screen goes to 1080p at that rate with the
+  box's own `xres -nowallp hd <rate>` (23.976 -> 23.98, 24, 25; 29.97 -> 59.94 and 30 -> 60, each frame twice;
+  59.94 and 60 as they are; any other rate leaves the screen alone) only when it is not there already, and back after with `xres -nowallp` (the saved mode
+  in `~/.xresrc`). Interlaced files are deinterlaced. Never 4K: the encoder's 4K limit is 30 fps, and 1080p at the
+  file's rate shows every frame. A screen-mode lock (section 10) makes `xres` refuse: the file then plays at the
+  current rate.
+- **Window and keys:** `--fs --ontop --force-window`, mpv's own key table off (`--input-default-bindings=no`) and our
+  `input.conf` (README, "The Chew Box player"): the box's server types the remote's keys into the window in front,
+  so they reach mpv. Volume and mute stay with the box.
+- **Sound and video:** `--ao=pulse,alsa --audio-channels=stereo` through PipeWire, as the apps do (no passthrough;
+  the chain is 2-channel LPCM anyway, section 10). `--hwdec=vaapi`.
+- **Resume:** it starts where the box's own restore would: (mark - 240) / fps from the item's `bookmarkdb` `Video`
+  record (Start over: 0). It saves on every stop in the box's own layout (`mark` = position x fps, the middle fields
+  copied from the old record or `NULL@@@2@@@<file>`, host `devhostname`, the file's fps), so MythTV's player resumes
+  there too. Stopped within the last minute or the last 5 %, whichever is longer (at most the last quarter of a short
+  clip), or played to the end: the mark is cleared as by Start over. Stopped in the first 30 s: the old mark is kept.
+- **Home and Stop:** the box's Home (`mainmenu.sh`) kills every process whose `ps ax | colrm 200` line matches
+  `mpv ` or ends in `mpv`, so it ends ours too (intended). The run (`bash chewbox-ctl.sh player-run ...`) and its
+  watcher (`python3 -`) never have `mpv ` in their command lines, so they survive it and save; the watcher writes
+  the position every 2 s (`~/.chewbox/player/pos`), so a kill loses at most that. `key.stop` does not touch mpv
+  (above); the helper's `stop` (which the driver sends with it) asks mpv to quit over its socket.
+- **Status line:** a lone `/usr/bin/mpv` reads `Playback is stopped`; the helper's `rec` answers `altplay=1` while
+  ours plays, so the driver counts it as playing and playlists wait for it.
+- **One at a time:** a new play replaces the one playing (its place saved): the run holds `~/.chewbox/player/run.lock`;
+  the next asks mpv to quit, then TERM after 10 s, KILL after 20 s. A play that is replaced before it starts never
+  opens a window. Positions left by a run that died are saved by the next run or at boot (`boot`).
+- **Files:** `~/.chewbox/player/` (`list`, `pos`, `want`, `run.pid`, `mpv.pid`, `ipc.sock`, `conf/input.conf`); log
+  `~/.chewbox/player.log` (the last 300 lines). `player check` prints the switch, mpv's version, python3, ffprobe,
+  the PipeWire default sink, the screen mode and the last log lines.
+- **Box (to confirm, runbook stage 5b):** the box's mpv version accepts every option (0.37 tested); sound through
+  `pulse`; VAAPI decode; `xres` changes and restores the rate; mpv gets the keyboard over the home screen.
 
 ## 8. Recording (stream apps)
 
@@ -543,7 +592,8 @@ What 1.4.0 does about all this (ours):
   switching to 4K or to their frame rate. The box clears a stale one only when no Chrome runs at all, and our home
   screen always is one. 1.4.0 clears it once no recorder runs (section 12).
 - Sound server: PipeWire (pulse-compatible). Library playback and MythTV use HDMI passthrough (`passthru=""` = auto =
-  passthrough) under `pasuspender`; apps play PCM through PipeWire.
+  passthrough) under `pasuspender`; apps play PCM through PipeWire. The Chew Box player (1.5.0, section 7) plays
+  stereo PCM through PipeWire too.
 - The box never blanks its output (DPMS off). A TV in standby may or may not count as "connected" (**box**); recording
   refuses to start without a connected output.
 - Volume belongs to the AVR; the box's own `vol+` has no ceiling.
@@ -578,6 +628,7 @@ Everything in this section is our own code (ours), tested in the fake box.
 | Home screen running | - | Closed by Home without the hook, by a box tool that closes every Chrome (`chrome -k`, `modbrowser stop`, Record "OK"), or by a crash. The loop starts it again when nothing plays and MythTV is at its main menu (where Home leaves it; not over one of its screens in use): at most once in 5 minutes, only after it has run once, never while `~/.chewbox/kiosk-off` exists (touch that file to keep it closed on purpose, remove it to go back). |
 | Screen-mode lock | `/tmp/.xrandrlock.<display>` | The loop (every minute), `status` and `boot` remove a lock older than a minute when no recorder runs (the launcher's own rule). |
 | Previous version | `/home/mythtv/braun.prev-<date>` | Old UI files, old scripts, old autostart entry, `old-bin/`. Never overwritten. |
+| Chew Box player (1.5.0) | `/home/mythtv/.chewbox/player/`, `~/.chewbox/player.log`, switch `~/.chewbox/cbplayer` | Uses the box's own `/usr/bin/mpv`; nothing is installed. Home kills mpv: the run saves the position (section 7). `player off` hands every film and show back to the box's player. |
 
 The keep-alive loop is `chewbox-ctl.sh watch`. `braun-launch.sh` starts it at login and the installer starts it too;
 one copy only (lock `~/.chewbox/watch.lock`); it wakes every 10 s.

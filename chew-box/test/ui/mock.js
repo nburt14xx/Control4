@@ -4,14 +4,14 @@ const ROOT = process.argv[2], PORT = +process.argv[3] || 8765;
 // Answers are shaped like the real box's (see the simulation notes): manifest
 // around get.movies, "Modulus HTTP server v…" for the version, helper status
 // lines with homehook= and recording=.
-const state = { upscale: 'off', perf: 'off', thumbs: 0, delay: 0, log: [], hash: 'h1', pb: 'Playback is stopped', recording: '', altplay: 0 };
+const state = { upscale: 'off', perf: 'off', cbplayer: 'on', thumbs: 0, delay: 0, log: [], hash: 'h1', pb: 'Playback is stopped', recording: '', altplay: 0 };
 const items = [];
 let id = 100;
 for (let e = 1; e <= 8; e++) items.push({ intid: String(id), title: 'The Bear', subtitle: e === 3 ? 'Brigade' : 'Episode ' + e, season: 1, episode: e, year: '2023', coverfile: 'bear.jpg', fanart: '', length: 30, resume: e === 3 ? 600 : 0, category: 9, contenttype: 'TELEVISION', hash: 'h' + id++ });
 ['How High', 'Love Hard', 'Oppenheimer', 'Dune Part Two'].forEach(t => items.push({ intid: String(id), title: t, subtitle: '', season: 0, episode: 0, year: '2024', coverfile: '', fanart: '', length: 100, resume: t === 'Oppenheimer' ? 3725 : 0, category: 1, contenttype: 'MOVIE', hash: 'h' + id++ }));
 // a show with nothing in progress, its episodes listed out of order
 [[2, 1], [1, 2], [1, 1]].forEach(([se, ep]) => items.push({ intid: String(id), title: 'Twin Peaks', subtitle: 'Part ' + se + '.' + ep, season: se, episode: ep, year: '1990', coverfile: '', fanart: '', length: 47, resume: 0, category: 9, contenttype: 'TELEVISION', hash: 'h' + id++ }));
-const status = () => `version=1.4.5\nupscale=${state.upscale}\nperf=${state.perf}\nthumbs=${state.thumbs}\nhomehook=yes\nrecording=${state.recording}\n`;
+const status = () => `version=1.5.0\nupscale=${state.upscale}\nperf=${state.perf}\ncbplayer=${state.cbplayer}\nthumbs=${state.thumbs}\nhomehook=yes\nrecording=${state.recording}\n`;
 const CTL = '/home/mythtv/chewbox/bin/chewbox-ctl.sh';
 const ctlArg = (cmd, verb) => (cmd.match(new RegExp('^' + CTL.replace(/[./]/g, '\\$&') + ' ' + verb + ' (\\d+)$')) || [])[1];
 const str = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, String(v)]));   // the box sends every field as text
@@ -39,6 +39,8 @@ http.createServer((req, res) => {
       else if (cmd === CTL + ' upscale off') { state.upscale = 'off'; out = status(); }
       else if (cmd === CTL + ' perf on') { state.perf = 'on'; out = status(); }
       else if (cmd === CTL + ' perf off') { state.perf = 'off'; out = status(); }
+      else if (cmd === CTL + ' player on') { state.cbplayer = 'on'; out = 'cbplayer=on\n'; }
+      else if (cmd === CTL + ' player off') { state.cbplayer = 'off'; out = 'cbplayer=off\n'; }
       else if (cmd === CTL + ' thumbs') out = 'thumbs_build=started\n' + status();
       else if (cmd === CTL + ' rec') out = 'recording=' + state.recording + '\naltplay=' + state.altplay + '\nappopen=0\nfront=home\n';
       else if (ctlArg(cmd, 'play')) out = state.recording ? 'play=recording\n' : 'play=' + ctlArg(cmd, 'play') + '\n';

@@ -3,7 +3,7 @@
 Custom experience for the Modulus M2 media server ("Chew Box"). See
 [`../docs/CHEW-BOX-ROADMAP.md`](../docs/CHEW-BOX-ROADMAP.md) for the plan and
 [`../docs/CHEW-BOX-HOME-RUNBOOK.md`](../docs/CHEW-BOX-HOME-RUNBOOK.md) for the
-at-home steps. Version 1.4.5.
+at-home steps. Version 1.5.0.
 
 ## Layout
 
@@ -69,7 +69,7 @@ node chew-box/test/ui/run.js                                   # needs Playwrigh
 
 CI runs the script tests, the driver tests and the UI tests.
 
-## What the helper does (`chewbox-ctl.sh` 1.4.5)
+## What the helper does (`chewbox-ctl.sh` 1.5.0)
 
 It lives in `/home/mythtv/chewbox/bin`, our own folder. (`~/bin` on the box
 is a link to the box's `/opt/System/bin`, which belongs to the box's
@@ -79,25 +79,74 @@ be switched back with the same command.
 
 | Command | What it does |
 |---|---|
-| `status` | `key=value` lines: `version`, `upscale`, `perf`, `thumbs`, `homehook` (is `mainmenu.sh` hooked), `appnav` (has the box's `modbrowser` the app highlight), `recording`. It also puts a saved upscaler back and clears a stale screen-mode lock, unless `CHEWBOX_READONLY=1` is set (the investigation script sets it). |
+| `status` | `key=value` lines: `version`, `upscale`, `perf`, `thumbs`, `homehook` (is `mainmenu.sh` hooked), `appnav` (has the box's `modbrowser` the app highlight), `cbplayer` (the Chew Box player: `on`, `off`, or `n/a` without mpv), `recording`. It also puts a saved upscaler back and clears a stale screen-mode lock, unless `CHEWBOX_READONLY=1` is set (the investigation script sets it). |
 | `upscale on\|off\|toggle` | MythTV upscaler: bicubic (on) or the box's own values (off). |
 | `perf on\|off\|toggle` | CPU governor: `performance` (on) or what it was before (off). |
 | `thumbs` | Builds 360-px poster copies in the background. |
 | `library` | The whole library as JSON in one call: season/episode, running time, resume point, category, content type and file hash. Trailers and the box's bookmark copies of discs are left out. The resume point is where the box really resumes (it starts 240 frames, about 10 s, before the saved mark). |
-| `startover <id>` | Forgets the item's saved position, then plays it. For an item that matches a MythTV TV recording, only that recording's bookmark is removed; its cut list and commercial marks stay. |
-| `play <id>` | Plays one item alone (no auto-play of the next episode). Used by playlists. |
-| `open <id>` | Plays an item the box's usual way (a series episode rolls on to the next one). |
+| `startover <id>` | Forgets the item's saved position, then plays it (in the Chew Box player: from the start, the show's following episodes after it). For an item that matches a MythTV TV recording, only that recording's bookmark is removed; its cut list and commercial marks stay. |
+| `play <id>` | Plays one item alone (no next episode). Used by playlists. |
+| `open <id>` | Plays an item; a show's following episodes come after it. From 1.5.0 all three use the **Chew Box player** (below); with `player off`, or without mpv on the box, the box's own player as before. Each answers at once (`<verb>=<id>`); `<verb>=recording` and nothing played while a stream recording runs. |
+| `player on\|off\|toggle\|status` | The Chew Box player for library plays (`on`, the default) or the box's own player (`off`). Answers `cbplayer=on\|off\|n/a`. Also on the TV: Settings > Chew Box player. |
+| `player check` | For a look over SSH: `cbplayer=`, `mpv=` (its version), `python3=`, `ffprobe=`, `sound=` (PipeWire's default output), `screen=`, `playing=`, and the player's last log lines. |
+| (log) | `~/.chewbox/player.log`: what each play did (the queue, the frame rate and the screen change, how it ended, what was saved or cleared). mpv's own messages: `~/.chewbox/player/mpv.log` (the last play). |
 | `front` | Brings the Chew Box home screen in front of the MythTV menu. While a library video plays in a window of its own (below) it answers `front=player` and raises nothing. |
 | (log) | `~/.chewbox/front.log` (1.4.3): a line each time a window fix looks or acts: which player window, which window had the keyboard, what was raised. The last 300 lines are kept. |
 | `mythtv` | Brings MythTV's own window to the front (for MythTV screens opened from Control4). |
-| `rec` | Stream recordings running now, read from the process list: `recording=<App>:<n>,...` plus one `rec=` line each (app, seconds running, length, file name). Also `altplay=1` while a library video plays in the box's other player, Mpv (see `stop`), `appopen=1` while an app window is open (the box's status line calls an open app "stopped" once MythTV's music player has played), and `front=` for the window that has the keyboard: `app`, `mythtv`, `home`, `player` or `other` (empty without an answer from X). While a recording runs the box keeps MythTV in front and the app behind it, so remote keys belong to MythTV. |
-| `stop` | Ends a library video playing in the box's Mpv player with the box's own `movie-play -k`, then brings the home screen back in front once the box has finished (as after any other video); does nothing otherwise (`stop=alt` / `stop=none`). The box's Stop request only ends MythTV and its main player; Mpv plays .mkv files that have no index yet: a stream recording while it is being written or before the box has indexed it after its timer, or one that was cut off. The driver sends this with every Stop. |
-| `boot` | Re-applies saved settings, re-links `/braun`, clears a stale lock, builds thumbnails. The launcher runs it at login. |
+| `rec` | Stream recordings running now, read from the process list: `recording=<App>:<n>,...` plus one `rec=` line each (app, seconds running, length, file name). Also `altplay=1` while a library video plays in the Chew Box player or in the box's other player, Mpv (see `stop`), `appopen=1` while an app window is open (the box's status line calls an open app "stopped" once MythTV's music player has played), and `front=` for the window that has the keyboard: `app`, `mythtv`, `home`, `player` or `other` (empty without an answer from X). While a recording runs the box keeps MythTV in front and the app behind it, so remote keys belong to MythTV. |
+| `stop` | Ends the Chew Box player, keeping the position (`stop=chewbox`; the screen rate and the home screen come back), or a library video playing in the box's Mpv player with the box's own `movie-play -k`, then brings the home screen back in front once the box has finished (as after any other video); does nothing otherwise (`stop=alt` / `stop=none`). The box's Stop request only ends MythTV and its main player; Mpv plays .mkv files that have no index yet: a stream recording while it is being written or before the box has indexed it after its timer, or one that was cut off. The driver sends this with every Stop. |
+| `boot` | Re-applies saved settings, re-links `/braun`, clears a stale lock, saves positions a Chew Box player that died with the box left behind, builds thumbnails. The launcher runs it at login. |
 | `watch` | The keep-alive loop (below). Started by the launcher and the installer; only one copy runs. |
 | `health` | `load=`, `dbwaiting=` (the box's `Mysql` wrapper calls waiting), `dbkilled=` (database connections stuck in "Killed"), `screen=` (mode and rate). Safe to run while the box is overloaded: each check gives up after a few seconds (`?`). Healthy: a load of a few, `dbwaiting` 0-2, `dbkilled=0`, `screen=1920x1080@60.00` at the menus. |
 | `audioshare off\|status` | **Withdrawn in 1.4.5.** 1.4.4's `audioshare on` redefined the `hdmi` ALSA device in `~/.asoundrc` as the PipeWire plugin so the film player could share it. PipeWire opens its own HDMI sink by that same name and reads the same file, so it was sent back to itself and the sound server hung (`pactl` and every player with sound stalled). `on` now refuses; `off` removes the block; the installer removes it too. |
 | `glide up\|down\|left\|right\|stop` | Mouse Mode (driver 1.4.2): while an arrow is held, one `xdotool` glides the pointer a few pixels every 16 ms, slowly at first, up to about 1,400 px a second; `stop` (the arrow let go) ends it at once. It ends by itself after 6 s. |
 | `player-front` | Started by `play`, `open` and `startover` (below); not for callers. |
+| `player-run` | The Chew Box player's background run (below); started by `play`, `open` and `startover`; not for callers. |
+
+**The Chew Box player (1.5.0).** Library films and shows started from the home
+screen or from Control4 play in mpv, run by the helper, instead of the box's
+player (`movie-play`, then `mythavtest`, MythTV's video player). On this box
+that player played films mute ("audio not configured": it opens the HDMI sound
+device directly while PipeWire holds it) and picked the screen rate from the
+folder a file sits in rather than from the file (a 30 fps recording kept under
+Movies played at 23.98 Hz, dropping frames). The Chew Box player:
+
+- sends its sound through PipeWire, like the apps and MythTV's own player
+  (mpv's pulse output, else ALSA's default, which is PipeWire too), mixed down
+  to 2 channels (the Just Add Power link takes stereo PCM);
+- decodes on the graphics chip (VAAPI), full screen, kept above the home screen;
+- sets the screen to the file's own rate with the box's own tool (`xres`):
+  23.976 fps at 23.98 Hz, 24 at 24, 25 at 25, 29.97 at 59.94, 30 at 60, and
+  puts the box's own setting back after (`xres` with no size); TV recorded
+  interlaced is de-interlaced;
+- starts where the box's own bookmark says (the same rule as the box: 240
+  frames before the mark) and saves to it when stopped (bookmarkdb, written
+  the way `bookmark-manage.sh` writes it, keeping MythTV's own fields), so
+  "Continue from" stays right here and in the box's menus. A video watched to
+  its end (or stopped in its last 5 %, at least the last minute, at most the
+  last quarter) has its mark cleared; one stopped in its first 30 s keeps the
+  mark it had;
+- queues a show's following episodes (`open`, `startover`; each episode once,
+  from its own mark); `play` plays one item alone (playlists);
+- stops anything else first: the box's player (`movie-play -k`), an open app
+  (`app -k`, never during a recording: refused before), MythTV's playback.
+
+Keys (the box's server types each remote key into the window in front):
+OK/Select and Play/Pause pause and resume, Right/FF +30 s, Left/Rew -10 s,
+Up +5 min, Down -5 min, Skip forward/back ±10 min, Page Up/Down the previous
+/ next episode, 1-9 jump to 10-90 % (0: the start), Menu and Info show the
+title and time, Subtitles cycles subtitles, Tab cycles the audio track, Exit
+ends it (keeping the place). Volume and mute stay with the box. Stop (the
+driver's, with the helper) and Home (the box ends every mpv) end it too: a
+watcher on mpv's control socket keeps the last position all along, so a
+killed mpv is saved as well, and a player that died with the box is saved at
+the next play or boot.
+
+Not taken (the box's player plays them, as before): disc images and folders
+(they need the box's disc support), the box's small link files, and anything
+when mpv is missing or the player is switched off (`player off`, or Settings
+on the TV). Nothing of the box is changed: MythTV still records and plays live
+TV, and the box's own menus use its own player.
 
 **Library videos in their own window.** The box plays a library video in
 MythTV's own player only when it is a TV recording (`.ts`) or an episode in the
@@ -121,8 +170,8 @@ box in Dec 2026 every caller piled up behind it (a load of 388, the box's
 command server and the Control4 driver no longer answering) until a reboot.
 
 `play`, `open` and `startover` answer `<verb>=recording` and do nothing while a
-stream recording runs. The box's player closes the open app before it starts,
-and during a recording that is the app being recorded.
+stream recording runs. Both players close the open app before they start, and
+during a recording that is the app being recorded.
 
 The keep-alive loop checks every 10 seconds:
 - the `/.t/htsrv/braun` link: the box's web server empties its folder every
@@ -147,7 +196,7 @@ The keep-alive loop checks every 10 seconds:
   box update brought back a stock `mainmenu.sh`, the hook is added again; the
   same for the app highlight (`apply-appnav.sh`, the box's `modbrowser`).
 
-## What the UI does (1.4.5)
+## What the UI does (1.5.0)
 
 - **Home**: apps (arrange with the D-pad), Continue Watching with progress
   bars, in-progress titles first; OK resumes where you left off.
@@ -163,7 +212,8 @@ The keep-alive loop checks every 10 seconds:
   the box renumbers its library. Saved in the kiosk's browser profile
   (`~/.config/braun-kiosk`).
 - **Search**: on-screen keyboard; apps, titles, episode names.
-- **Settings**: upscaler, performance mode, reduce motion, refresh library,
+- **Settings**: Chew Box player (on: films and shows play in Chew Box's own
+  player; off: the box's own player again), upscaler, performance mode, reduce motion, refresh library,
   build poster thumbnails. About shows the versions (the box's server version
   in full), a missing Home hook, and a recording that is running.
 - **During a stream recording** app tiles, library play, Continue, Start over
