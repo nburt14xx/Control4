@@ -34,6 +34,10 @@ mk "$S/Series/Show/s1e2.mp4" 50 30
 mk "$S/Series/Show/s1e3.mp4" 4 30
 mk "$S/Videos/Ocean's Eleven.mkv" 60 24
 mk "$S/Videos/Elf.mkv" 20 24000/1001
+mkdir -p "$S/Series/Show2"
+mk "$S/Series/Show2/s1e1.mp4" 50 30
+mk "$S/Series/Show2/s1e2.mp4" 50 30
+mk "$S/Videos/$(printf 'bad\xff.mkv')" 60 24
 ffmpeg -loglevel error -y -f lavfi -i "testsrc2=size=320x240:rate=30000/1001" -t 6 -vf setfield=tff \
   -c:v mpeg2video -flags +ilme+ildct -top 1 -an "$S/Videos/news.ts"
 head -c 4096 /dev/urandom >"$S/Videos/disc.iso"
@@ -53,7 +57,11 @@ cat >"$T/vm" <<'EOF'
 50|Videos/disc.iso|0|0||Disc|h50
 51|Videos/link.mkv|0|0||Link|h51
 60|Videos/Elf.mkv|0|0||Elf|h60
+70|Series/Show2/s1e1.mp4|1|1||Show2|h70
+71|Series/Show2/s1e2.mp4|1|2||Show2|h71
 EOF
+# a name that is not UTF-8 (the database's utf8 can't hold it)
+printf '61|Videos/bad\xff.mkv|0|0||Bad|h61\n' >>"$T/vm"
 
 mkdir -p "$T/bin"
 cat >"$T/bin/Mysql" <<'EOF'
@@ -61,6 +69,9 @@ cat >"$T/bin/Mysql" <<'EOF'
 while :; do case "$1" in -f|-N) shift ;; *) break ;; esac; done
 q="$1"
 echo "$q" >>"$FAKEDB/sql.log"
+# the database not answering (dbdown: every question; dbwrite: what changes it)
+[ -e "$FAKEDB/dbdown" ] && exit 1
+case "$q" in insert*|delete*) [ -e "$FAKEDB/dbwrite" ] && exit 1 ;; esac
 row() { awk -F'|' -v OFS='\037' -v i="$1" '$1 == i { print $1, $2, $3, $4, $5 }' "$FAKEDB/vm"; }
 case "$q" in
   *"from videometadata vm, videometadata cur where cur.intid="*)
@@ -74,12 +85,11 @@ case "$q" in
   "select hex("*) cat "$FAKEDB/prevhex" 2>/dev/null ;;
   *"insert into bookmarkdb"*) echo "$q" >>"$FAKEDB/bmsave.log" ;;
   *"left join recordedmarkup"*) cat "$FAKEDB/dvr" 2>/dev/null ;;
-  *"insert into recordedmarkup"*) echo "$q" >>"$FAKEDB/dvrsave.log" ;;
-  "select recordedid from recorded"*) cat "$FAKEDB/recid" 2>/dev/null ;;
-  *"select hash from videometadata where intid="*)
-    id=${q##*intid=}; awk -F'|' -v i="$id" '$1 == i { print $7 }' "$FAKEDB/vm" ;;
-  *"select recordedid"*) ;;
+  *"into recordedmarkup"*) echo "$q" >>"$FAKEDB/dvrsave.log" ;;
+  "select ifnull(filename,'') from videometadata where intid="*)
+    id=${q##*intid=}; awk -F'|' -v i="$id" '$1 == i { print $2 }' "$FAKEDB/vm" ;;
 esac
+exit 0
 EOF
 printf '#!/bin/bash\necho "$*" >>"$FAKEDB/forget.log"\n' >"$T/bin/bookmark-manage.sh"
 cat >"$T/bin/movie-play" <<'EOF'
@@ -108,7 +118,8 @@ esac
 EOF
 printf '#!/bin/bash\necho "Screen 0: current 1920 x 1080"\necho "HDMI-1 connected primary 1920x1080+0+0"\necho "   1920x1080     $(cat "$FAKEDB/rate")*+"\n' >"$T/bin/xrandr"
 printf '#!/bin/bash\necho "$*" >>"$FAKEDB/wm.log"\n' >"$T/bin/wmctrl"
-printf '#!/bin/bash\ncase "$*" in *getwindowname*) echo Modulus ;; *getactivewindow*) echo 12582915 ;; esac\n' >"$T/bin/xdotool"
+printf '#!/bin/bash\ncase "$*" in *getwindowname*) cat "$FAKEDB/winname" 2>/dev/null || echo Modulus ;; *getactivewindow*) echo 12582915 ;; esac\n' >"$T/bin/xdotool"
+printf '#!/bin/bash\necho "$*" >>"$FAKEDB/modmsg.log"\n' >"$T/bin/modmsg"
 # pgrep: the recorder, an open app and movie-play from flag files; the rest is real
 cat >"$T/bin/pgrep" <<'EOF'
 #!/bin/bash
@@ -140,7 +151,7 @@ playing() { bash "$CTL" rec | sed -n 's/^altplay=//p'; }
 waitfor() { local s=$1 i=0; shift; while ! eval "$*"; do sleep 0.2; i=$((i + 1)); [ "$i" -ge $((s * 5)) ] && return 1; done; return 0; }
 mpv_up() { [ -S "$P/ipc.sock" ] && [ -s "$P/pos" ]; }
 run_done() { [ -z "$(run_pid)" ] || ! kill -0 "$(run_pid)" 2>/dev/null; }
-reset_logs() { rm -f "$T/sql.log" "$T/bmsave.log" "$T/forget.log" "$T/movieplay.log" "$T/xres.log" "$T/wm.log" "$T/mpvargs.log" "$T/app.log" "$T/modrc.log" "$T/dvrsave.log"; }
+reset_logs() { rm -f "$T/sql.log" "$T/bmsave.log" "$T/forget.log" "$T/movieplay.log" "$T/xres.log" "$T/wm.log" "$T/mpvargs.log" "$T/app.log" "$T/modrc.log" "$T/dvrsave.log" "$T/modmsg.log"; }
 posof() { awk -v i="$1" '$1 == i { print int($2) }' "$P/pos" 2>/dev/null; }
 mpvq() {  # a command to the running mpv, its "data" answer
   python3 - "$P/ipc.sock" "$1" <<'PY'
@@ -212,10 +223,11 @@ ok "show: episode 2 continues from 35 s" "grep -q -- '--{ --start=35 $S/Series/S
 waitfor 20 '[ "$(posof 1)" -ge 37 ] 2>/dev/null'; ok "show: on to episode 2, past 37 s" '[ "$(posof 1)" -ge 37 ]'
 pkill -TERM -f "^/usr/bin/mpv .*$P/ipc.sock" 2>/dev/null || kill -TERM "$(cat "$P/mpv.pid")"
 waitfor 15 run_done; ok "show: the run ended after Home's kill" "run_done"
-check "show: episode 1 cleared (watched)" "$(cat "$T/forget.log" 2>/dev/null)" "-c h21"
+ok "show: episode 1 cleared (watched)" "grep -q \"delete from bookmarkdb where signature in (select hash from videometadata where intid=21)\" '$T/sql.log'"
 ok "show: episode 2 saved at 37 s or later" "m=\$(sed -n \"s/.*concat('\\([0-9]*\\)@@@'.*/\\1/p\" '$T/bmsave.log'); [ \"\$m\" -ge 1110 ] && grep -q 'intid=22 and' '$T/bmsave.log'"
 check "show: episode 3 untouched" "$(grep -c 'intid=23' "$T/bmsave.log")" 0
-ok "show: the watched one's Video row deleted directly too" "grep -q \"delete from bookmarkdb where type='Video' and signature in (select hash from videometadata where intid=21)\" '$T/sql.log'"
+ok "show: and MythTV's own mark of its file" "grep -q \"delete from filemarkup where type='2' and filename in (select filename from videometadata where intid=21)\" '$T/sql.log'"
+check "show: not with the box's clear" "$(cat "$T/forget.log" 2>/dev/null)" ""
 ok "show: log" "grep -q '21: watched to the end' '$T/state/player.log' && grep -q '22: stopped at' '$T/state/player.log'"
 check "show: screen not touched after" "$(cat "$T/xres.log" 2>/dev/null)" ""
 
@@ -224,11 +236,12 @@ reset_logs
 bash "$CTL" play 21 >/dev/null; waitfor 20 mpv_up
 check "play: no queue" "$(wc -l <"$P/list")" 1
 waitfor 15 run_done
-check "play: one episode to its end, then done" "$(cat "$T/forget.log" 2>/dev/null)" "-c h21"
+ok "play: one episode to its end, then done" "grep -q 'intid=21)' '$T/sql.log' && grep -q '21: watched to the end' '$T/state/player.log'"
 reset_logs
 out=$(bash "$CTL" startover 22)
 check "startover answer" "$out" "startover=22"
-check "startover: mark cleared before playing" "$(head -1 "$T/forget.log")" "-c h22"
+waitfor 10 "grep -q 'from videometadata vm where vm.intid=22' '$T/sql.log'"
+ok "startover: mark cleared before playing" "[ \"\$(grep -n 'delete from bookmarkdb where signature in (select hash from videometadata where intid=22)' '$T/sql.log' | head -1 | cut -d: -f1)\" -lt \"\$(grep -n 'from videometadata vm where vm.intid=22' '$T/sql.log' | head -1 | cut -d: -f1)\" ]"
 waitfor 20 mpv_up
 ok "startover: from the start" "! grep -q -- '--start=' '$T/mpvargs.log'"
 check "startover: queue continues with episode 3" "$(cut -f2 "$P/list" | tr '\n' ' ')" "22 23 "
@@ -390,28 +403,98 @@ reset_logs; touch "$T/mpvfail"
 bash "$CTL" open 10 >/dev/null; waitfor 15 run_done; sleep 0.5
 check "failed mpv: no watcher left" "$(pgrep -fc "python3 - $P/ipc.sock")" 0
 ok "failed mpv: screen put back" "[ \"\$(tail -1 '$T/xres.log')\" = -nowallp ]"
+ok "failed mpv: the TV says so, the box's way" "grep -q -- '-subsys Chew Box player -head Could not play this video -to 5' '$T/modmsg.log'"
 rm -f "$T/mpvfail"
 
 # ---- a show that is also a MythTV TV recording: starts from the recording's own mark
 # (600 frames at 30 fps: 20 s, no step back), and its place is saved there too
 reset_logs
-echo "22 600" >"$T/dvr"
+hx=$(printf '%s' s1e2.mp4 | od -An -v -tx1 | tr -d ' \n')
+echo "$(echo "$hx" | tr a-f A-F) 600" >"$T/dvr"
 bash "$CTL" play 22 >/dev/null; waitfor 20 mpv_up
 ok "recording: from its own mark (20 s)" "grep -q -- '--start=20 $S/Series/Show/s1e2.mp4' '$T/mpvargs.log'"
 check "recording: marked in the list" "$(cut -f5 "$P/list")" "y"
 mpvq '{"command":["seek",31,"absolute"]}' >/dev/null; sleep 2
 bash "$CTL" stop >/dev/null; waitfor 15 run_done
 ok "recording: saved in the box's bookmarks" "grep -q 'intid=22 and' '$T/bmsave.log'"
-ok "recording: and as the recording's own mark" "grep -Eq 'select chanid,starttime,9[0-9][0-9],2,NULL from recorded' '$T/dvrsave.log'"
+ok "recording: and as the recording's own mark, found by its file" "grep -Eq \"select chanid,starttime,9[0-9][0-9],2,NULL from recorded where basename=x'$hx'\" '$T/dvrsave.log'"
 rm -f "$T/dvr"
-# its Start over clears the recording's mark and the Video row, not with the box's clear
-reset_logs; echo 7 >"$T/recid"
+# its Start over clears the recording's mark (found by its file) and the box's record,
+# not with the box's clear
+reset_logs
 bash "$CTL" startover 22 >/dev/null
-ok "recording: start over clears its mark" "grep -q \"delete from recordedmarkup where type='2' and (chanid,starttime) in (select chanid,starttime from recorded where recordedid=7)\" '$T/sql.log'"
+ok "recording: start over clears its mark" "grep -q \"delete from recordedmarkup where type='2' and (chanid,starttime) in (select chanid,starttime from recorded where basename=x'$hx')\" '$T/sql.log'"
 check "recording: not the box's clear" "$(cat "$T/forget.log" 2>/dev/null)" ""
-ok "recording: the Video row too" "grep -q \"delete from bookmarkdb where type='Video' and signature in (select hash from videometadata where intid=22)\" '$T/sql.log'"
+ok "recording: the box's record too" "grep -q \"delete from bookmarkdb where signature in (select hash from videometadata where intid=22)\" '$T/sql.log'"
 waitfor 20 mpv_up; bash "$CTL" stop >/dev/null; waitfor 15 run_done
-rm -f "$T/recid"
+
+# ---- Page Down to the next episode: each keeps its own place (mpv 0.33 and later tell
+# of the new episode before the end of the old one)
+reset_logs
+bash "$CTL" open 70 >/dev/null; waitfor 20 mpv_up
+check "page down: queue" "$(cut -f2 "$P/list" | tr '\n' ' ')" "70 71 "
+mpvq '{"command":["seek",31,"absolute"]}' >/dev/null
+waitfor 10 '[ "$(posof 0)" -ge 31 ] 2>/dev/null'
+mpvq '{"command":["keypress","PGDWN"]}' >/dev/null
+waitfor 10 '[ -n "$(posof 1)" ]'; sleep 0.5
+mpvq '{"command":["seek",33,"absolute"]}' >/dev/null
+waitfor 10 '[ "$(posof 1)" -ge 33 ] 2>/dev/null'
+bash "$CTL" stop >/dev/null; waitfor 15 run_done
+m0=$(grep 'intid=70 and' "$T/bmsave.log" 2>/dev/null | sed -n "s/.*concat('\([0-9]*\)@@@'.*/\1/p")
+m1=$(grep 'intid=71 and' "$T/bmsave.log" 2>/dev/null | sed -n "s/.*concat('\([0-9]*\)@@@'.*/\1/p")
+ok "page down: episode 1 saved where it was left ($m0 frames)" "[ '$m0' -ge 925 ] && [ '$m0' -le 1000 ]"
+ok "page down: episode 2 saved where it was stopped ($m1 frames)" "[ '$m1' -ge 985 ] && [ '$m1' -le 1100 ]"
+
+# ---- the database not answering: the place is kept for one more try (the next play)
+reset_logs; : >"$T/state/player.log"
+bash "$CTL" open 30 >/dev/null; waitfor 20 mpv_up
+mpvq '{"command":["seek",33,"absolute"]}' >/dev/null; sleep 2
+touch "$T/dbwrite"
+bash "$CTL" stop >/dev/null; waitfor 15 run_done
+ok "db down: said so" "grep -q '30: stopped at 3[0-9] s: the database did not answer, not saved' '$T/state/player.log'"
+ok "db down: the place kept, with its list" "[ -s '$P/pos' ] && grep -q Ocean '$P/list'"
+rm -f "$T/dbwrite"; reset_logs
+bash "$CTL" open 10 >/dev/null; waitfor 20 mpv_up
+ok "db back: saved at the next play" "grep -q 'intid=30 and' '$T/bmsave.log'"
+ok "db back: the new play goes on" "grep -q 'Love Hard' '$P/list'"
+bash "$CTL" stop >/dev/null; waitfor 15 run_done
+# and nothing plays when the item can't be looked up
+reset_logs; : >"$T/state/player.log"; touch "$T/dbdown"
+bash "$CTL" open 10 >/dev/null; waitfor 15 run_done
+rm -f "$T/dbdown"
+ok "db down: not played, said so" "grep -q '10: the database did not answer: not played' '$T/state/player.log'"
+check "db down: no mpv, no screen change" "$(cat "$T/mpvargs.log" "$T/xres.log" 2>/dev/null)" ""
+ok "db down: home screen in front" "grep -q -- '-F -a Modulus' '$T/wm.log'"
+ok "db down: the TV says so" "grep -q 'Could not play: the library did not answer' '$T/modmsg.log'"
+
+# ---- a file name the database can't hold: saved under MythTV's name for it
+reset_logs
+bash "$CTL" open 61 >/dev/null; waitfor 20 mpv_up
+mpvq '{"command":["seek",33,"absolute"]}' >/dev/null; sleep 2
+bash "$CTL" stop >/dev/null; waitfor 15 run_done
+ok "odd name: saved" "grep -q 'intid=61 and' '$T/bmsave.log'"
+ok "odd name: MythTV's name in the record, not the path" "grep -qF \"@@@', ifnull(filename,''), '@@@')\" '$T/bmsave.log'"
+
+# ---- what Control4 is told (rec): playing, paused; "player stop" ends ours only; the
+# home screen does not come over an app opened meanwhile
+reset_logs
+check "player stop: nothing of ours" "$(bash "$CTL" player stop)" "stop=none"
+bash "$CTL" open 30 >/dev/null; waitfor 20 mpv_up
+check "rec: playing" "$(bash "$CTL" rec | sed -n 's/^cbplay=//p')" playing
+mpvq '{"command":["set_property","pause",true]}' >/dev/null
+waitfor 5 '[ -e "$P/paused" ]'
+check "rec: paused" "$(bash "$CTL" rec | sed -n 's/^cbplay=//p')" paused
+mpvq '{"command":["set_property","pause",false]}' >/dev/null
+waitfor 5 '[ ! -e "$P/paused" ]'
+check "rec: playing again" "$(bash "$CTL" rec | sed -n 's/^cbplay=//p')" playing
+echo "Netflix0 - Google Chrome" >"$T/winname"
+check "player stop: ours" "$(bash "$CTL" player stop)" "stop=chewbox"
+waitfor 15 run_done
+rm -f "$T/winname"
+check "rec: after" "$(bash "$CTL" rec | sed -n 's/^cbplay=//p')" ""
+check "an app in front: the home screen left behind it" "$(grep -c -- '-F -a Modulus' "$T/wm.log" 2>/dev/null)" 0
+ok "an app in front: the screen still put back" "[ \"\$(tail -1 '$T/xres.log')\" = -nowallp ]"
+ok "no paused flag left" "[ ! -e '$P/paused' ]"
 
 # ---- Stop with nothing of ours playing keeps its old answer
 check "stop: nothing" "$(bash "$CTL" stop)" "stop=none"

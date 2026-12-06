@@ -93,7 +93,7 @@ local FIXED = set({
 -- It lives in our own folder: /home/mythtv/bin is the box's /opt/System/bin.
 local CTL_PATH = "/home/mythtv/chewbox/bin/chewbox-ctl.sh"
 local CTL = set({ "ctl:status", "ctl:upscale on", "ctl:upscale off", "ctl:upscale toggle", "ctl:front", "ctl:rec",
-  "ctl:mythtv", "ctl:stop", "ctl:glide up", "ctl:glide down", "ctl:glide left", "ctl:glide right",
+  "ctl:mythtv", "ctl:stop", "ctl:player stop", "ctl:glide up", "ctl:glide down", "ctl:glide left", "ctl:glide right",
   "ctl:glide stop" })
 -- "ctl:open <library id>": the helper plays a library item (the Chew Box player,
 -- or the box's own when that is switched off). Its answer is "open=<id>".
@@ -102,7 +102,7 @@ local function ctlOpen(req)
   return id ~= nil and #id <= 9
 end
 -- helper commands whose answer is not the status list
-local CTL_NO_STATUS = set({ "ctl:front", "ctl:mythtv", "ctl:stop", "ctl:glide up", "ctl:glide down",
+local CTL_NO_STATUS = set({ "ctl:front", "ctl:mythtv", "ctl:stop", "ctl:player stop", "ctl:glide up", "ctl:glide down",
   "ctl:glide left", "ctl:glide right", "ctl:glide stop" })
 
 -- The box's pointer (Mouse Mode): mouse.<direction> moves it 10 px, with
@@ -229,12 +229,15 @@ local S = {
   online = nil,           -- nil until the first answer or failure streak
   failures = 0,
   playback = "unknown",   -- playing | paused | stopped | app | unknown
-  engine = "",            -- MFE | MAV | Mpv | music | app | ""
+  engine = "",            -- MFE | MAV | Mpv | music | app | CB (the Chew Box player) | ""
   app = "",
   recording = false,
   recApp = "",
   recByHelper = false,    -- true once chewbox-ctl.sh reports recordings (it reads the process list)
   altPlay = false,        -- the helper's last "altplay=": a library video plays in the box's Mpv
+                          -- or the Chew Box player
+  cbPlay = "",            -- the helper's last "cbplay=": playing | paused | busy (getting ready,
+                          -- or saving after) | "" (the Chew Box player not running)
   appOpen = false,        -- the helper's last "appopen=": an app window is open
   front = nil,            -- the helper's "front=" (app | mythtv | home | player | other) from
                           -- this poll round; nil when not asked or no answer (see CB.InApp)
@@ -495,6 +498,18 @@ function CB.ParsePlayback(txt)
   return r
 end
 
+-- The box's status script leaves mpv out, so a film in the Chew Box player
+-- reads "Playback is stopped" there. The helper's "cbplay=" says whether it
+-- plays or is paused: then that is the state (engine CB), so PLAYBACK_STATE,
+-- the Playback events, the status text and the "Playing:" keys follow it.
+function CB.WithOurPlayer(r)
+  if r.playback == "stopped" and r.app == "" and (S.cbPlay == "playing" or S.cbPlay == "paused") then
+    r.playback, r.engine = S.cbPlay, "CB"
+  end
+  return r
+end
+
+-- (no CB: the Chew Box player brings the home screen back itself)
 local VIDEO_ENGINE = { MFE = true, MAV = true, Mpv = true }
 function CB.ApplyStatus(r)
   -- A line with no state word ("Video Playback is " while the video player
@@ -549,10 +564,14 @@ end
 -- recording ended, names one app only, and loses a recording whose app window
 -- was closed. Returns nil when the answer has no such line (older helper).
 -- The same answer has "altplay=1" while a library video plays in the box's
--- other player (Mpv), which the box's status line can report as stopped.
+-- other player (Mpv) or the Chew Box player, which the box's status line
+-- reports as stopped, and "cbplay=" (helper 1.5.0) for the Chew Box player's own
+-- state.
 function CB.ApplyRec(body)
   local alt = (body or ""):match("altplay=(%d)")
   if alt then S.altPlay = alt == "1" end
+  local cp = (body or ""):match("cbplay=(%a*)")
+  if cp then S.cbPlay = cp end
   local open = (body or ""):match("appopen=(%d)")
   if open then S.appOpen = open == "1" end
   local fr = (body or ""):match("front=(%a*)")
@@ -652,7 +671,6 @@ function CB.PollOnce(cb)
       -- only an answer asked for after the last Play/Pause was acknowledged counts
       if idle and seq == keySent then S.expect = nil end
       local r = CB.ParsePlayback(body)
-      CB.ApplyStatus(r)
       -- an older "front=" doesn't describe this status line: the helper's
       -- answer below (when asked) gives a fresh one
       S.front = nil
@@ -663,13 +681,20 @@ function CB.PollOnce(cb)
       -- (the line's "App Recording" alone is not trusted, but worth asking about:
       -- a recording app is behind MythTV, so no app shows in front then)
       -- (and while it said a video plays in Mpv or the Chew Box player: until it ends)
-      if S.recByHelper and (waited or hadApp or S.app ~= "" or S.appOpen or S.recording or r.recording or S.altPlay) then
+      -- (and while the room is on and the line says nothing plays: a film in the
+      -- Chew Box player, or in the box's Mpv, reads "stopped" there, also one
+      -- started on the home screen, which Control4 hears nothing of)
+      -- The line is applied with the helper's answer, so it counts our player too.
+      if S.recByHelper and (waited or hadApp or r.app ~= "" or S.appOpen or S.recording or r.recording or S.altPlay
+                            or (S.power and r.playback == "stopped")) then
         CB.Post("ctl:rec", function(okRec)
-          if not okRec then S.altPlay, S.front = false, nil end
+          if not okRec then S.altPlay, S.front, S.cbPlay = false, nil, "" end
+          CB.ApplyStatus(CB.WithOurPlayer(r))
           done()
         end)
         return
       end
+      CB.ApplyStatus(r)
     end
     done()
   end)
@@ -752,6 +777,14 @@ end
 -- (recordings end on a timer). When refused, the event lets programming tell
 -- the room why, and refused() (if given) undoes what the caller set up.
 -- Without the helper nothing is refused (see recConfirmed).
+-- The Chew Box player plays in front of everything (mpv, on top), and the box's
+-- app launcher and MythTV's screens don't end it: before those, it is ended
+-- through the helper (which saves its place), in the order of the requests.
+-- With nothing of ours playing the helper does nothing.
+function CB.StopOurPlayer()
+  if S.recByHelper then CB.Send("ctl:player stop") end
+end
+
 local function unlessRecording(what, go, refused)
   local function check()
     if recConfirmed() then
@@ -778,6 +811,7 @@ function CB.LaunchApp(name)
   lastLaunch.timer = stopTimer(lastLaunch.timer)
   lastLaunch.timer = startTimer(LAUNCH_REPEAT_MS, function() lastLaunch.name = nil end)
   unlessRecording("opening " .. launch, function()
+    CB.StopOurPlayer()
     CB.Send("play.app:" .. launch, function(ok)
       if ok then CB.PollSoon(4000) end   -- the box tells us when the app is really open
     end)
@@ -792,7 +826,7 @@ end
 -- one in front). What starting and closing it does to a running recording is
 -- not known, so it is not opened while one runs either.
 function CB.OpenBrowser()
-  unlessRecording("opening the web browser", function() CB.Send("jump.browseweb") end)
+  unlessRecording("opening the web browser", function() CB.StopOurPlayer() CB.Send("jump.browseweb") end)
   return true
 end
 
@@ -804,14 +838,26 @@ end
 -- ("open"): it plays in the Chew Box player (mpv: sound through PipeWire, the
 -- screen at the film's own rate, the box's bookmarks), the way the home screen
 -- plays it, or in the box's player if that is what the box is set to.
+-- The helper not heard from yet (the box was still starting when the driver
+-- did): it is asked first, so the item still goes to the Chew Box player.
 function CB.PlayItem(id)
   CB.PollOnce(function()
-    if recConfirmed() then
-      dbg("not playing item", id, "- recording", S.recApp)
-      fire("Refused While Recording")
-      return
+    local function go()
+      if recConfirmed() then
+        dbg("not playing item", id, "- recording", S.recApp)
+        fire("Refused While Recording")
+        return
+      end
+      if S.recByHelper then
+        CB.Send("ctl:open " .. id, function(ok, body)
+          -- a video plays from now on (the "Playing:" keys apply), until the helper says otherwise
+          if ok and (body or ""):match("open=%d") then S.altPlay = true CB.PollSoon(3000) end
+        end)
+      else
+        CB.Send("play.movies:" .. id)
+      end
     end
-    if S.recByHelper then CB.Send("ctl:open " .. id) else CB.Send("play.movies:" .. id) end
+    if S.recByHelper then go() else CB.Post("ctl:status", go) end
   end)
   return true
 end
@@ -828,6 +874,7 @@ function CB.StopPlayback()
       fire("Refused While Recording")
       return
     end
+    CB.StopOurPlayer()
     CB.Send("play.stop")
   end)
   return true
@@ -872,6 +919,7 @@ function CB.RunAction(name)
   if req == "key.stop" then return CB.SendStop() end
   if req == "key.home" then return CB.SendHome() end
   if req == "jump.browseweb" then return CB.OpenBrowser() end
+  if req == "jump.dvr.recorded" or req == "search.global.UI" then CB.StopOurPlayer() end
   -- MythTV changes screen through its network port without coming forward:
   -- bring its window in front of the home screen first
   if req == "jump.dvr.recorded" then CB.Send("ctl:mythtv") end
@@ -880,10 +928,11 @@ end
 
 -- PLAY and PAUSE both send the box's play/pause toggle. When the box says
 -- MythTV is already in the asked-for state, don't toggle it back out.
--- Only MythTV and the video player report "paused"; apps and music don't, so
--- there the toggle is always sent. S.expect is what we think the last Play or
--- Pause did, until the box's own answer replaces it.
-local REPORTS_PAUSE = { MFE = true, MAV = true }
+-- Only MythTV, the video player and the Chew Box player (through the helper)
+-- report "paused"; apps and music don't, so there the toggle is always sent.
+-- S.expect is what we think the last Play or Pause did, until the box's own
+-- answer replaces it.
+local REPORTS_PAUSE = { MFE = true, MAV = true, CB = true }
 local function sendTransport(req, want)
   if REPORTS_PAUSE[S.engine] then
     local now = S.expect or S.playback
@@ -1249,7 +1298,7 @@ function CB.HandleCommand(cmd, params)
   if cmd == "Stream Record" then return CB.RunAction("Stream Record") end
   if cmd == "Set Upscaler" then return CB.SetUpscaler(params["Mode"]) end
   if cmd == "Set Mouse Mode" then return CB.SetMouseMode(params["Mode"]) end
-  if cmd == "Restart MythTV Frontend" then return CB.Send("sys.restart.MFE") end
+  if cmd == "Restart MythTV Frontend" then CB.StopOurPlayer() return CB.Send("sys.restart.MFE") end
   dbg("unknown command", cmd)
   return false
 end

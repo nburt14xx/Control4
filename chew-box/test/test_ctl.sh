@@ -5,7 +5,7 @@ set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 CTL="$HERE/../scripts/chewbox-ctl.sh"
 T=$(mktemp -d)
-trap 'rm -rf "$T"' EXIT
+[ -n "${KEEP:-}" ] && echo "kept: $T" || trap 'rm -rf "$T"' EXIT
 fail=0; pass=0
 check() { if [ "$2" = "$3" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL $1: expected [$3] got [$2]"; fi; }
 
@@ -23,6 +23,7 @@ echo "$q" >>"$FAKEDB/sql.log"
 # the real wrapper rewrites its table shortcut " v " to " videometadata ": such SQL would break
 case "$q" in *" v "*) echo "alias v" >>"$FAKEDB/badsql.log"; exit 1 ;; esac
 case "$q" in
+  "delete from recordedmarkup where type='2'"*) echo "$q" >>"$FAKEDB/rm.log" ;;
   *"information_schema.processlist where command='Killed'"*) cat "$FAKEDB/killed" 2>/dev/null || echo 0 ;;
   *"count(*)"*"data<>'bicubic'"*) awk '$2!="bicubic"' "$db" | wc -l ;;
   *"count(*)"*) wc -l <"$db" ;;
@@ -33,8 +34,6 @@ case "$q" in
     v=$(echo "$q" | sed -n "s/.*set data='\([a-z0-9]*\)'.*/\1/p"); id=${q##*profileid=}
     sed -i "s/^$id [a-z0-9]*$/$id $v/" "$db" ;;
   "delete from filemarkup where type='2' and filename in (select"*) echo del >>"$FAKEDB/fm.log" ;;
-  *"select recordedid from recorded"*) cat "$FAKEDB/recid" 2>/dev/null ;;
-  "delete from recordedmarkup where type='2'"*"recordedid="*) echo "${q##*recordedid=}" | tr -d ')' >>"$FAKEDB/rm.log" ;;
   *bookmarkdb*) [ -e "$FAKEDB/nobm" ] || cat "$FAKEDB/vm" ;;
   *"select hash from videometadata where intid="*) echo "abc123hash" ;;
   *videometadata*) sed 's/\x1f[^\x1f]*$/\x1f/' "$FAKEDB/vm" ;;
@@ -118,23 +117,24 @@ out=$(bash "$CTL" library)
 check "library without bookmark table" "$(echo "$out" | python3 -c "$pyq")" "2 1 System 30 0 9 TELEVISION h12 '' '' 0 True"
 rm -f "$T/nobm"
 
-# ---- start over: clears the bookmark by hash, then plays
+# ---- start over: clears the item's records (by its hash) and marks, then plays
 printf '#!/bin/bash\necho "$@" >>"$FAKEDB/bm.log"\n' >"$T/bin/bookmark-manage.sh"
 printf '#!/bin/bash\necho "$@" >>"$FAKEDB/play.log"\n' >"$T/bin/movie-play"
 chmod +x "$T/bin/bookmark-manage.sh" "$T/bin/movie-play"
 out=$(bash "$CTL" startover 1280); sleep 0.3
 check "startover answer" "$out" "startover=1280"
-check "bookmark cleared" "$(cat "$T/bm.log")" "-c abc123hash"
+check "the box's records cleared" "$(grep -c 'delete from bookmarkdb where signature in (select hash from videometadata where intid=1280)' "$T/sql.log")" 1
+check "not with the box's clear (it gives up outside its folders)" "$(cat "$T/bm.log" 2>/dev/null)" ""
 check "played" "$(cat "$T/play.log")" "-i 1280"
 check "no SQL trips the wrapper's ' v ' shortcut" "$(cat "$T/badsql.log" 2>/dev/null)" ""
 check "MythTV's own resume marks removed too" "$(wc -l <"$T/fm.log" | tr -d ' ')" 2
 bash "$CTL" startover "12; reboot" >/dev/null 2>&1; check "startover refuses junk" "$?" 2
-# an item that is also a MythTV TV recording: only that recording's bookmark goes
-: >"$T/bm.log"; echo 4417 >"$T/recid"
+# a show that is also a MythTV TV recording: the recording's own mark goes too (found
+# here by its episode, the one recording of it: no file on this disk)
+: >"$T/rm.log"
 out=$(bash "$CTL" startover 1281); sleep 0.3
-check "DVR item: recording bookmark cleared" "$(cat "$T/rm.log")" "4417"
-check "DVR item: bookmark-manage not used" "$(cat "$T/bm.log")" ""
-rm -f "$T/recid"
+check "DVR item: the recording's mark cleared" "$(grep -c 'vm.intid=1281 and (vm.season>0 or vm.episode>0) and rr.title=vm.title and rr.season=vm.season and rr.episode=vm.episode having count(\*)=1' "$T/rm.log")" 1
+check "DVR item: bookmark-manage not used" "$(cat "$T/bm.log" 2>/dev/null)" ""
 
 # ---- play one item without the box's auto-next-episode
 : >"$T/play.log"
