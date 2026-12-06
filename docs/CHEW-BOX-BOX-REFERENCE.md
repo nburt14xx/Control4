@@ -494,6 +494,10 @@ What 1.4.0 does about all this (ours):
   for them; empty `mpswitch4k` is not `y`). Set `switch4k` first, then `mpswitch4k` and `stswitch4k` again (each
   of those only matches itself). The rebuild also runs `sudo`, so it may ask for mythtv's password. Commands:
   runbook, "Always available".
+- **Applied on the box, 6 Dec 2026** (copies in `~/chewbox/backup/*.before-display-plan`). Before: `fixedresfps="y"`
+  (rate switching off, probably set the day before), `stickyfps="y"`, `switch4k="y"`, `mpswitch4k="y"`,
+  `stswitch4k="n"`, `mfegui4k="n"`, `srecqual=""` (apps open at 60), `~/.xresrc fps=24.00`. After: as planned, all six
+  checked, `fps=60.00`.
   Streaming apps ask for their own rate when they open (`xres $appfps`, modbrowser:2797): 60, or 23.98 when the
   stream-recording quality `srecqual` is 6, 7 or 8. Which of these the box actually runs at while an app streams:
   **box**.
