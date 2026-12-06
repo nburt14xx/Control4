@@ -3,7 +3,7 @@
 Custom experience for the Modulus M2 media server ("Chew Box"). See
 [`../docs/CHEW-BOX-ROADMAP.md`](../docs/CHEW-BOX-ROADMAP.md) for the plan and
 [`../docs/CHEW-BOX-HOME-RUNBOOK.md`](../docs/CHEW-BOX-HOME-RUNBOOK.md) for the
-at-home steps. Version 1.4.1.
+at-home steps. Version 1.4.2.
 
 ## Layout
 
@@ -69,7 +69,7 @@ node chew-box/test/ui/run.js                                   # needs Playwrigh
 
 CI runs the script tests, the driver tests and the UI tests.
 
-## What the helper does (`chewbox-ctl.sh` 1.4.1)
+## What the helper does (`chewbox-ctl.sh` 1.4.2)
 
 It lives in `/home/mythtv/chewbox/bin`, our own folder. (`~/bin` on the box
 is a link to the box's `/opt/System/bin`, which belongs to the box's
@@ -145,7 +145,7 @@ The keep-alive loop checks every 10 seconds:
   box update brought back a stock `mainmenu.sh`, the hook is added again; the
   same for the app highlight (`apply-appnav.sh`, the box's `modbrowser`).
 
-## What the UI does (1.4.1)
+## What the UI does (1.4.2)
 
 - **Home**: apps (arrange with the D-pad), Continue Watching with progress
   bars, in-progress titles first; OK resumes where you left off.
@@ -153,6 +153,10 @@ The keep-alive loop checks every 10 seconds:
   OK opens a sheet: Continue (from the saved time, or the next episode), Start
   over, Episodes, Add to playlist. A title counts as a show only when its items
   are episodes, so two films with the same name (a remake) stay two films.
+  Episodes opens the show's list on top of the sheet (1.4.2: before, the
+  list opened behind the sheet, with the highlight in the hidden list, so a
+  show with no episode in progress, such as Twin Peaks, could not be played
+  from its sheet); Back returns to the sheet.
 - **Playlists**: Recordings → Playlists chip. Presets (Christmas, Halloween…)
   or a typed name; reorder, remove, rename, delete; Play all with "Up next".
   Items are remembered by their file, so they still find the right file after

@@ -6,7 +6,7 @@
 'use strict';
 
 /* ---------- CONFIG ---------- */
-const UI_VERSION = '1.4.1';
+const UI_VERSION = '1.4.2';
 const ROOM = 'LIVING ROOM';
 const RECENT_COUNT = 10;        // cards in Continue Watching
 const API_BASE = '';            // '' = same origin. Remote dev: 'http://192.168.1.72:6555'
@@ -1174,12 +1174,22 @@ function openOverlay(id) {
     OVERLAY_STACK.push(el);
   }
   el.hidden = false; OVERLAY_SCOPE = el;
+  // Draw it above the overlay it opened from. Several share one level in the
+  // style sheet, and then the later one in the page wins: the episode list
+  // opened from a show's sheet was hidden behind the sheet, with the
+  // highlight in the hidden list.
+  el.style.zIndex = '';
+  const below = OVERLAY_STACK[OVERLAY_STACK.indexOf(el) - 1];
+  if (below) {
+    const zb = parseInt(getComputedStyle(below).zIndex, 10) || 0;
+    if ((parseInt(getComputedStyle(el).zIndex, 10) || 0) <= zb) el.style.zIndex = String(zb + 1);
+  }
   rebuildFocus(); curIdx = 0; paintFocus();
   return el;
 }
 function closeOverlay() {
   const el = OVERLAY_STACK.pop(); if (!el) return;
-  el.hidden = true;
+  el.hidden = true; el.style.zIndex = '';
   OVERLAY_SCOPE = OVERLAY_STACK[OVERLAY_STACK.length - 1] || null;
   rebuildFocus();
   let i = el._back ? FOCUSABLES.indexOf(el._back) : -1;

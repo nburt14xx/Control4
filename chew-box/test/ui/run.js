@@ -95,6 +95,13 @@ const CTL = '/home/mythtv/chewbox/bin/chewbox-ctl.sh';
   await key('ArrowDown'); await key('Enter');                               // Episodes
   await page.waitForSelector('#eplist .epline');
   ok((await page.locator('#eplist .epline').count()) === 8, 'episode list opens over the sheet');
+  // drawn on top, not just opened: what is under the middle of the list and of the sheet's card
+  ok(await page.evaluate(() => ['#eplist .epline', '#sheet .sheetpanel'].every(sel => {
+    const r = document.querySelector(sel).getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return !!hit && !!hit.closest('#epover');
+  })), 'episode list is drawn above the sheet (the sheet does not cover it)');
+  ok(await page.evaluate(() => !!document.querySelector('#epover .foc')), 'the highlight is in the episode list');
   ok(/20 min left/.test(await page.locator('#eplist .epline').nth(2).textContent()), 'episode shows time left');
   await key('Escape');
   ok(await page.locator('#sheet').isVisible(), 'Back returns to the sheet');
@@ -246,6 +253,20 @@ const CTL = '/home/mythtv/chewbox/bin/chewbox-ctl.sh';
   ok(await page.evaluate(() => PLAYLISTS.length === 1 && PLAYLISTS[0].items.length === 9), 'playlist kept after reload');
   await key('Control+r');
   ok(await page.evaluate(() => !!document.querySelector('#cw .card')), 'ctrl+r swallowed');
+
+  // ---- a show with episodes: sheet -> Episodes -> OK on an episode plays it (remote only)
+  await page.evaluate(() => { closeAllOverlays(); hideOverlay(); switchView('recordings'); });
+  await page.waitForSelector('#rwall .pcard');
+  await setMock({ clearlog: 1 });
+  await page.evaluate(() => openDetails('the bear')); await page.waitForSelector('#sheet:not([hidden])');
+  await focusWhere(t => /Episodes/.test(t)); await key('Enter');
+  await page.waitForSelector('#eplist .epline');
+  await focusWhere(t => /S01E01/.test(t)); await key('Enter');
+  await page.waitForTimeout(300);
+  ok((await mock()).log.some(c => /^\S+chewbox-ctl\.sh open \d+$/.test(c)), 'OK on an episode in the list plays it');
+  ok(await page.locator('#epover').isHidden() && await page.locator('#sheet').isHidden(), 'list and sheet close on play');
+  ok(await page.evaluate(() => !document.getElementById('epover').style.zIndex && !document.getElementById('sheet').style.zIndex), 'no raised level left behind');
+  await page.evaluate(() => hideOverlay());
 
   ok(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
 

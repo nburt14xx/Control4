@@ -322,7 +322,9 @@ Play a movie 2 minutes, stop, go Home. Wait a minute.
 - Repeat once with a TV episode. Start over on an episode plays on into the
   next episodes, as the box's own Play does.
 - Repeat with an episode from a show outside the Series folder (Twin Peaks)
-  and with a film (helper 1.4.1). Both play in the box's other player,
+  and with a film (bundle 1.4.2: Twin Peaks has no episode in progress, so
+  its sheet offers Episodes; the list must show on top of the sheet). Both
+  play in the box's other player,
   `mythavtest`. **Pass:** the picture comes up and the home screen goes
   away within a few seconds, and the remote's Pause works on the video.
   **Fail, send:** while it is stuck, `export DISPLAY=:0; wmctrl -lp; xdotool
