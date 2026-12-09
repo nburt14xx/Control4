@@ -3,7 +3,8 @@ package dev.shieldbridge.home
 import android.content.Context
 import android.view.View
 
-data class HomeApp(val label: String, val packageName: String, val tint: Int)
+/** [mark] only picks which stand-in logo the mock-ups draw; the real build shows the app's own banner. */
+data class HomeApp(val label: String, val packageName: String, val tint: Int, val mark: Int = 0)
 data class HomeItem(val title: String, val subtitle: String, val appLabel: String,
                     val progress: Int, val posterTop: Int, val posterBottom: Int)
 data class HomeModel(val clock: String, val date: String,

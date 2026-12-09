@@ -78,26 +78,90 @@ fun Canvas.shadow(r: RectF, rad: Float, dy: Float, spread: Float, alpha: Int = 6
     }
 }
 
-/** Placeholder poster: two-colour wash plus a little abstract scenery. Real build draws the bitmap here. */
+/** Placeholder key art: flat scenery in the item's two colours plus a title treatment. Real build draws the bitmap here. */
 fun Canvas.poster(r: RectF, item: HomeItem, rad: Float) = clipped(r, rad) {
-    drawRect(r, grad(LinearGradient(r.left, r.top, r.right, r.bottom, item.posterTop, item.posterBottom, Shader.TileMode.CLAMP)))
-    val h = item.title.hashCode()
-    val w = r.width(); val hh = r.height()
-    val sx = r.left + w * (0.22f + ((h ushr 3) and 7) / 13f); val sy = r.top + hh * (0.28f + ((h ushr 7) and 3) / 12f)
-    drawCircle(sx, sy, hh * 0.9f, grad(rgrad(sx, sy, hh * 0.9f, a(Color.WHITE, 70), a(Color.WHITE, 0))))
-    drawCircle(sx, sy, hh * 0.13f, fill(a(Color.WHITE, 150)))
-    val hill = Path().apply {
-        moveTo(r.left, r.bottom); lineTo(r.left, r.top + hh * 0.72f)
-        cubicTo(r.left + w * 0.3f, r.top + hh * (0.5f + ((h ushr 11) and 3) / 20f), r.left + w * 0.55f, r.top + hh * 0.95f, r.right, r.top + hh * 0.62f)
-        lineTo(r.right, r.bottom); close()
+    val w = r.width(); val h = r.height(); val x0 = r.left; val y0 = r.top
+    val top = item.posterTop; val bot = item.posterBottom
+    val dark = mix(top, Color.BLACK, 0.55f); val deep = mix(bot, Color.BLACK, 0.72f)
+    drawRect(r, grad(vgrad(y0, r.bottom, top, bot)))
+    when (item.title[0].code % 7) {
+        0 -> { // planet and ring on a night sky
+            drawRect(r, fill(mix(top, Color.BLACK, 0.35f)))
+            for (i in 0 until 26) drawCircle(x0 + w * ((i * 37 % 100) / 100f), y0 + h * ((i * 53 % 70) / 100f), h * 0.006f * (1 + i % 3), fill(a(Color.WHITE, 150)))
+            drawCircle(x0 + w * 0.7f, y0 + h * 0.62f, h * 0.46f, fill(bot))
+            drawCircle(x0 + w * 0.76f, y0 + h * 0.66f, h * 0.46f, fill(a(Color.BLACK, 60)))
+            save(); rotate(-18f, x0 + w * 0.7f, y0 + h * 0.62f)
+            drawOval(rr(x0 + w * 0.7f - h * 0.8f, y0 + h * 0.62f - h * 0.13f, x0 + w * 0.7f + h * 0.8f, y0 + h * 0.62f + h * 0.13f), line(a(Color.WHITE, 200), h * 0.018f))
+            restore()
+        }
+        1 -> { // sun over dunes
+            drawCircle(x0 + w * 0.68f, y0 + h * 0.4f, h * 0.2f, fill(mix(bot, Color.WHITE, 0.75f)))
+            drawPath(Path().apply { moveTo(x0, r.bottom); lineTo(x0, y0 + h * 0.66f); cubicTo(x0 + w * 0.3f, y0 + h * 0.48f, x0 + w * 0.55f, y0 + h * 0.9f, r.right, y0 + h * 0.56f); lineTo(r.right, r.bottom); close() }, fill(mix(bot, Color.BLACK, 0.4f)))
+            drawPath(Path().apply { moveTo(x0, r.bottom); lineTo(x0, y0 + h * 0.86f); cubicTo(x0 + w * 0.4f, y0 + h * 0.66f, x0 + w * 0.7f, y0 + h * 0.98f, r.right, y0 + h * 0.76f); lineTo(r.right, r.bottom); close() }, fill(deep))
+        }
+        3 -> { // paper city: skyline blocks with lit windows
+            drawCircle(x0 + w * 0.2f, y0 + h * 0.3f, h * 0.12f, fill(a(Color.WHITE, 200)))
+            val hs = floatArrayOf(0.42f, 0.6f, 0.34f, 0.7f, 0.5f, 0.28f, 0.62f, 0.44f, 0.56f, 0.36f)
+            for (i in hs.indices) {
+                val bx = x0 + w * i / hs.size; val bw = w / hs.size
+                drawRect(bx, r.bottom - h * hs[i], bx + bw - 1f, r.bottom, fill(if (i % 2 == 0) dark else deep))
+                var wy = r.bottom - h * hs[i] + h * 0.06f
+                while (wy < r.bottom - h * 0.08f) { if ((i + (wy / h * 20).toInt()) % 3 != 0) drawRect(bx + bw * 0.25f, wy, bx + bw * 0.45f, wy + h * 0.03f, fill(a(mix(bot, Color.WHITE, 0.6f), 220))); wy += h * 0.085f }
+            }
+        }
+        4 -> { // quiet harbor: sea horizon and a half sun
+            drawRect(x0, y0 + h * 0.58f, r.right, r.bottom, fill(mix(top, Color.BLACK, 0.3f)))
+            save(); clipRect(x0, y0, r.right, y0 + h * 0.58f); drawCircle(x0 + w * 0.6f, y0 + h * 0.58f, h * 0.26f, fill(mix(bot, Color.WHITE, 0.7f))); restore()
+            for (i in 0 until 6) { val yy = y0 + h * (0.64f + i * 0.055f); val hw = w * (0.2f - i * 0.025f); drawLine(x0 + w * 0.6f - hw, yy, x0 + w * 0.6f + hw, yy, line(a(mix(bot, Color.WHITE, 0.7f), 200 - i * 25), h * 0.016f)) }
+        }
+        5 -> { // kitchen atlas: concentric plates
+            for (i in 5 downTo 1) drawCircle(x0 + w * 0.72f, y0 + h * 0.5f, h * 0.13f * i, fill(if (i % 2 == 0) mix(top, Color.BLACK, 0.25f) else mix(bot, Color.WHITE, 0.15f)))
+            drawCircle(x0 + w * 0.72f, y0 + h * 0.5f, h * 0.06f, fill(mix(bot, Color.WHITE, 0.8f)))
+        }
+        else -> { // salt & ember: layered peaks
+            for (k in 0 until 3) {
+                val p = Path(); val base = y0 + h * (0.5f + k * 0.14f); p.moveTo(x0, r.bottom)
+                for (i in 0..6) p.lineTo(x0 + w * i / 6f, base + (if ((i + k) % 2 == 0) h * 0.16f else -h * 0.1f))
+                p.lineTo(r.right, r.bottom); p.close()
+                drawPath(p, fill(mix(bot, Color.BLACK, 0.3f + k * 0.22f)))
+            }
+            drawCircle(x0 + w * 0.3f, y0 + h * 0.3f, h * 0.09f, fill(mix(bot, Color.WHITE, 0.8f)))
+        }
     }
-    drawPath(hill, fill(a(mix(item.posterBottom, Color.BLACK, 0.45f), 200)))
-    val hill2 = Path().apply {
-        moveTo(r.left, r.bottom); lineTo(r.left, r.top + hh * 0.9f)
-        cubicTo(r.left + w * 0.4f, r.top + hh * 0.7f, r.left + w * 0.7f, r.top + hh * 0.98f, r.right, r.top + hh * 0.8f)
-        lineTo(r.right, r.bottom); close()
+    if (h >= 90f) {
+        drawRect(x0, r.bottom - h * 0.42f, r.right, r.bottom, grad(vgrad(r.bottom - h * 0.42f, r.bottom, 0, 0xB0000000.toInt())))
+        val words = item.title.uppercase().split(' ')
+        val p = type(Color.WHITE, h * 0.125f, Kit.BOLD, 0.06f)
+        val lines = if (words.size > 2) listOf(words.dropLast(1).joinToString(" "), words.last()) else listOf(item.title.uppercase())
+        lines.forEachIndexed { i, ln -> drawText(ln, x0 + w * 0.06f, r.bottom - h * 0.09f - (lines.size - 1 - i) * h * 0.14f, p) }
     }
-    drawPath(hill2, fill(a(mix(item.posterBottom, Color.BLACK, 0.7f), 230)))
+}
+
+/**
+ * Stand-in logo tile: flat ground plus one simple mark, no text. These are invented marks, not brand
+ * logos; on the Shield each tile is the banner the app itself ships. [bg]/[fg] override for mono themes.
+ */
+fun Canvas.appLogo(r: RectF, app: HomeApp, rad: Float, bg: Int = 0, fg: Int = 0) = clipped(r, rad) {
+    val grounds = intArrayOf(0xFF0B0B0B.toInt(), 0xFFFFFFFF.toInt(), 0xFF1C1C1E.toInt(), 0xFF101010.toInt(), 0xFF10225E.toInt(),
+        0xFF4A22C8.toInt(), 0xFF0F2A3F.toInt(), 0xFF1DD67C.toInt(), 0xFF0B0B0B.toInt(), 0xFF0D5C91.toInt())
+    val inks = intArrayOf(0xFFE5281E.toInt(), 0xFFE5281E.toInt(), 0xFFF2A81D.toInt(), 0xFFFFFFFF.toInt(), 0xFFFFFFFF.toInt(),
+        0xFFFFFFFF.toInt(), 0xFF39C4F0.toInt(), 0xFF0B0B0B.toInt(), 0xFF1ED760.toInt(), 0xFFFFFFFF.toInt())
+    val m = Math.floorMod(app.mark, 10)
+    val g = if (bg != 0) bg else grounds[m]; val k = if (fg != 0) fg else inks[m]
+    drawRect(r, fill(g))
+    val cx = r.centerX(); val cy = r.centerY(); val u = r.height() * 0.22f
+    when (m) {
+        0 -> for (i in 0..1) drawPath(Path().apply { val oy = cy - u * 0.2f + i * u * 0.85f; moveTo(cx - u, oy + u * 0.3f); lineTo(cx, oy - u * 0.55f); lineTo(cx + u, oy + u * 0.3f) }, line(k, u * 0.42f).apply { strokeCap = Paint.Cap.BUTT; strokeJoin = Paint.Join.MITER })
+        1 -> { drawCircle(cx, cy, u * 1.15f, fill(k)); drawPath(Path().apply { moveTo(cx - u * 0.35f, cy - u * 0.55f); lineTo(cx + u * 0.6f, cy); lineTo(cx - u * 0.35f, cy + u * 0.55f); close() }, fill(g)) }
+        2 -> drawPath(Path().apply { moveTo(cx - u * 0.5f, cy - u * 1.1f); lineTo(cx + u * 0.6f, cy); lineTo(cx - u * 0.5f, cy + u * 1.1f) }, line(k, u * 0.55f).apply { strokeCap = Paint.Cap.BUTT; strokeJoin = Paint.Join.MITER })
+        3 -> { drawCircle(cx, cy, u * 1.0f, line(k, u * 0.3f)); drawCircle(cx, cy, u * 0.3f, fill(k)) }
+        4 -> { drawArc(rr(cx - u * 1.5f, cy - u * 1.1f, cx + u * 1.1f, cy + u * 1.5f), 200f, 110f, false, line(k, u * 0.22f)); drawLine(cx + u * 0.5f, cy, cx + u * 1.3f, cy, line(k, u * 0.26f)); drawLine(cx + u * 0.9f, cy - u * 0.4f, cx + u * 0.9f, cy + u * 0.4f, line(k, u * 0.26f)) }
+        5 -> { rrect(rr(cx - u * 1.5f, cy - u * 0.55f, cx - u * 0.1f, cy + u * 0.55f), u * 0.55f, fill(k)); rrect(rr(cx + u * 0.1f, cy - u * 0.55f, cx + u * 1.5f, cy + u * 0.55f), u * 0.55f, line(k, u * 0.24f)) }
+        6 -> { drawArc(rr(cx - u * 1.4f, cy - u * 1.6f, cx + u * 1.4f, cy + u * 0.8f), 35f, 110f, false, line(k, u * 0.28f)); drawCircle(cx + u * 1.2f, cy + u * 0.25f, u * 0.22f, fill(k)) }
+        7 -> for (i in 0 until 4) { val bh = u * floatArrayOf(0.9f, 1.5f, 0.6f, 1.2f)[i]; rrect(rr(cx - u * 1.1f + i * u * 0.6f, cy + u * 0.8f - bh * 1.1f, cx - u * 0.75f + i * u * 0.6f, cy + u * 0.8f), u * 0.1f, fill(k)) }
+        8 -> for (i in 0 until 3) drawArc(rr(cx - u * (1.3f - i * 0.3f), cy - u * (0.7f - i * 0.45f), cx + u * (1.3f - i * 0.3f), cy + u * (1.3f - i * 0.05f)), 215f, 110f, false, line(k, u * 0.26f))
+        else -> for (i in 0 until 4) { val dx = floatArrayOf(0f, u * 0.75f, 0f, -u * 0.75f)[i]; val dy = floatArrayOf(-u * 0.75f, 0f, u * 0.75f, 0f)[i]; save(); rotate(45f, cx + dx, cy + dy); drawRect(cx + dx - u * 0.36f, cy + dy - u * 0.36f, cx + dx + u * 0.36f, cy + dy + u * 0.36f, fill(k)); restore() }
+    }
 }
 
 fun monogram(app: HomeApp): String =

@@ -29,7 +29,7 @@ class RenderTest {
         listOf("Netflix" to 0xFFB81D24, "YouTube" to 0xFFE53935, "Plex" to 0xFFE5A00D, "Apple TV" to 0xFF6E6E73,
             "Disney+" to 0xFF1A3A8F, "Max" to 0xFF5B2BD6, "Prime Video" to 0xFF1399C6, "Hulu" to 0xFF18B866,
             "Spotify" to 0xFF1DB954, "Kodi" to 0xFF17B2E7, "GeForce NOW" to 0xFF76B900).take(10)
-            .map { HomeApp(it.first, "pkg." + it.first.lowercase(), c(it.second)) })
+            .mapIndexed { i, it -> HomeApp(it.first, "pkg." + it.first.lowercase(), c(it.second), i) })
 
     private fun find(v: View, tag: String): View? {
         if (v.tag == tag) return v
@@ -40,10 +40,7 @@ class RenderTest {
     @Test fun render() {
         Kit.animate = false
         val only = System.getProperty("only")?.takeIf { it.isNotBlank() }?.split(',')
-        val screens = listOf<Pair<String, HomeScreen>>(
-            "A_aluminium" to ShelfHome(ShelfThemes.aluminium), "B_smoked" to ShelfHome(ShelfThemes.smoked),
-            "C_mono" to ShelfHome(ShelfThemes.mono), "D_braun" to ShelfHome(ShelfThemes.braun), "E_aero" to ShelfHome(ShelfThemes.aero),
-        ).filter { only == null || it.first.take(1) in only }
+        val screens = ShelfThemes.all.map { it.name to (ShelfHome(it) as HomeScreen) }.filter { only == null || it.first.take(1) in only }
         val out = File(System.getProperty("shots") ?: "build/shots").apply { mkdirs() }
         for ((name, screen) in screens) {
             val act = Robolectric.buildActivity(Activity::class.java).setup().get()

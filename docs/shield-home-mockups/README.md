@@ -4,25 +4,30 @@ Mock-ups for a replacement home screen (launcher) for the NVIDIA Shield TV, to l
 Bridge app. It shows three things only: Continue Watching, the owner's apps, and Search, plus a
 clock and a quiet way into Settings.
 
-**Status:** round 2. Round 1 (seven different layouts) was rejected by the owner. Round 2 uses one
-layout, borrowed from the Apple TV home screen, in five styles. Waiting for a pick. Nothing here ships
-in the APK yet.
+**Status:** round 3. Round 1 (seven different layouts) and round 2 (five styles including Frutiger
+Aero, tiles showing app names) were rejected by the owner. Round 3 keeps the Apple-TV-style layout,
+drops Aero, and shows apps as logo tiles with no names. Waiting for a pick. Nothing here ships in the
+APK yet.
 
-**Layout (same in every style):** a top shelf of large Continue Watching cards; below it a dock row of
-six app tiles on a plate, with further rows beneath; clock and date top-right. Search is the first tile
-and Settings the last. App tiles are the apps' own 16:9 banners in full colour, and only the focused
-tile shows its name.
+**Layout:** a top shelf of Continue Watching; below it a dock row of six app tiles, with further rows
+beneath; clock and date top-right. Search is the first tile and Settings the last. Tiles are logos only,
+as on the Shield's own home screen; the focused tile grows and shows its name underneath. Options 2, 4
+and 5 use a hero top shelf (one large picture, facts beside it, a queue of thumbnails); the rest use a
+row of cards.
 
-| | Name | Style | Sheet |
-|---|------|------|-------|
-| A | Aluminium | All four inspirations blended, light | `shots/A_aluminium.jpg` |
-| B | Smoked | All four blended, dark | `shots/B_smoked.jpg` |
-| C | Mono | Nothing-led | `shots/C_mono.jpg` |
-| D | Tray | Dieter Rams + Teenage Engineering | `shots/D_braun.jpg` |
-| E | Sky | Frutiger Aero-led | `shots/E_aero.jpg` |
+| # | Style | Sheet |
+|---|------|-------|
+| 1 | Nothing, black: one-colour logos that invert on focus | `shots/1_nothing_black.jpg` |
+| 2 | Nothing, white: hero shelf, white tray | `shots/2_nothing_white.jpg` |
+| 3 | Teenage Engineering, field grey: hairlines, lamps, orange brackets | `shots/3_te_field.jpg` |
+| 4 | Teenage Engineering, charcoal: hero shelf, orange ring | `shots/4_te_charcoal.jpg` |
+| 5 | Dieter Rams, light: hero shelf, orange bar under the focus | `shots/5_rams_light.jpg` |
+| 6 | Dieter Rams, black: recessed tray, one yellow | `shots/6_rams_black.jpg` |
+| 7 | All three: aluminium, dot-matrix clock, black brackets, one red | `shots/7_blend.jpg` |
 
-Each sheet has the default view on top and three focus states below. Posters and app art are
-placeholders; no brand logos.
+`shots/0_overview.jpg` shows all seven. Each sheet has the default view on top and three focus states
+below. The logo tiles are invented stand-in marks and the posters are drawn placeholders: on the Shield
+every tile is the banner the app itself ships, and every card is the real artwork.
 
 ## What the pictures are
 
@@ -33,8 +38,9 @@ XML, no AndroidX, no font or bitmap assets, API 28+, nothing that needs API 31 b
 - `UiHomeModel.kt`: the small contract each option implements (`HomeScreen.build(ctx, model, actions)`).
 - `HomeKit.kt`: shared drawing kit (dp-scaled canvas, `Tile` focusable control, dot-matrix type, placeholder art).
 - `ShelfHome.kt`: the layout, plus `ShelfThemes` (one `ShelfTheme` of colours and switches per style).
+- Option 1 shows logos in one colour. With real banners that means a greyscale filter, not true one-colour marks.
 - `RenderTest.kt`: the screenshot harness. It also walks the D-pad focus graph; see `shots/focus-audit.txt`
-  (every control is reachable in all five).
+  (every control is reachable in all seven).
 - `harness-build.patch`: the Gradle changes the harness needs. Apply to a scratch copy, not to the app.
 
 ## Rendering again
@@ -43,7 +49,7 @@ XML, no AndroidX, no font or bitmap assets, API 28+, nothing that needs API 31 b
 2. Put `ShelfHome.kt`, `HomeKit.kt` and `UiHomeModel.kt` in `app/src/main/kotlin/dev/shieldbridge/home/`
    and `RenderTest.kt` in `app/src/test/kotlin/dev/shieldbridge/home/`.
 3. Install the Android SDK (`platforms;android-34`, `build-tools;34.0.0`) and set `ANDROID_HOME`.
-4. Run `gradle :app:testDebugUnitTest -Dshots=/abs/output/dir` (add `-Donly=A,D` to render a subset).
+4. Run `gradle :app:testDebugUnitTest -Dshots=/abs/output/dir` (add `-Donly=3,6` to render a subset).
 
 ## Known gaps to close in the real build
 
