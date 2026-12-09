@@ -1,147 +1,95 @@
-cw:0: D>app:0 L>search R>cw:1 
-app:0: U>cw:0 D>settings L>settings R>app:1 
-search: D>settings R>cw:0 
-cw:1: D>app:2 L>cw:0 R>cw:2 
-settings: U>search R>app:0 
-app:1: U>cw:0 D>settings L>app:0 R>app:2 
-app:2: U>cw:1 D>settings L>app:1 R>app:3 
+cw:0: D>search R>cw:1 
+search: U>cw:0 D>app:5 R>app:0 
+cw:1: D>app:1 L>cw:0 R>cw:2 
+app:5: U>search R>app:6 
+app:0: U>cw:0 D>app:6 L>search R>app:1 
+app:1: U>cw:1 D>app:7 L>app:0 R>app:2 
 cw:2: D>app:3 L>cw:1 R>cw:3 
-app:3: U>cw:2 D>settings L>app:2 R>app:4 
-cw:3: D>app:5 L>cw:2 R>cw:4 
-app:4: U>cw:2 D>settings L>app:3 R>app:5 
-app:5: U>cw:3 D>settings L>app:4 R>app:6 
-cw:4: D>app:6 L>cw:3 R>cw:5 
-app:6: U>cw:4 D>settings L>app:5 R>app:7 
-cw:5: D>app:8 L>cw:4 R>app:9 
-app:7: U>cw:4 D>settings L>app:6 R>app:8 
-app:8: U>cw:5 D>settings L>app:7 R>app:9 
-app:9: U>cw:5 D>settings L>app:8 R>app:10 
-app:10: U>cw:5 D>settings L>app:9 R>app:11 
-app:11: U>cw:5 D>settings L>app:10 
-REACHED 20 of 20; unreachable: []
-cw:0: U>search D>app:0 R>cw:1 
-search: D>cw:0 L>app:0 R>settings 
-app:0: U>cw:0 D>app:6 R>app:1 
-cw:1: U>search D>app:2 L>cw:0 R>cw:2 
-settings: D>cw:3 L>search R>cw:4 
-app:6: U>app:0 R>app:7 
-app:1: U>cw:0 D>app:7 L>app:0 R>app:2 
-app:2: U>cw:1 D>app:8 L>app:1 R>app:3 
-cw:2: U>settings D>app:4 L>cw:1 R>cw:3 
-cw:3: U>settings D>app:5 L>cw:2 R>cw:4 
-cw:4: U>settings D>app:5 L>cw:3 R>cw:5 
+app:6: U>app:0 L>app:5 R>app:7 
 app:7: U>app:1 L>app:6 R>app:8 
+app:2: U>cw:1 D>app:8 L>app:1 R>app:3 
+app:3: U>cw:2 D>app:9 L>app:2 R>app:4 
+cw:3: D>app:4 L>cw:2 R>cw:4 
 app:8: U>app:2 L>app:7 R>app:9 
-app:3: U>cw:1 D>app:9 L>app:2 R>app:4 
-app:4: U>cw:2 D>app:10 L>app:3 R>app:5 
-app:5: U>cw:2 D>app:11 L>app:4 R>cw:3 
-cw:5: U>settings D>app:5 L>cw:4 
-app:9: U>app:3 L>app:8 R>app:10 
-app:10: U>app:4 L>app:9 R>app:11 
-app:11: U>app:5 L>app:10 R>cw:3 
-REACHED 20 of 20; unreachable: []
-cw:0: U>search D>app:1 R>cw:1 
-search: D>cw:3 L>app:9 R>settings 
-app:1: U>cw:0 L>app:0 R>app:2 
-cw:1: U>search D>app:4 L>cw:0 R>cw:2 
-cw:3: U>search D>app:9 L>cw:2 R>cw:4 
-app:9: U>cw:3 L>app:8 R>app:10 
-settings: D>cw:4 L>search R>cw:4 
-app:0: U>cw:0 R>app:1 
-app:2: U>cw:0 L>app:1 R>app:3 
-app:4: U>cw:1 L>app:3 R>app:5 
-cw:2: U>search D>app:7 L>cw:1 R>cw:3 
-cw:4: U>settings D>app:11 L>cw:3 R>cw:5 
-app:8: U>cw:3 L>app:7 R>app:9 
-app:10: U>cw:3 L>app:9 R>app:11 
-app:3: U>cw:1 L>app:2 R>app:4 
-app:5: U>cw:1 L>app:4 R>app:6 
-app:7: U>cw:2 L>app:6 R>app:8 
-app:11: U>cw:4 L>app:10 R>cw:4 
-cw:5: U>settings D>app:11 L>cw:4 
-app:6: U>cw:2 L>app:5 R>app:7 
-REACHED 20 of 20; unreachable: []
-cw:0: U>search D>app:1 R>cw:1 
-search: D>cw:0 L>cw:0 R>settings 
-app:1: U>cw:0 L>app:0 R>app:2 
-cw:1: U>search D>app:4 L>cw:0 R>cw:2 
-settings: D>cw:3 L>search R>cw:4 
-app:0: U>cw:0 R>app:1 
-app:2: U>cw:0 L>app:1 R>app:3 
-app:4: U>cw:1 L>app:3 R>app:5 
-cw:2: U>settings D>app:7 L>cw:1 R>cw:3 
-cw:3: U>settings D>app:10 L>cw:2 R>cw:4 
-cw:4: U>settings D>app:11 L>cw:3 R>cw:5 
-app:3: U>cw:1 L>app:2 R>app:4 
-app:5: U>cw:1 L>app:4 R>app:6 
-app:7: U>cw:2 L>app:6 R>app:8 
-app:10: U>cw:3 L>app:9 R>app:11 
-app:11: U>cw:3 L>app:10 R>cw:4 
-cw:5: U>settings D>app:11 L>cw:4 
-app:6: U>cw:2 L>app:5 R>app:7 
-app:8: U>cw:2 L>app:7 R>app:9 
-app:9: U>cw:3 L>app:8 R>app:10 
-REACHED 20 of 20; unreachable: []
-cw:0: U>settings D>cw:1 L>app:0 
-settings: D>cw:0 L>search R>app:2 
-cw:1: U>cw:0 D>cw:2 L>app:0 
-app:0: U>cw:4 D>app:4 R>app:1 
-search: D>cw:0 L>app:0 R>settings 
-app:2: U>cw:4 D>app:6 L>app:1 R>app:3 
-cw:2: U>cw:1 D>cw:3 L>app:0 
-cw:4: U>cw:3 D>cw:5 L>app:0 
-app:4: U>app:0 D>app:8 R>app:5 
-app:1: U>cw:4 D>app:5 L>app:0 R>app:2 
-app:6: U>app:2 D>app:10 L>app:5 R>app:7 
-app:3: U>cw:4 D>app:7 L>app:2 
-cw:3: U>cw:2 D>cw:4 L>app:0 
-cw:5: U>cw:4 D>app:6 L>app:0 
-app:8: U>app:4 R>app:9 
-app:5: U>app:1 D>app:9 L>app:4 R>app:6 
-app:10: U>app:6 L>app:9 R>app:11 
-app:7: U>app:3 D>app:11 L>app:6 
-app:9: U>app:5 L>app:8 R>app:10 
-app:11: U>app:7 L>app:10 
-REACHED 20 of 20; unreachable: []
-cw:0: U>app:10 D>settings R>cw:1 
-app:10: U>app:9 D>app:11 L>cw:5 R>search 
-settings: U>app:11 L>cw:5 R>search 
-cw:1: U>app:10 D>settings L>cw:0 R>cw:2 
-app:9: U>app:8 D>app:10 L>cw:5 R>search 
-app:11: U>app:10 D>settings L>cw:5 R>search 
-cw:5: U>app:10 D>settings L>cw:4 R>app:11 
-search: D>app:0 L>app:0 
-cw:2: U>app:10 D>settings L>cw:1 R>cw:3 
-app:8: U>app:7 D>app:9 L>cw:5 R>search 
-cw:4: U>app:10 D>settings L>cw:3 R>cw:5 
-app:0: U>search D>app:1 L>cw:5 R>search 
-cw:3: U>app:10 D>settings L>cw:2 R>cw:4 
-app:7: U>app:6 D>app:8 L>cw:5 R>search 
-app:1: U>app:0 D>app:2 L>cw:5 R>search 
-app:6: U>app:5 D>app:7 L>cw:5 R>search 
-app:2: U>app:1 D>app:3 L>cw:5 R>search 
-app:5: U>app:4 D>app:6 L>cw:5 R>search 
-app:3: U>app:2 D>app:4 L>cw:5 R>search 
-app:4: U>app:3 D>app:5 L>cw:5 R>search 
-REACHED 20 of 20; unreachable: []
-cw:0: U>search D>app:0 R>cw:1 
-search: D>cw:0 L>cw:0 R>settings 
-app:0: U>cw:0 R>app:1 
-cw:1: U>settings D>app:2 L>cw:0 R>cw:2 
-settings: D>cw:1 L>search R>cw:2 
-app:1: U>cw:1 L>app:0 R>app:2 
-app:2: U>cw:1 L>app:1 R>app:3 
-cw:2: U>settings D>app:4 L>cw:1 R>cw:3 
-app:3: U>cw:1 L>app:2 R>app:4 
-app:4: U>cw:2 L>app:3 R>app:5 
-cw:3: U>settings D>app:7 L>cw:2 R>cw:4 
-app:5: U>cw:2 L>app:4 R>app:6 
-app:7: U>cw:3 L>app:6 R>app:8 
-cw:4: U>settings D>app:9 L>cw:3 R>cw:5 
-app:6: U>cw:3 L>app:5 R>app:7 
-app:8: U>cw:4 L>app:7 R>app:9 
-app:9: U>cw:4 L>app:8 R>app:10 
-cw:5: U>settings D>app:11 L>cw:4 
-app:10: U>cw:4 L>app:9 R>app:11 
-app:11: U>cw:5 L>app:10 
-REACHED 20 of 20; unreachable: []
+app:9: U>app:3 L>app:8 R>settings 
+app:4: U>cw:2 D>settings L>app:3 R>cw:3 
+cw:4: D>app:4 L>cw:3 R>cw:5 
+settings: U>app:4 L>app:9 R>cw:3 
+cw:5: D>app:4 L>cw:4 
+REACHED 18 of 18; unreachable: []
+cw:0: D>search R>cw:1 
+search: U>cw:0 D>app:5 R>app:0 
+cw:1: D>app:1 L>cw:0 R>cw:2 
+app:5: U>search R>app:6 
+app:0: U>cw:0 D>app:6 L>search R>app:1 
+app:1: U>cw:1 D>app:7 L>app:0 R>app:2 
+cw:2: D>app:3 L>cw:1 R>cw:3 
+app:6: U>app:0 L>app:5 R>app:7 
+app:7: U>app:1 L>app:6 R>app:8 
+app:2: U>cw:1 D>app:8 L>app:1 R>app:3 
+app:3: U>cw:2 D>app:9 L>app:2 R>app:4 
+cw:3: D>app:4 L>cw:2 R>cw:4 
+app:8: U>app:2 L>app:7 R>app:9 
+app:9: U>app:3 L>app:8 R>settings 
+app:4: U>cw:2 D>settings L>app:3 R>cw:3 
+cw:4: D>app:4 L>cw:3 R>cw:5 
+settings: U>app:4 L>app:9 R>cw:3 
+cw:5: D>app:4 L>cw:4 
+REACHED 18 of 18; unreachable: []
+cw:0: D>search R>cw:1 
+search: U>cw:0 D>app:5 R>app:0 
+cw:1: D>app:1 L>cw:0 R>cw:2 
+app:5: U>search R>app:6 
+app:0: U>cw:0 D>app:6 L>search R>app:1 
+app:1: U>cw:1 D>app:7 L>app:0 R>app:2 
+cw:2: D>app:3 L>cw:1 R>cw:3 
+app:6: U>app:0 L>app:5 R>app:7 
+app:7: U>app:1 L>app:6 R>app:8 
+app:2: U>cw:1 D>app:8 L>app:1 R>app:3 
+app:3: U>cw:2 D>app:9 L>app:2 R>app:4 
+cw:3: D>app:4 L>cw:2 R>cw:4 
+app:8: U>app:2 L>app:7 R>app:9 
+app:9: U>app:3 L>app:8 R>settings 
+app:4: U>cw:2 D>settings L>app:3 R>cw:3 
+cw:4: D>app:4 L>cw:3 R>cw:5 
+settings: U>app:4 L>app:9 R>cw:3 
+cw:5: D>app:4 L>cw:4 
+REACHED 18 of 18; unreachable: []
+cw:0: D>search R>cw:1 
+search: U>cw:0 D>app:5 R>app:0 
+cw:1: D>app:1 L>cw:0 R>cw:2 
+app:5: U>search R>app:6 
+app:0: U>cw:0 D>app:6 L>search R>app:1 
+app:1: U>cw:1 D>app:7 L>app:0 R>app:2 
+cw:2: D>app:3 L>cw:1 R>cw:3 
+app:6: U>app:0 L>app:5 R>app:7 
+app:7: U>app:1 L>app:6 R>app:8 
+app:2: U>cw:1 D>app:8 L>app:1 R>app:3 
+app:3: U>cw:2 D>app:9 L>app:2 R>app:4 
+cw:3: D>app:4 L>cw:2 R>cw:4 
+app:8: U>app:2 L>app:7 R>app:9 
+app:9: U>app:3 L>app:8 R>settings 
+app:4: U>cw:2 D>settings L>app:3 R>cw:3 
+cw:4: D>app:4 L>cw:3 R>cw:5 
+settings: U>app:4 L>app:9 R>cw:3 
+cw:5: D>app:4 L>cw:4 
+REACHED 18 of 18; unreachable: []
+cw:0: D>search R>cw:1 
+search: U>cw:0 D>app:5 R>app:0 
+cw:1: D>app:1 L>cw:0 R>cw:2 
+app:5: U>search R>app:6 
+app:0: U>cw:0 D>app:6 L>search R>app:1 
+app:1: U>cw:1 D>app:7 L>app:0 R>app:2 
+cw:2: D>app:3 L>cw:1 R>cw:3 
+app:6: U>app:0 L>app:5 R>app:7 
+app:7: U>app:1 L>app:6 R>app:8 
+app:2: U>cw:1 D>app:8 L>app:1 R>app:3 
+app:3: U>cw:2 D>app:9 L>app:2 R>app:4 
+cw:3: D>app:4 L>cw:2 R>cw:4 
+app:8: U>app:2 L>app:7 R>app:9 
+app:9: U>app:3 L>app:8 R>settings 
+app:4: U>cw:2 D>settings L>app:3 R>cw:3 
+cw:4: D>app:4 L>cw:3 R>cw:5 
+settings: U>app:4 L>app:9 R>cw:3 
+cw:5: D>app:4 L>cw:4 
+REACHED 18 of 18; unreachable: []

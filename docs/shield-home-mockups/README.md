@@ -1,24 +1,28 @@
-# Shield TV home screen: seven design options
+# Shield TV home screen: design options
 
 Mock-ups for a replacement home screen (launcher) for the NVIDIA Shield TV, to live in the Shield
 Bridge app. It shows three things only: Continue Watching, the owner's apps, and Search, plus a
-clock and a quiet way into Settings. Style brief: Teenage Engineering, Nothing, Dieter Rams and
-Frutiger Aero, blended; each option leads with a different one.
+clock and a quiet way into Settings.
 
-**Status:** seven options rendered. Waiting for the owner to pick one. Nothing here ships in the APK yet.
+**Status:** round 2. Round 1 (seven different layouts) was rejected by the owner. Round 2 uses one
+layout, borrowed from the Apple TV home screen, in five styles. Waiting for a pick. Nothing here ships
+in the APK yet.
 
-| # | Name | Lead | Sheet |
+**Layout (same in every style):** a top shelf of large Continue Watching cards; below it a dock row of
+six app tiles on a plate, with further rows beneath; clock and date top-right. Search is the first tile
+and Settings the last. App tiles are the apps' own 16:9 banners in full colour, and only the focused
+tile shows its name.
+
+| | Name | Style | Sheet |
 |---|------|------|-------|
-| 1 | Glyph | Nothing | `shots/1_glyph.jpg` |
-| 2 | Dial | Dieter Rams | `shots/2_braun.jpg` |
-| 3 | Field | Teenage Engineering | `shots/3_field.jpg` |
-| 4 | Shelf | Frutiger Aero | `shots/4_aero.jpg` |
-| 5 | Split | Nothing x Aero | `shots/5_split.jpg` |
-| 6 | Index | Rams x TE | `shots/6_index.jpg` |
-| 7 | Dock | Aero x Nothing | `shots/7_dock.jpg` |
+| A | Aluminium | All four inspirations blended, light | `shots/A_aluminium.jpg` |
+| B | Smoked | All four blended, dark | `shots/B_smoked.jpg` |
+| C | Mono | Nothing-led | `shots/C_mono.jpg` |
+| D | Tray | Dieter Rams + Teenage Engineering | `shots/D_braun.jpg` |
+| E | Sky | Frutiger Aero-led | `shots/E_aero.jpg` |
 
-`shots/0_overview.jpg` shows all seven side by side. Each sheet has the default view on top and three
-focus states below (fourth show, third app, Search). Posters and app art are placeholders; no brand logos.
+Each sheet has the default view on top and three focus states below. Posters and app art are
+placeholders; no brand logos.
 
 ## What the pictures are
 
@@ -28,27 +32,25 @@ XML, no AndroidX, no font or bitmap assets, API 28+, nothing that needs API 31 b
 
 - `UiHomeModel.kt`: the small contract each option implements (`HomeScreen.build(ctx, model, actions)`).
 - `HomeKit.kt`: shared drawing kit (dp-scaled canvas, `Tile` focusable control, dot-matrix type, placeholder art).
-- `Option1Glyph.kt` ... `Option7Dock.kt`: one file per option.
+- `ShelfHome.kt`: the layout, plus `ShelfThemes` (one `ShelfTheme` of colours and switches per style).
 - `RenderTest.kt`: the screenshot harness. It also walks the D-pad focus graph; see `shots/focus-audit.txt`
-  (every control is reachable in all seven).
+  (every control is reachable in all five).
 - `harness-build.patch`: the Gradle changes the harness needs. Apply to a scratch copy, not to the app.
 
 ## Rendering again
 
 1. Copy `shield-bridge/` somewhere scratch and apply `src/harness-build.patch`.
-2. Put the `Option*.kt`, `HomeKit.kt` and `UiHomeModel.kt` files in `app/src/main/kotlin/dev/shieldbridge/home/`
+2. Put `ShelfHome.kt`, `HomeKit.kt` and `UiHomeModel.kt` in `app/src/main/kotlin/dev/shieldbridge/home/`
    and `RenderTest.kt` in `app/src/test/kotlin/dev/shieldbridge/home/`.
 3. Install the Android SDK (`platforms;android-34`, `build-tools;34.0.0`) and set `ANDROID_HOME`.
-4. Run `gradle :app:testDebugUnitTest -Dshots=/abs/output/dir` (add `-Donly=3,6` to render a subset).
+4. Run `gradle :app:testDebugUnitTest -Dshots=/abs/output/dir` (add `-Donly=A,D` to render a subset).
 
 ## Known gaps to close in the real build
 
 - D-pad routes come from Android's default focus search. All controls are reachable, but a few moves are
-  odd (for example Up from the Index strip lands in the app list). Wire `nextFocus*` explicitly.
+  odd (for example Down from Search skips to the end of the dock row). Wire `nextFocus*` explicitly.
 - Shaders and paths are allocated while drawing. Cache them per view before this runs on the Shield.
 - Real posters come in several aspect ratios; the cards assume 16:9 and should centre-crop.
-- Options 2, 3, 4 and 7 show apps as round or square icons. TV apps always have a 16:9 banner but not
-  always a good icon, so those options need an icon-with-banner-fallback rule.
 - App reordering and hiding (hold OK on an app) is not drawn yet.
 
 ## After a pick

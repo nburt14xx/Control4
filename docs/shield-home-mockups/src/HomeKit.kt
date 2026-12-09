@@ -230,6 +230,8 @@ class Tile(ctx: Context, private val wDp: Float, private val hDp: Float, tagName
 
 /** 960 x 540 dp board with absolutely placed children (a TV screen never changes size). */
 class Stage(ctx: Context) : FrameLayout(ctx) {
+    // Focused tiles grow past their cell; scrolling rows clip themselves (see hrow / vcol).
+    init { clipChildren = false; clipToPadding = false }
     fun put(v: View, x: Float, y: Float, w: Float, h: Float): View {
         val d = resources.displayMetrics.density
         addView(v, LayoutParams((w * d).toInt(), (h * d).toInt()).apply { leftMargin = (x * d).toInt(); topMargin = (y * d).toInt() })
@@ -237,23 +239,23 @@ class Stage(ctx: Context) : FrameLayout(ctx) {
     }
 }
 
-fun hrow(ctx: Context, tiles: List<View>, padL: Float, padR: Float): HorizontalScrollView {
+fun hrow(ctx: Context, tiles: List<View>, padL: Float, padR: Float): View {
     val d = ctx.resources.displayMetrics.density
     val box = LinearLayout(ctx).apply {
-        orientation = LinearLayout.HORIZONTAL
+        orientation = LinearLayout.HORIZONTAL; clipChildren = false; clipToPadding = false
         setPadding((padL * d).toInt(), 0, (padR * d).toInt(), 0)
         tiles.forEach { addView(it) }
     }
     return HorizontalScrollView(ctx).apply {
         isHorizontalScrollBarEnabled = false; isFocusable = false; clipToPadding = false
-        overScrollMode = View.OVER_SCROLL_NEVER
+        overScrollMode = View.OVER_SCROLL_NEVER; clipChildren = false
         addView(box)
-    }
+    }.let { sv -> FrameLayout(ctx).apply { addView(sv) } }
 }
-fun vcol(ctx: Context, tiles: List<View>): ScrollView {
+fun vcol(ctx: Context, tiles: List<View>): View {
     val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; tiles.forEach { addView(it) } }
     return ScrollView(ctx).apply {
         isVerticalScrollBarEnabled = false; isFocusable = false; overScrollMode = View.OVER_SCROLL_NEVER
         addView(box)
-    }
+    }.let { sv -> FrameLayout(ctx).apply { addView(sv) } }
 }
