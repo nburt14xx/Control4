@@ -29,7 +29,7 @@ import java.util.LinkedHashMap
  *   GET|POST /api/launch             id | intentUri | url | package
  *   GET  /api/nowplaying             what is playing now (media sessions)
  *   GET  /api/nowplaying/art         its artwork
- *   POST /api/wake                   best-effort screen wake
+ *   GET|POST /api/wake               best-effort screen wake
  *
  * If an API key is configured it must arrive as X-Api-Key header or ?key=.
  */
@@ -42,7 +42,7 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
     private val startedAt = System.currentTimeMillis()
 
     companion object {
-        const val VERSION = "0.2.0"
+        const val VERSION = "0.2.1"
         private const val JSON = "application/json; charset=utf-8"
     }
 
@@ -55,6 +55,11 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
     }
 
     private fun route(session: IHTTPSession): Response {
+        // Read the body before anything else, whatever the path. NanoHTTPD
+        // leaves an unread body on a keep-alive connection and then parses it
+        // as the start of the next request, which fails with
+        // "HTTP verb {}POST unhandled".
+        val body = body(session)
         val uri = session.uri.trimEnd('/').ifEmpty { "/" }
         if (uri == "/") return text("Shield Bridge $VERSION. See /api/status")
 
@@ -68,7 +73,7 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
             uri == "/api/apps" -> apps(session)
             uri.startsWith("/api/icon/") -> icon(uri.removePrefix("/api/icon/"))
             uri.startsWith("/api/art/") -> artFor(uri.removePrefix("/api/art/"))
-            uri == "/api/launch" -> launch(session)
+            uri == "/api/launch" -> launch(session, body)
             uri == "/api/nowplaying" -> nowPlaying(session)
             uri == "/api/nowplaying/art" -> nowPlayingArt()
             uri == "/api/wake" -> wake()
@@ -264,8 +269,7 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
         return r
     }
 
-    private fun launch(session: IHTTPSession): Response {
-        val body = body(session)
+    private fun launch(session: IHTTPSession, body: JSONObject): Response {
         val id = arg(session, body, "id")?.toLongOrNull()
         val intentUri = arg(session, body, "intentUri")
         val url = arg(session, body, "url")

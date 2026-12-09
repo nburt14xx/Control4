@@ -450,6 +450,47 @@ ReceivedFromProxy(5001, 'GetEpisodes', { NAVID = 'navZ', SEQ = '68', ARGS = '<pa
 find(lastReply().ERROR or '', 'expired; search again', 'unknown show handled')
 eq(pending('/api/launch'), 0, 'no stray launches')
 
+-- the cache is per country: changing Search Country asks again
+Finder.episodeCache, Finder.episodeLists = {}, {}
+local got = 0
+FetchEpisodes('1004', function(err, full) if (not err and full) then got = got + 1 end end)
+check(respondTo('country=us', 200, WEDNESDAY) ~= nil, 'episodes requested for us')
+FetchEpisodes('1004', function(err, full) if (not err and full) then got = got + 1 end end)
+eq(pending('movieofthenight'), 0, 'the same country is served from cache')
+Properties['Search Country'] = 'ca'
+FetchEpisodes('1004', function(err, full) if (not err and full) then got = got + 1 end end)
+check(respondTo('country=ca', 200, WEDNESDAY) ~= nil, 'another country fetches its own episode list')
+eq(got, 3, 'all three lookups answered')
+-- and changing the property drops what was cached
+OnPropertyChanged('Search Country')
+check(next(Finder.episodeCache) == nil and next(Finder.episodeLists) == nil, 'changing Search Country clears the episode cache')
+Properties['Search Country'] = 'us'
+OnPropertyChanged('Search Country')
+RememberShows(JSON.decode(SEARCH_JSON))
+
+-- a season without a number keeps its own heading and does not borrow another season's
+local SPECIALS = '{"itemType":"show","showType":"series","id":"1004","title":"Wednesday","seasons":[' ..
+	'{"itemType":"season","title":"Specials","episodes":[' ..
+		episode('Behind the Scenes', 2022, opt(NF, 'subscription', 'https://www.netflix.com/watch/900', '')) .. ']},' ..
+	'{"itemType":"season","title":"Season 1","episodes":[' ..
+		episode('Pilot', 2022, opt(NF, 'subscription', 'https://www.netflix.com/watch/901', '')) .. ']}' ..
+	']}'
+Bridge.items = { { id = 900, package = 'com.netflix.ninja', app = 'Netflix', title = 'Wednesday', season = '1', episode = '1',
+	watchNextType = 'CONTINUE', progress = 40, positionMs = 1000, durationMs = 3000 } }
+Bridge.itemsById = { ['900'] = Bridge.items[1] }
+ReceivedFromProxy(5001, 'GetEpisodes', { NAVID = 'navE', SEQ = '82', ARGS = '<params><param name="id">1004</param></params>' })
+respondTo('movieofthenight', 200, SPECIALS)
+data = lastReply().DATA
+local pSpecials, pSeason1 = data:find('<title>Specials</title><isHeader>true</isHeader>', 1, true), data:find('<title>Season 1</title><isHeader>true</isHeader>', 1, true)
+check(pSpecials ~= nil and pSeason1 ~= nil and pSpecials < pSeason1, 'Specials and Season 1 each get their heading')
+find(data, '<id>1004|1|1</id><title>1. Behind the Scenes</title><subtitle>2022</subtitle>', 'the special is not marked in progress')
+find(data, '<id>1004|1|2</id><title>1. Pilot</title><subtitle>In progress</subtitle>', 'the real S1 E1 is')
+ReceivedFromProxy(5001, 'PlayEpisode', { NAVID = 'navE', SEQ = '83', ROOMID = '12', ARGS = '<params><param name="id">1004|1|1</param></params>' })
+drainLaunches()
+eq(Bridge.lastLaunched.subtitle, 'Specials E1' .. DOT .. 'Behind the Scenes', 'a special is labelled by its season name')
+Bridge.items, Bridge.itemsById = {}, {}
+Finder.episodeCache, Finder.episodeLists = {}, {}
+
 -- Open the show mode keeps the one-tap behaviour
 Properties['Series In Search'] = 'Open the show'
 ReceivedFromProxy(5001, 'SearchPick', { NAVID = 'navE', SEQ = '70', ROOMID = '12', ARGS = '<params><param name="id">1004</param></params>' })

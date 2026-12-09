@@ -151,6 +151,11 @@ ReceivedFromProxy(5001, 'LaunchItem', { NAVID = 'nav1', SEQ = '8', ROOMID = '12'
 	ARGS = '<params><param name="id">101</param><param name="title">Severance</param></params>' })
 local sel = stub.deviceMessages[before + 1]
 check(sel and sel.device == 12 and sel.command == 'SELECT_VIDEO_DEVICE' and sel.params.deviceid == 780, 'room is put on the D-pad device, the main source')
+local selectsForLaunch = 0
+for i = before + 1, #stub.deviceMessages do
+	if (stub.deviceMessages[i].command == 'SELECT_VIDEO_DEVICE') then selectsForLaunch = selectsForLaunch + 1 end
+end
+eq(selectsForLaunch, 1, 'one launch sends exactly one room select')
 eq(stub.wol[#stub.wol], '00044baabbcc', 'WOL sent')
 local wakeReq, launchReq
 for _, r in ipairs(stub.urlRequests) do
@@ -158,6 +163,11 @@ for _, r in ipairs(stub.urlRequests) do
 	if (r.url:find('/api/launch', 1, true)) then launchReq = r end
 end
 check(wakeReq ~= nil, 'wake request sent')
+-- a body here was left unread by the app and broke the launch that followed
+check(wakeReq and wakeReq.method == 'GET' and wakeReq.data == nil, 'wake is a GET with no body')
+for _, r in ipairs(stub.urlRequests) do
+	if (r.method == 'POST') then check(r.url:find('/api/launch', 1, true) ~= nil, 'the only request with a body is the launch (' .. r.url .. ')') end
+end
 check(launchReq ~= nil and launchReq.method == 'POST', 'launch request posted')
 eq(launchReq and launchReq.data, '{"id":101}', 'launch body carries row id')
 eq(launchReq and launchReq.headers['Content-Type'], 'application/json', 'launch content type')
@@ -194,6 +204,7 @@ Properties['Launch Delay (ms)'] = '0'
 ReceivedFromProxy(5001, 'GetContinue', { NAVID = 'navF', SEQ = '30', ROOMID = '12' })
 respondTo('/api/nowplaying', 200, IDLE)
 respondTo('/api/continue', 200, sampleContinue)
+local evBefore, wolBefore, wakeSeen = #stub.events, #stub.wol, 0
 ReceivedFromProxy(5001, 'LaunchItem', { NAVID = 'navF', SEQ = '31', ROOMID = '12', ARGS = '<params><param name="id">103</param></params>' })
 local launchBodies, launchUrls, guard = {}, {}, 0
 while (#stub.urlRequests > 0 and guard < 60) do
@@ -210,9 +221,13 @@ while (#stub.urlRequests > 0 and guard < 60) do
 	elseif (r.url:find('/api/continue', 1, true)) then
 		stub.respond(200, sampleContinue)
 	else
+		if (r.url:find('/api/wake', 1, true)) then wakeSeen = wakeSeen + 1 end
 		stub.respond(200, '{"ok":true}')
 	end
 end
+eq(#stub.events - evBefore, 1, 'a retried launch is announced once')
+eq(#stub.wol - wolBefore, 1, 'and wakes the Shield once')
+eq(wakeSeen, 1, 'with one wake request')
 local sawId, sawPkg, sawQuery = false, false, false
 for _, b in ipairs(launchBodies) do
 	if (b:find('\"id\":103', 1, true)) then sawId = true end
@@ -224,6 +239,7 @@ end
 check(sawId, 'resume attempted by id first')
 check(sawQuery, 'launch id is also carried in the query string')
 check(sawPkg, 'falls back to opening the app when the resume link is refused')
+eq(#launchBodies, 2, 'two attempts: the resume link, then the app')
 
 ------------------------------------------------------------------ apps
 ReceivedFromProxy(5001, 'GetApps', { NAVID = 'nav1', SEQ = '10', ROOMID = '12', ARGS = '' })
@@ -248,11 +264,18 @@ check(PersistData.favorites[favId].intentUri == 'intent://www.netflix.com/title/
 -- the row disappears from Watch Next; the favorite must still launch
 Bridge.items = {}
 Bridge.itemsById = {}
-ReceivedFromProxy(5001, 'jumpToFavorite', { ROOMID = '12', ARGS = '<params><param name="id">' .. favId .. '</param></params>' })
+ReceivedFromProxy(5001, 'jumpToFavorite', { NAVID = 'navFav', SEQ = '13', ROOMID = '12', ARGS = '<params><param name="id">' .. favId .. '</param></params>' })
 lastPost = nil
 for _, r in ipairs(stub.urlRequests) do if (r.method == 'POST' and r.url:find('/api/launch', 1, true)) then lastPost = r end end
 find(lastPost and lastPost.data or '', '"intentUri":"intent://www.netflix.com/title/81233755', 'favorite launches by deep link')
+local favReply = stub.proxyMessages[#stub.proxyMessages]
+check(favReply.command == 'DATA_RECEIVED' and favReply.params.SEQ == '13' and favReply.params.DATA == '' and favReply.params.ERROR == nil,
+	'a favorite answers the Navigator')
 drain()
+ReceivedFromProxy(5001, 'jumpToFavorite', { NAVID = 'navFav', SEQ = '14', ROOMID = '12', ARGS = '<params><param name="id">gone</param></params>' })
+favReply = stub.proxyMessages[#stub.proxyMessages]
+check(favReply.params.SEQ == '14' and favReply.params.ERROR == 'That favorite is no longer available', 'a deleted favorite says so')
+eq(#stub.urlRequests, 0, 'and launches nothing')
 
 ------------------------------------------------------------------ relay to the Shield Control Device
 -- nothing chosen: keys go nowhere and nothing is sent
@@ -367,28 +390,169 @@ local function lastSelect()
 		if (stub.deviceMessages[i].command == 'SELECT_VIDEO_DEVICE') then return stub.deviceMessages[i] end
 	end
 end
--- Never (default): no room command at all
+-- One launch from a touch screen in room 12. Returns how many room selects it caused.
+local function navLaunch(seq)
+	local n = selectsSent()
+	ReceivedFromProxy(5001, 'LaunchApp', { NAVID = 'navS', SEQ = seq, ROOMID = '12', ARGS = '<params><param name="id">com.netflix.ninja</param></params>' })
+	drain()
+	return selectsSent() - n
+end
+-- One launch from programming (keypad, scene) with room 12.
+local function progLaunch()
+	local n = selectsSent()
+	ExecuteCommand('Launch App', { App = 'com.netflix.ninja', Room = '12' })
+	drain()
+	return selectsSent() - n
+end
+-- Room 12 on the given device, with no recent select on record.
+local function room(deviceId)
+	RoomSelects = {}
+	stub.roomDevice[12] = deviceId
+end
+Properties['Wake on Select'] = 'Off'
+
+-- Never: no room command from anywhere, whatever After Launch says
 Properties['Select Room Source'] = 'Never'
-stub.roomDevice[12] = 555
-local n0 = selectsSent()
-SelectInRoom('12')
-eq(selectsSent(), n0, 'Never: no room select')
--- a value from an older version is treated as Never
+for _, after in ipairs({ 'Go to Now Playing', 'Stay on list', 'Switch to Remote' }) do
+	Properties['After Launch'] = after
+	room(555)
+	eq(navLaunch('200'), 0, 'Never + ' .. after .. ': a touch-screen launch sends no room command')
+	room(nil)
+	eq(navLaunch('201'), 0, 'Never + ' .. after .. ': not even when the room is off')
+	eq(progLaunch(), 0, 'Never + ' .. after .. ': a programmed launch sends no room command')
+end
+Properties['After Launch'] = 'Go to Now Playing'
+-- a value this version does not know is treated as Never
 Properties['Select Room Source'] = 'Select Shield'
-SelectInRoom('12')
-eq(selectsSent(), n0, 'legacy Select Shield value sends nothing')
--- Select Shield Bridge: puts the room on the D-pad device, unless it is already there
+room(555)
+eq(navLaunch('202'), 0, 'an unknown setting value sends nothing')
+
+-- From touch screens: the room the launch came from is put on the D-pad device
+Properties['Select Room Source'] = 'From touch screens'
+room(555)
+eq(navLaunch('203'), 1, 'From touch screens: one select when the room is on another source')
+check(lastSelect().device == 12 and lastSelect().params.deviceid == 780, 'it selects the D-pad device (Shield Bridge Remote) in that room')
+room(nil)
+eq(navLaunch('204'), 1, 'one select when the room is off')
+room(777)
+eq(navLaunch('205'), 1, 'a room still on the browse device is moved')
+eq(lastSelect().params.deviceid, 780, 'to the D-pad device')
+room(780)
+eq(navLaunch('206'), 0, 'no room command when the room is already on the D-pad device')
+room(778)
+eq(navLaunch('207'), 0, 'nor when the room reports the driver itself as its source')
+room(555)
+eq(progLaunch(), 0, 'From touch screens: a programmed launch leaves the room alone')
+-- the room variable lags behind a select: a launch straight after must not repeat it
+room(555)
+eq(navLaunch('208'), 1, 'first launch selects')
+eq(navLaunch('209'), 0, 'a second launch seconds later does not select again')
+RoomSelects[12] = os.time() - SELECT_HOLD_SECS - 1
+eq(navLaunch('210'), 1, 'after the hold time a room that is still elsewhere is selected again')
+-- nothing to select without a room
+room(555)
+local nNoRoom = selectsSent()
+eq(AfterLaunchScreen(nil), '<NextScreen>#nowplaying</NextScreen>', 'no room id: only the next screen')
+eq(AfterLaunchScreen('0'), '<NextScreen>#nowplaying</NextScreen>', 'room 0: only the next screen')
+eq(selectsSent(), nNoRoom, 'and no room command')
+-- the D-pad device cannot be found: nothing is selected, least of all the browse device
+do
+	local real = C4.GetBoundConsumerDevices
+	C4.GetBoundConsumerDevices = function(self, dev, binding)
+		if (tonumber(binding) == 5002) then return {} end
+		return real(self, dev, binding)
+	end
+	ProxyIds = {}
+	room(555)
+	eq(navLaunch('211'), 0, 'D-pad device id unknown: no room command')
+	C4.GetBoundConsumerDevices = real
+	ProxyIds = {}
+	eq(ProxyIdFor(5002), 780, 'D-pad device id found again')
+end
+-- the room's source cannot be read
+do
+	local real = C4.GetDeviceVariable
+	C4.GetDeviceVariable = function() error('no such variable') end
+	local savedSelected = Bridge.selected
+	RoomSelects = {}
+	Bridge.selected = { ['5002:'] = true }
+	eq(navLaunch('212'), 0, 'room source unreadable while the D-pad device reports it is selected: no room command')
+	RoomSelects = {}
+	Bridge.selected = {}
+	eq(navLaunch('213'), 1, 'room source unreadable and the D-pad device not selected: one select')
+	Bridge.selected = savedSelected
+	C4.GetDeviceVariable = real
+end
+
+-- From touch screens and programming
+Properties['Select Room Source'] = 'From touch screens and programming'
+room(555)
+eq(navLaunch('214'), 1, 'and programming: a touch-screen launch still sends exactly one select')
+room(555)
+eq(progLaunch(), 1, 'and programming: a programmed launch selects too')
+check(lastSelect().device == 12 and lastSelect().params.deviceid == 780, 'the D-pad device again')
+room(780)
+eq(progLaunch(), 0, 'but not when the room is already there')
+-- the name this mode had before 0.8.2
 Properties['Select Room Source'] = 'Select Shield Bridge'
-SelectInRoom('12')
-eq(selectsSent(), n0 + 1, 'Select Shield Bridge: sends a select')
-eq(lastSelect().params.deviceid, 780, 'Select Shield Bridge: targets the D-pad device (Shield Bridge Remote)')
-stub.roomDevice[12] = 780
-SelectInRoom('12')
-eq(selectsSent(), n0 + 1, 'no re-select when the room is already on the D-pad device')
-stub.roomDevice[12] = 777
-SelectInRoom('12')
-eq(lastSelect().params.deviceid, 780, 'a room still on the browse device is moved to the D-pad device')
-stub.roomDevice[12] = nil
+room(555)
+eq(navLaunch('215'), 1, 'older Select Shield Bridge value: one select per launch')
+room(555)
+eq(progLaunch(), 1, 'older Select Shield Bridge value: programmed launches select')
+-- a link the app refuses, retried as the app: still one launch
+Properties['Wake on Select'] = 'On'
+room(555)
+do
+	local n, ev, wol = selectsSent(), #stub.events, #stub.wol
+	ReceivedFromProxy(5001, 'LaunchItem', { NAVID = 'navS', SEQ = '216', ROOMID = '12', ARGS = '<params><param name="id">103</param></params>' })
+	check(respondTo('/api/launch', 400, '{"ok":false,"message":"no app can handle resume"}') ~= nil, 'resume link refused')
+	local retry = respondTo('/api/launch', 200, '{"ok":true,"message":"launched"}')
+	eq(retry and retry.data, '{"package":"com.amazon.amazonvideo.livingroom"}', 'retried as the app')
+	drain()
+	eq(selectsSent() - n, 1, 'a retried launch sends one room select')
+	eq(#stub.events - ev, 1, 'one Item Launched event')
+	eq(#stub.wol - wol, 1, 'and one wake')
+end
+Properties['Wake on Select'] = 'Off'
+-- Test Connection says what each room is on and what a launch there would do, without sending anything
+do
+	Properties['Select Room Source'] = 'From touch screens'
+	local n = selectsSent()
+	room(780)
+	find(DescribeRoom(12), 'Room 12 is on Shield Bridge Remote (device 780). Starting a show from a touch screen there sends no room command.', 'room report: on the D-pad device')
+	room(nil)
+	find(DescribeRoom(12), 'is on nothing (off). Starting a show from a touch screen there turns the room on with Shield Bridge Remote.', 'room report: off')
+	room(777)
+	find(DescribeRoom(12), 'is on Shield Bridge, the lists (device 777). Starting a show from a touch screen there moves the room to Shield Bridge Remote.', 'room report: on the lists device')
+	room(555)
+	find(DescribeRoom(12), 'is on another source (device 555). Starting a show from a touch screen there switches the room to Shield Bridge Remote.', 'room report: on another source')
+	Properties['Select Room Source'] = 'Never'
+	find(DescribeRoom(12), 'is on another source (device 555). Starting a show from a touch screen there sends no room command.', 'room report: Never')
+	eq(selectsSent(), n, 'describing a room sends no room command')
+	check(PersistData.rooms and PersistData.rooms['12'] == true, 'rooms that used the lists are remembered for the report')
+	local printed = {}
+	local realPrint = print
+	print = function(...) table.insert(printed, table.concat({ ... }, ' ')) end
+	local okTc = pcall(ExecuteCommand, 'LUA_ACTION', { ACTION = 'Test Connection' })
+	print = realPrint
+	drain()
+	check(okTc, 'Test Connection runs')
+	local report = table.concat(printed, '\n')
+	find(report, 'Devices: Shield Bridge Remote (D-pad, the room source) = 780, Shield Bridge (lists) = 777. Select Room Source = Never', 'Test Connection names both devices and the setting')
+	find(report, 'Room 12 is on another source (device 555).', 'and reports each room')
+	eq(selectsSent(), n, 'Test Connection sends no room command')
+end
+-- a room favorite tapped on a touch screen is a launch from that room
+for _, case in ipairs({ { 'From touch screens', 1 }, { 'From touch screens and programming', 1 }, { 'Never', 0 } }) do
+	Properties['Select Room Source'] = case[1]
+	room(555)
+	local n = selectsSent()
+	ReceivedFromProxy(5001, 'jumpToFavorite', { NAVID = 'navS', SEQ = '217', ROOMID = '12', ARGS = '<params><param name="id">' .. favId .. '</param></params>' })
+	drain()
+	eq(selectsSent() - n, case[2], case[1] .. ': a favorite tapped in a room sends ' .. case[2] .. ' room select(s)')
+end
+Properties['Select Room Source'] = 'Never'
+room(nil)
 do
 	local fh = assert(io.open('control4/shield_bridge/driver.xml'))
 	local xml = fh:read('*a')
@@ -396,7 +560,7 @@ do
 	find(xml, '<ui_selects_device>False</ui_selects_device>', 'opening the lists never makes the browse device the room source')
 end
 
------------------------------------------------------------------- rows property------------------------------------------------------------------ rows property
+------------------------------------------------------------------ rows property
 Properties['Rows'] = 'Continue Watching only'
 eq(RowTypesParam(), 'CONTINUE', 'rows: continue only')
 Properties['Rows'] = 'Everything'
@@ -419,20 +583,35 @@ for _, m in ipairs(stub.deviceMessages) do if (m.command == 'SELECT_VIDEO_DEVICE
 eq(selAfter, selBefore, 'Home sends no room select / power command')
 drain()
 
------------------------------------------------------------------- one-time power-safe migration
-PersistData.powerSafeApplied = nil
-Properties['Select Room Source'] = 'Select Shield Bridge'
+------------------------------------------------------------------ one-time settings move
+-- an install from before 0.8.2 on Never: opening the lists used to select the source for it
+PersistData.roomSelectMoved = nil
+Properties['Select Room Source'] = 'Never'
 Properties['Wake on Select'] = 'On'
 OnDriverLateInit()
 drain()
-eq(Properties['Select Room Source'], 'Never', 'migration forces Select Room Source = Never')
-eq(Properties['Wake on Select'], 'Off', 'migration forces Wake on Select = Off')
-check(PersistData.powerSafeApplied == true, 'migration marks itself done')
--- runs only once: changing back is respected on the next init
-Properties['Select Room Source'] = 'Select Shield'
+eq(Properties['Select Room Source'], 'From touch screens', 'an older Never becomes From touch screens, once')
+eq(Properties['Wake on Select'], 'On', 'Wake on Select is left as the installer set it')
+check(PersistData.roomSelectMoved == true, 'the move marks itself done')
+-- choosing Never afterwards sticks
+Properties['Select Room Source'] = 'Never'
 OnDriverLateInit()
 drain()
-eq(Properties['Select Room Source'], 'Select Shield', 'migration does not run twice')
+eq(Properties['Select Room Source'], 'Never', 'Never chosen afterwards is kept')
+-- the older opt-in keeps its meaning under its new name
+PersistData.roomSelectMoved = nil
+Properties['Select Room Source'] = 'Select Shield Bridge'
+OnDriverLateInit()
+drain()
+eq(Properties['Select Room Source'], 'From touch screens and programming', 'Select Shield Bridge becomes From touch screens and programming')
+-- a new install keeps its default
+PersistData.roomSelectMoved = nil
+Properties['Select Room Source'] = 'From touch screens'
+OnDriverLateInit()
+drain()
+eq(Properties['Select Room Source'], 'From touch screens', 'a new install keeps the default')
+Properties['Select Room Source'] = 'Never'
+Properties['Wake on Select'] = 'Off'
 
 ------------------------------------------------------------------ search
 -- global search: type a query into the SearchScreen, then press Go
@@ -507,31 +686,30 @@ eq(#stub.deviceMessages, nd, 'refuses to relay to its own remote screen')
 Properties['Shield Control Device'] = '4242'
 -- unknown remote-screen commands are ignored
 nd = #stub.deviceMessages
-ReceivedFromProxy(5002, 'GET_COVERART', {})
-eq(#stub.deviceMessages, nd, 'unknown remote-screen command ignored')
+local npx = #stub.proxyMessages
+ReceivedFromProxy(5002, 'SOMETHING_NEW', {})
+eq(#stub.deviceMessages, nd, 'unknown remote-screen command is not relayed')
+eq(#stub.proxyMessages, npx, 'and sends nothing back')
 
------------------------------------------------------------------- After Launch: Switch to Remote
-Properties['After Launch'] = 'Switch to Remote'
-stub.roomDevice[12] = stub.proxyDeviceId   -- room is on the browse screen
-Bridge.itemsById = Bridge.itemsById or {}
-ReceivedFromProxy(5001, 'LaunchApp', { NAVID = 'navX', SEQ = '90', ROOMID = '12', ARGS = '<params><param name="id">com.netflix.ninja</param></params>' })
-local sw
-for i = #stub.deviceMessages, 1, -1 do if (stub.deviceMessages[i].command == 'SELECT_VIDEO_DEVICE') then sw = stub.deviceMessages[i] break end end
-check(sw and sw.device == 12 and sw.params.deviceid == 780, 'room switched to the remote screen after launch')
-eq(stub.proxyMessages[#stub.proxyMessages].params.DATA, '', 'no Now Playing jump when switching to the remote')
-drain()
--- already on the remote screen: no second select
-stub.roomDevice[12] = 780
-local nsel = 0
-for _, m in ipairs(stub.deviceMessages) do if (m.command == 'SELECT_VIDEO_DEVICE') then nsel = nsel + 1 end end
-ReceivedFromProxy(5001, 'LaunchApp', { NAVID = 'navX', SEQ = '91', ROOMID = '12', ARGS = '<params><param name="id">com.netflix.ninja</param></params>' })
-local nsel2 = 0
-for _, m in ipairs(stub.deviceMessages) do if (m.command == 'SELECT_VIDEO_DEVICE') then nsel2 = nsel2 + 1 end end
-eq(nsel2, nsel, 'no re-select when the room is already on the remote screen')
-drain()
--- launches from programming carry no navigator room: fall back to Now Playing
-eq(AfterLaunchScreen(nil), '<NextScreen>#nowplaying</NextScreen>', 'no room id: Now Playing instead of a switch')
+------------------------------------------------------------------ After Launch
+Properties['Select Room Source'] = 'From touch screens'
+for _, case in ipairs({
+	{ 'Go to Now Playing', '<NextScreen>#nowplaying</NextScreen>' },
+	{ 'Stay on list', '' },
+	{ 'Switch to Remote', '' },   -- value from versions before 0.8.2
+}) do
+	Properties['After Launch'] = case[1]
+	RoomSelects = {}
+	stub.roomDevice[12] = 555
+	local n = selectsSent()
+	ReceivedFromProxy(5001, 'LaunchApp', { NAVID = 'navX', SEQ = '90', ROOMID = '12', ARGS = '<params><param name="id">com.netflix.ninja</param></params>' })
+	eq(stub.proxyMessages[#stub.proxyMessages].params.DATA, case[2], 'After Launch = ' .. case[1] .. ': next screen')
+	eq(selectsSent() - n, 1, 'After Launch = ' .. case[1] .. ': the room select is the same single one')
+	drain()
+end
 Properties['After Launch'] = 'Go to Now Playing'
+Properties['Select Room Source'] = 'Never'
+RoomSelects = {}
 stub.roomDevice[12] = nil
 eq(ProxyIdFor(5001), 777, 'browse screen proxy id from its binding')
 eq(ProxyIdFor(5002), 780, 'remote screen proxy id from its binding')
@@ -808,6 +986,31 @@ ReceivedFromProxy(5001, 'GetContinue', { NAVID = 'navL', SEQ = '803', ROOMID = '
 respondTo('/api/nowplaying', 403, '{"ok":false,"error":"notification access not granted"}')
 respondTo('/api/continue', 200, sampleContinue)
 find(stub.proxyMessages[#stub.proxyMessages].params.DATA, '<id>101</id>', 'list loads when what-is-playing is unavailable')
+-- the Shield reports nothing, but a show was started from Control4: its poster leads the list
+Bridge.lastLaunched = { title = 'Severance', subtitle = 'Netflix \194\183 S2 E4', app = 'Netflix', art = 'http://192.168.1.50:8765/api/art/101',
+	id = 101, package = 'com.netflix.ninja', launchedAt = os.time() - 600 }
+for _, case in ipairs({ { 200, IDLE, 'nothing playing' }, { 403, '{"ok":false,"error":"notification access not granted"}', 'no notification access' } }) do
+	ReceivedFromProxy(5001, 'GetContinue', { NAVID = 'navL', SEQ = '804', ROOMID = '14' })
+	respondTo('/api/nowplaying', case[1], case[2])
+	respondTo('/api/continue', 200, sampleContinue)
+	lx = stub.proxyMessages[#stub.proxyMessages].params.DATA
+	find(lx, '<List><item><title>Last started</title><isHeader>true</isHeader></item><item><id>nowplaying</id><title>Severance</title>' ..
+		'<subtitle>Netflix \194\183 S2 E4</subtitle><image_list width="300" height="169">http://192.168.1.50:8765/api/art/101</image_list>',
+		case[3] .. ': the last show started leads the list, with its poster and no play state')
+	check(lx:find('Now playing', 1, true) == nil, case[3] .. ': it is not called Now playing')
+end
+-- just launched, while the previous app's session still lingers: no state or clock from that other app
+Bridge.lastLaunched.launchedAt = os.time()
+ReceivedFromProxy(5001, 'GetContinue', { NAVID = 'navL', SEQ = '805', ROOMID = '14' })
+respondTo('/api/nowplaying', 200, '{"ok":true,"active":true,"package":"com.google.android.youtube.tv","app":"YouTube","state":"playing",' ..
+	'"title":"Cat video","subtitle":"","artist":"","album":"","durationMs":600000,"positionMs":120000,"artKey":"y","art":""}')
+respondTo('/api/continue', 200, sampleContinue)
+lx = stub.proxyMessages[#stub.proxyMessages].params.DATA
+find(lx, '<title>Now playing</title><isHeader>true</isHeader></item><item><id>nowplaying</id><title>Severance</title><subtitle>Netflix \194\183 S2 E4</subtitle>',
+	'just launched: the launched show, without the other app\'s state or position')
+check(lx:find('2:00 / 10:00', 1, true) == nil and lx:find('YouTube', 1, true) == nil, 'nothing from the previous app under the launched poster')
+Bridge.lastLaunched = nil
+Bridge.nowPlaying = nil
 
 ------------------------------------------------------------------ the D-pad device gets the artwork too
 local function remoteNotes(from)
@@ -867,6 +1070,63 @@ ReceivedFromProxy(5001, 'BACK', {})
 check(#stub.deviceMessages == before + 2 and stub.deviceMessages[before + 1].command == 'BACK' and
 	stub.deviceMessages[before + 2].device == 4242, 'BACK is relayed like CANCEL')
 stub.urlRequests = {}
+
+------------------------------------------------------------------ driver.lua and driver.xml agree
+do
+	local fh = assert(io.open('control4/shield_bridge/driver.xml'))
+	local xml = fh:read('*a')
+	fh:close()
+	fh = assert(io.open('control4/shield_bridge/driver.lua'))
+	local lua = fh:read('*a')
+	fh:close()
+	local ui = xml:match('<UI .-</UI>')
+	check(ui ~= nil, 'driver.xml has the UI block')
+	local actions, screens = {}, {}
+	for body in ui:match('<Actions>(.-)</Actions>'):gmatch('<Action>(.-)</Action>') do
+		actions[body:match('<Id>(.-)</Id>')] = body:match('<Command>%s*<Name>(.-)</Name>')
+	end
+	for id in ui:gmatch('<Screen[^>]*>%s*<Id>(.-)</Id>') do screens[id] = true end
+	local named = 0
+	local function action(id, where)
+		named = named + 1
+		check(actions[id] ~= nil, where .. ' names action ' .. id .. ', which driver.xml defines')
+		if (actions[id]) then
+			check(type(RFP[actions[id]]) == 'function', 'action ' .. id .. ' sends ' .. actions[id] .. ', which the driver handles')
+		end
+	end
+	for id in lua:gmatch('<default_action>(%w+)</default_action>') do action(id, 'driver.lua default_action') end
+	for list in lua:gmatch('<actions_list>([%w ]+)</actions_list>') do
+		for id in list:gmatch('%w+') do action(id, 'driver.lua actions_list') end
+	end
+	for id in xml:gmatch('<DefaultAction>(%w+)</DefaultAction>') do action(id, 'driver.xml DefaultAction') end
+	check(named >= 12, 'the action check looked at the item actions (' .. named .. ')')
+	local nexts = 0
+	for id in lua:gmatch('<NextScreen>([%w#]+)</NextScreen>') do
+		nexts = nexts + 1
+		check(id == '#nowplaying' or screens[id], 'NextScreen ' .. id .. ' is a screen in driver.xml')
+	end
+	check(nexts >= 4, 'the screen check looked at the NextScreen replies (' .. nexts .. ')')
+	for _, cmd in ipairs({ 'GetEpisodes', 'GetWhereToWatch', 'GetContinue', 'GetApps', 'GetRemote' }) do
+		find(ui, '<Name>' .. cmd .. '</Name>', 'a screen asks for ' .. cmd)
+		check(type(RFP[cmd]) == 'function', 'and the driver answers ' .. cmd)
+	end
+	-- setting values the Lua compares against are the ones Composer offers
+	local function offered(property, value)
+		local block = xml:match('<name>' .. property:gsub('%p', '%%%0') .. '</name>(.-)</property>') or ''
+		find(block, '<item>' .. value .. '</item>', property .. ' offers "' .. value .. '"')
+	end
+	offered('Select Room Source', ROOM_SELECT_NAV)
+	offered('Select Room Source', ROOM_SELECT_ALL)
+	offered('Select Room Source', 'Never')
+	offered('After Launch', 'Go to Now Playing')
+	offered('After Launch', 'Stay on list')
+	offered('Series In Search', 'Show episodes')
+	offered('Series In Search', 'Open the show')
+	find(xml:match('<name>Select Room Source</name>(.-)</property>') or '', '<default>' .. ROOM_SELECT_NAV .. '</default>', 'a new install starts on From touch screens')
+	-- the episode list can be favorited: FavoriteToRoom is told which screen it came from
+	local favAction = ui:match('<Id>FavoriteToRoom</Id>(.-)</Action>') or ''
+	find(favAction, '<Value>screenId</Value>', 'FavoriteToRoom carries the screen id')
+end
 
 print(string.format('%d passed, %d failed', passed, failed))
 if (failed > 0) then os.exit(1) end

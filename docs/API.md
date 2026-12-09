@@ -142,7 +142,12 @@ JPEG (at most 720 px) of the current session's artwork, or the image the app
 linked to. `404` when there is none. The `v` query parameter is only for
 cache busting.
 
-## POST /api/wake
+## GET or POST /api/wake
+
+Clients should use GET, or a POST with no body: app versions up to 0.2.0 did
+not read a body sent here, and the unread bytes broke the next request on the
+same connection (`HTTP verb {}POST unhandled`). 0.2.1 reads the body of every
+request.
 
 Best-effort display wake: acquires a short wake lock and shows a transparent
 activity that asks for the screen to turn on. Pair it with Wake-on-LAN from the

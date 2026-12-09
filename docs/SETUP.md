@@ -124,30 +124,35 @@ Behaviour worth knowing:
   Device.
 - **Watch > Shield Bridge** opens the lists. Opening them never changes the
   room's source, so you can browse while something plays. Tap a show under
-  **Continue Watching** and it resumes where it stopped. With *Select Room
-  Source* = Select Shield Bridge the room is put on Shield Bridge Remote if it
-  is not already there; with Never, choose Shield Bridge Remote yourself.
+  **Continue Watching** and it resumes where it stopped. Starting a show, an
+  app or a room favorite from a touch screen also puts that room on Shield
+  Bridge Remote if it is not already there (*Select Room Source* = From touch
+  screens, the default). A room already on Shield Bridge Remote is never
+  selected again, and a room gets at most one select every ten seconds.
+  *Select Room Source* = Never sends no room command at all: choose Shield
+  Bridge Remote under Watch yourself.
 - While something is playing or paused, the Continue Watching list starts with
-  a **Now playing** row: the live thumbnail, title, app and position. This is
-  where the thumbnail lives; Control4's remote screen draws no artwork (the
-  driver sends it there anyway, in case a screen shows it).
+  a **Now playing** row: the live thumbnail, title, app and position. When the
+  Shield reports nothing (no Notification access, or an app that publishes
+  nothing), the row is **Last started**: the last show started from Control4
+  with its poster. This row is where the thumbnail lives; Control4's remote
+  screen draws no artwork (the driver sends it there anyway, in case a screen
+  shows it).
 - Long-press (or use the item's action menu) > **Add to Room Favorites** to
   pin a show to the room's home screen for one-tap resume.
 - **Apps** tab opens any installed TV app.
 - The physical remote's arrows, OK, back and transport buttons work as usual:
   Shield Bridge relays them to the Shield Control Device.
 - What is playing is read from the Shield itself, however the show was
-  started. An app that reports nothing (or a Shield without Notification
-  access) shows the last show launched from Control4. *Now Playing Refresh
-  (s)* sets how often it checks while the source is selected (default 5).
+  started. *Now Playing Refresh (s)* sets how often it checks while the source
+  is selected (default 5).
 - The **Remote** tab in the lists is an on-screen key list, for a quick press
   without leaving the lists.
-- *After Launch* sets what the touch screen does after you start a show from
-  the lists: **Go to Now Playing** asks Control4 for the poster page (it has
-  the transport bar with the D-pad button; Control4 may only offer it while
-  Shield Bridge itself is the room's source), **Switch to Remote** puts the
-  room on Shield Bridge Remote and stays on the list, **Stay on list** does
-  nothing. The room's active-source button opens the D-pad screen at any time.
+- *After Launch* sets what the touch screen shows after you start something
+  from the lists: **Go to Now Playing** asks Control4 for the Now Playing page
+  (Control4 may only offer it while Shield Bridge itself is the room's
+  source), **Stay on list** stays put. It sends no room command. The room's
+  active-source button opens the D-pad screen at any time.
 
 ### One physical button
 
@@ -155,8 +160,11 @@ Program a keypad button or SR-260 custom button:
 
 1. *Shield Bridge > Resume Latest* with *Room* set to the room.
 
-That is enough: the command selects the source in the room, wakes the Shield,
-and resumes the most recently watched item.
+The command resumes the most recently watched item on the Shield. For the
+button to also turn the room on, set *Select Room Source* to **From touch
+screens and programming** (the room is then put on Shield Bridge Remote unless
+it is already there); otherwise add your own room command before it. It wakes
+the Shield only with *Wake on Select* = On.
 
 ## 5. Troubleshooting
 

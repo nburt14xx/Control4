@@ -7,7 +7,7 @@
   <model>Shield TV - Continue Watching</model>
   <created>11/18/2025 12:00 AM</created>
   <modified>12/09/2026 12:00 AM</modified>
-  <version>17</version>
+  <version>18</version>
   <control>lua_gen</control>
   <controlmethod>ip</controlmethod>
   <driver>DriverWorks</driver>
@@ -72,12 +72,13 @@
         <name>Select Room Source</name>
         <type>LIST</type>
         <items>
+          <item>From touch screens</item>
+          <item>From touch screens and programming</item>
           <item>Never</item>
-          <item>Select Shield Bridge</item>
         </items>
-        <default>Never</default>
+        <default>From touch screens</default>
         <readonly>false</readonly>
-        <tooltip>Whether starting a show also puts the room on Shield Bridge Remote, the room's Shield source with the D-pad. Never sends no room command: choose Shield Bridge Remote under Watch yourself. Select Shield Bridge switches the room when a show is started from the lists, a keypad or a scene; it is skipped when the room is already there.</tooltip>
+        <tooltip>When the driver puts a room on Shield Bridge Remote, the room's Shield source with the D-pad. From touch screens: when a show, app or favorite is started from a touch screen or the app in that room. And programming: also for Resume Latest and the Launch commands with a Room. Never: no room command at all; choose Shield Bridge Remote under Watch yourself. A room that is already on Shield Bridge Remote is never selected again.</tooltip>
       </property>
       <property>
         <name>Launch Delay (ms)</name>
@@ -93,12 +94,11 @@
         <type>LIST</type>
         <items>
           <item>Go to Now Playing</item>
-          <item>Switch to Remote</item>
           <item>Stay on list</item>
         </items>
         <default>Go to Now Playing</default>
         <readonly>false</readonly>
-        <tooltip>What the touch screen does after starting a show from the lists. Go to Now Playing asks for the poster page. Switch to Remote puts the room on Shield Bridge Remote and stays on the list. Stay on list does nothing. The D-pad is on Shield Bridge Remote in every case.</tooltip>
+        <tooltip>What the touch screen shows after starting something from the lists: ask Control4 for the Now Playing page, or stay on the list. It sends no room command; Select Room Source decides that. The D-pad is on Shield Bridge Remote in both cases.</tooltip>
       </property>
       <property>
         <name>Shield Control Device ID</name>

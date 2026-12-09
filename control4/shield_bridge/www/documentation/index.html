@@ -45,13 +45,13 @@ adb shell appops set dev.shieldbridge SYSTEM_ALERT_WINDOW allow</pre></li>
 <h2>3. Using it</h2>
 <ul>
   <li><strong>Watch &gt; Shield Bridge Remote</strong> is the room's Shield source: Control4's standard remote screen with the D-pad, transport, menu and number keys. Its keys are relayed to the Shield Control Device.</li>
-  <li><strong>Watch &gt; Shield Bridge</strong> opens the lists. Opening them never changes the room's source. Tap a show under <em>Continue Watching</em> and it resumes where it left off. With <em>Select Room Source</em> = Select Shield Bridge the room is put on Shield Bridge Remote if it is not already there; with Never, choose Shield Bridge Remote yourself.</li>
-  <li>While something is playing or paused, Continue Watching starts with a <strong>Now playing</strong> row: live thumbnail, title, app and position. Control4's remote screen draws no artwork (the driver sends it there anyway, in case a screen shows it), so this row is where the thumbnail lives.</li>
+  <li><strong>Watch &gt; Shield Bridge</strong> opens the lists. Opening them never changes the room's source. Tap a show under <em>Continue Watching</em> and it resumes where it left off. Starting a show, an app or a room favorite from a touch screen also puts that room on Shield Bridge Remote if it is not already there (<em>Select Room Source</em> = From touch screens, the default). A room already on Shield Bridge Remote is never selected again. With Never the driver sends no room command: choose Shield Bridge Remote yourself.</li>
+  <li>While something is playing or paused, Continue Watching starts with a <strong>Now playing</strong> row: live thumbnail, title, app and position. When the Shield reports nothing (no Notification access, or an app that publishes nothing) the row is <strong>Last started</strong>: the last show started from Control4, with its poster. Control4's remote screen draws no artwork (the driver sends it there anyway, in case a screen shows it), so this row is where the thumbnail lives.</li>
   <li>Press and hold (or use the item menu) &gt; <em>Add to Room Favorites</em> to put a show on the room's home screen.</li>
   <li><em>Apps</em> tab opens any installed TV app.</li>
   <li>Remote and transport buttons, from the physical remote, the <em>Remote</em> tab or the Now Playing bar, are relayed to the Shield Control Device. <em>Home</em> works through the Shield Bridge app itself.</li>
-  <li>What is playing is read from the Shield itself, however it was started. Without Notification access, or for an app that reports nothing, the last show launched from Control4 is shown. <em>Now Playing Refresh (s)</em> sets how often it checks while the source is selected.</li>
-  <li><em>After Launch</em> sets what the touch screen does after you start a show from the lists: <em>Go to Now Playing</em> asks Control4 for the poster page with the transport bar (Control4 may only offer it while Shield Bridge itself is the room's source), <em>Switch to Remote</em> puts the room on Shield Bridge Remote and stays on the list, <em>Stay on list</em> does nothing.</li>
+  <li>What is playing is read from the Shield itself, however it was started. <em>Now Playing Refresh (s)</em> sets how often it checks while the source is selected.</li>
+  <li><em>After Launch</em> sets what the touch screen does after you start a show from the lists: <em>Go to Now Playing</em> asks Control4 for the Now Playing page (Control4 may only offer it while Shield Bridge itself is the room's source), <em>Stay on list</em> stays put. It sends no room command.</li>
 </ul>
 
 <h2>Search</h2>
@@ -62,7 +62,7 @@ adb shell appops set dev.shieldbridge SYSTEM_ALERT_WINDOW allow</pre></li>
 <h2>4. Programming</h2>
 <table>
   <tr><th>Command</th><th>What it does</th></tr>
-  <tr><td>Resume Latest</td><td>Refreshes the list and resumes the most recently watched item. Optional Room parameter selects the source in that room first. Ideal for a keypad button.</td></tr>
+  <tr><td>Resume Latest</td><td>Refreshes the list and resumes the most recently watched item. With <em>Select Room Source</em> = From touch screens and programming, the optional Room is put on Shield Bridge Remote first. Ideal for a keypad button.</td></tr>
   <tr><td>Launch Item</td><td>Launches a specific Continue Watching row (list filled from the cached list).</td></tr>
   <tr><td>Launch App</td><td>Opens an installed TV app.</td></tr>
   <tr><td>Launch URL</td><td>Opens a deep link, e.g. <code>https://www.netflix.com/title/80057281?source=30</code>.</td></tr>
@@ -73,10 +73,10 @@ adb shell appops set dev.shieldbridge SYSTEM_ALERT_WINDOW allow</pre></li>
 <h2>5. Properties</h2>
 <table>
   <tr><th>Property</th><th>Meaning</th></tr>
-  <tr><td>Wake on Select</td><td>Send Wake-on-LAN and a wake request when the source is selected or an item launched.</td></tr>
-  <tr><td>Select Room Source</td><td>Never (default) sends no room command on launch: choose Shield Bridge Remote under Watch yourself. <em>Select Shield Bridge</em> puts the room on Shield Bridge Remote when a show is started from the lists, a keypad or a scene, unless it is already there.</td></tr>
+  <tr><td>Wake on Select</td><td>Send Wake-on-LAN and a wake request when Shield Bridge Remote is selected or something is launched.</td></tr>
+  <tr><td>Select Room Source</td><td>When the driver puts a room on Shield Bridge Remote. <em>From touch screens</em> (default): when a show, app or favorite is started from a touch screen or the app in that room. <em>From touch screens and programming</em>: also for Resume Latest and the Launch commands with a Room. <em>Never</em>: no room command at all. A room already on Shield Bridge Remote is never selected again.</td></tr>
   <tr><td>Launch Delay (ms)</td><td>Wait after selecting the room source before launching, for slow TVs.</td></tr>
-  <tr><td>After Launch</td><td>What the touch screen does after a launch from the lists: ask for Now Playing, put the room on Shield Bridge Remote, or stay on the list.</td></tr>
+  <tr><td>After Launch</td><td>What the touch screen shows after a launch from the lists: ask for Now Playing, or stay on the list. It sends no room command.</td></tr>
   <tr><td>Series In Search</td><td>Show episodes (default): tapping a series lists its seasons and episodes, each playable. Open the show: tapping a series opens its page in the app.</td></tr>
   <tr><td>Forward Remote Commands</td><td>Relay remote buttons to the Shield Control Device, or not.</td></tr>
   <tr><td>Rows</td><td>Which Watch Next row types to show.</td></tr>
