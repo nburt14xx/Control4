@@ -809,7 +809,7 @@ respondTo('/api/nowplaying', 403, '{"ok":false,"error":"notification access not 
 respondTo('/api/continue', 200, sampleContinue)
 find(stub.proxyMessages[#stub.proxyMessages].params.DATA, '<id>101</id>', 'list loads when what-is-playing is unavailable')
 
------------------------------------------------------------------- the D-pad device gets the art and titles too
+------------------------------------------------------------------ the D-pad device gets the artwork too
 local function remoteNotes(from)
 	local out = {}
 	for i = (from or 1), #stub.proxyMessages do
@@ -818,30 +818,47 @@ local function remoteNotes(from)
 	end
 	return out
 end
-Bridge.remoteInfoKey = nil
+local LIVE_ART = 'http://192.168.1.50:8765/api/nowplaying/art?v=ab12'
+Bridge.remoteArt = nil
 Bridge.nowPlaying = nil
 local mark = #stub.proxyMessages + 1
 FetchNowPlaying()
 respondTo('/api/nowplaying', 200, NP_PLAYING)
 local notes = remoteNotes(mark)
-eq(#notes, 2, 'two notifications to the D-pad device')
+eq(#notes, 1, 'one notification to the D-pad device')
 check(notes[1].command == 'COVERART_PATH_CHANGED' and notes[1].message == 'NOTIFY' and
-	notes[1].params.image_path == 'http://192.168.1.50:8765/api/nowplaying/art?v=ab12', 'cover art path sent as a notification')
-check(notes[2].command == 'MEDIA_INFO_CHANGED' and notes[2].params.MEDIA_INFO_1 == 'Hide and Seek' and
-	notes[2].params.MEDIA_INFO_2 == 'Severance' and notes[2].params.MEDIA_INFO_3 == 'Netflix', 'title, show and app sent')
+	notes[1].params.image_path == LIVE_ART, 'cover art path sent as a notification')
 mark = #stub.proxyMessages + 1
 FetchNowPlaying()
 respondTo('/api/nowplaying', 200, NP_PLAYING)
 UpdateMediaInfo()
-eq(#remoteNotes(mark), 0, 'nothing re-sent while it is unchanged')
+eq(#remoteNotes(mark), 0, 'nothing re-sent while the picture is unchanged')
 mark = #stub.proxyMessages + 1
 ReceivedFromProxy(5002, 'GET_COVERART', {})
-eq(#remoteNotes(mark), 2, 'the art is sent again when the D-pad device asks for it')
+notes = remoteNotes(mark)
+check(#notes == 1 and notes[1].params.image_path == LIVE_ART, 'the art is sent again when the D-pad device asks for it')
+-- selecting the D-pad device shows the current picture straight away
+KillTimer('np')
+Bridge.selected = {}
+stub.urlRequests = {}
+mark = #stub.proxyMessages + 1
+ReceivedFromProxy(5002, 'ON', {})
+notes = remoteNotes(mark)
+check(#notes == 1 and notes[1].command == 'COVERART_PATH_CHANGED' and notes[1].params.image_path == LIVE_ART,
+	'selecting the D-pad device sends the current picture')
+check(Timer.np ~= nil, 'and starts the Now Playing check')
+ReceivedFromProxy(5002, 'OFF', {})
+check(Timer.np == nil, 'which stops when it is deselected')
+stub.urlRequests = {}
+-- nothing playing and nothing launched: nothing to send
+Bridge.lastLaunched = nil
 mark = #stub.proxyMessages + 1
 FetchNowPlaying()
 respondTo('/api/nowplaying', 200, IDLE)
-notes = remoteNotes(mark)
-check(#notes == 1 and notes[1].command == 'MEDIA_INFO_CHANGED' and notes[1].params.MEDIA_INFO_1 == '', 'titles cleared when playback ends')
+eq(#remoteNotes(mark), 0, 'no picture to send when nothing is playing')
+for _, m in ipairs(stub.proxyMessages) do
+	if (m.binding == 5002) then check(m.command == 'COVERART_PATH_CHANGED', 'only documented notifications go to the D-pad device (' .. tostring(m.command) .. ')') end
+end
 
 ------------------------------------------------------------------ Back from either screen
 before = #stub.deviceMessages

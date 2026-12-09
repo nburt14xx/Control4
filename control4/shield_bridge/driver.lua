@@ -12,7 +12,7 @@ control driver (Shield Control Device ID), which can live in any room.
 Lua 5.1 (Control4 DriverWorks).
 --]]
 
-DRIVER_VERSION = "0.8.0"
+DRIVER_VERSION = "0.8.1"
 
 MSP_PROXY = 5001          -- media_service proxy binding: browse, search, poster Now Playing
 REMOTE_PROXY = 5002       -- media_player proxy binding: Control4's native D-pad screen, the room's main source
@@ -870,23 +870,21 @@ function UpdateMediaInfo()
 	SendRemoteNowPlaying(d)
 end
 
--- The D-pad device gets the same details through the media player proxy's own
--- cover-art and media-info notifications. Control4's screens may not draw them
--- on the remote screen (Kaleidescape documents "No cover art is provided to
--- touch screens"); sending them costs nothing and shows them wherever the UI
--- does use them. Only changes are sent.
-function SendRemoteNowPlaying(d)
-	local title = (d and d.title) or ''
-	local subtitle = (d and d.subtitle) or ''
-	local app = (d and d.app) or ''
+-- The D-pad device gets the artwork too, through the media player proxy's
+-- documented COVERART_PATH_CHANGED notification. Control4's screens may not
+-- draw it on the remote screen (Kaleidescape documents "No cover art is
+-- provided to touch screens"); sending it costs nothing and shows it wherever
+-- the UI does use it. Sent when the picture changes, when the D-pad device is
+-- selected, and when the proxy asks (GET_COVERART). The proxy's text
+-- notification (MEDIA_INFO_CHANGED) is left out: its field names are not
+-- documented.
+function SendRemoteNowPlaying(d, force)
 	local art = (d and d.art) or ''
-	local key = table.concat({ title, subtitle, app, art }, '|')
-	if (key == Bridge.remoteInfoKey) then return end
-	Bridge.remoteInfoKey = key
+	if (art == Bridge.remoteArt and not force) then return end
+	Bridge.remoteArt = art
 	if (art ~= '') then
 		C4:SendToProxy(REMOTE_PROXY, 'COVERART_PATH_CHANGED', { image_path = art, width = 512, height = 512 }, 'NOTIFY')
 	end
-	C4:SendToProxy(REMOTE_PROXY, 'MEDIA_INFO_CHANGED', { MEDIA_INFO_1 = title, MEDIA_INFO_2 = subtitle, MEDIA_INFO_3 = app }, 'NOTIFY')
 end
 
 -- Now Playing transport bar. Two sets share it: playback, and a D-pad set for
@@ -1464,6 +1462,8 @@ function HandleRemoteProxy(strCommand, tParams)
 	if (strCommand == 'ON' or strCommand == 'DEVICE_SELECTED') then
 		if ((Properties['Wake on Select'] or 'Off') == 'On') then WakeShield() end
 		SetSelected(REMOTE_PROXY, tParams, true)
+		-- a screen that has just opened has not seen the current picture
+		SendRemoteNowPlaying(CurrentDisplay(), true)
 		return
 	end
 	if (strCommand == 'OFF' or strCommand == 'DEVICE_DESELECTED') then
@@ -1475,8 +1475,7 @@ function HandleRemoteProxy(strCommand, tParams)
 		return
 	end
 	if (strCommand == 'GET_COVERART') then
-		Bridge.remoteInfoKey = nil
-		SendRemoteNowPlaying(CurrentDisplay())
+		SendRemoteNowPlaying(CurrentDisplay(), true)
 		return
 	end
 	if (FORWARDED_COMMANDS[strCommand]) then
