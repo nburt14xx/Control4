@@ -6,8 +6,8 @@
   <name>Shield Bridge</name>
   <model>Shield TV - Continue Watching</model>
   <created>11/18/2025 12:00 AM</created>
-  <modified>11/20/2026 12:00 AM</modified>
-  <version>15</version>
+  <modified>12/09/2026 12:00 AM</modified>
+  <version>16</version>
   <control>lua_gen</control>
   <controlmethod>ip</controlmethod>
   <driver>DriverWorks</driver>
@@ -77,7 +77,7 @@
         </items>
         <default>Never</default>
         <readonly>false</readonly>
-        <tooltip>Whether a launch also selects Shield Bridge in the room. Leave on Never when launching from Navigator. Use Select Shield Bridge if a keypad or scene should turn the room on and start a show; it is skipped when the room is already on Shield Bridge.</tooltip>
+        <tooltip>Whether starting a show also puts the room on Shield Bridge Remote, the room's Shield source with the D-pad. Never sends no room command: choose Shield Bridge Remote under Watch yourself. Select Shield Bridge switches the room when a show is started from the lists, a keypad or a scene; it is skipped when the room is already there.</tooltip>
       </property>
       <property>
         <name>Launch Delay (ms)</name>
@@ -98,7 +98,7 @@
         </items>
         <default>Go to Now Playing</default>
         <readonly>false</readonly>
-        <tooltip>What happens after starting a show. Switch to Remote moves the room to Shield Bridge Remote, the standard Control4 remote screen; the poster stays on Shield Bridge's own Now Playing.</tooltip>
+        <tooltip>What the touch screen does after starting a show from the lists. Go to Now Playing asks for the poster page. Switch to Remote puts the room on Shield Bridge Remote and stays on the list. Stay on list does nothing. The D-pad is on Shield Bridge Remote in every case.</tooltip>
       </property>
       <property>
         <name>Shield Control Device ID</name>
@@ -212,6 +212,17 @@
         <default>Yes</default>
         <readonly>false</readonly>
         <tooltip>Also list matches that only stream on services whose app is not installed on the Shield, under their own heading.</tooltip>
+      </property>
+      <property>
+        <name>Series In Search</name>
+        <type>LIST</type>
+        <items>
+          <item>Show episodes</item>
+          <item>Open the show</item>
+        </items>
+        <default>Show episodes</default>
+        <readonly>false</readonly>
+        <tooltip>Show episodes: tapping a series in the search results lists its seasons and episodes, each playable (one extra search-service request per show, cached). Open the show: tapping a series opens its page in the app.</tooltip>
       </property>
       <property>
         <name>Search Status</name>
@@ -356,7 +367,7 @@
     <hide_in_media>True</hide_in_media>
     <video_provider_count>1</video_provider_count>
     <digital_audio_support>False</digital_audio_support>
-    <ui_selects_device>True</ui_selects_device>
+    <ui_selects_device>False</ui_selects_device>
     <list_nowplaying_non_c4>True</list_nowplaying_non_c4>
     <has_menu>True</has_menu>
     <has_play>True</has_play>
@@ -1003,6 +1014,47 @@
           </List>
         </Screen>
         <Screen xsi:type="ListScreenType">
+          <Id>EpisodesScreen</Id>
+          <DataCommand>
+            <Name>GetEpisodes</Name>
+            <Type>PROTOCOL</Type>
+            <Params>
+              <Param>
+                <Name>screenId</Name>
+                <Type>SYSTEM</Type>
+                <Value>screenId</Value>
+              </Param>
+              <Param>
+                <Name>id</Name>
+                <Type>FIRST_SELECTED</Type>
+                <Value>id</Value>
+              </Param>
+            </Params>
+          </DataCommand>
+          <RequiresRefresh>true</RequiresRefresh>
+          <PaginationStyle>NONE</PaginationStyle>
+          <List>
+            <ItemDefaultActionProperty>default_action</ItemDefaultActionProperty>
+            <ItemActionIdsProperty>actions_list</ItemActionIdsProperty>
+            <TitleProperty>title</TitleProperty>
+            <SubTitleProperty>subtitle</SubTitleProperty>
+            <ImageProperty>image_list</ImageProperty>
+            <LengthProperty>duration</LengthProperty>
+            <IsLink>
+              <Property>isLink</Property>
+              <ValidValues>
+                <Value>true</Value>
+              </ValidValues>
+            </IsLink>
+            <IsHeader>
+              <Property>isHeader</Property>
+              <ValidValues>
+                <Value>true</Value>
+              </ValidValues>
+            </IsHeader>
+          </List>
+        </Screen>
+        <Screen xsi:type="ListScreenType">
           <Id>RemoteScreen</Id>
           <DataCommand>
             <Name>GetRemote</Name>
@@ -1258,6 +1310,46 @@
           <Name>Play</Name>
           <Command>
             <Name>SearchPlay</Name>
+            <Type>PROTOCOL</Type>
+            <Params>
+              <Param>
+                <Name>screenId</Name>
+                <Type>SYSTEM</Type>
+                <Value>screenId</Value>
+              </Param>
+              <Param>
+                <Name>id</Name>
+                <Type>FIRST_SELECTED</Type>
+                <Value>id</Value>
+              </Param>
+            </Params>
+          </Command>
+        </Action>
+        <Action>
+          <Id>PlayEpisode</Id>
+          <Name>Play</Name>
+          <Command>
+            <Name>PlayEpisode</Name>
+            <Type>PROTOCOL</Type>
+            <Params>
+              <Param>
+                <Name>screenId</Name>
+                <Type>SYSTEM</Type>
+                <Value>screenId</Value>
+              </Param>
+              <Param>
+                <Name>id</Name>
+                <Type>FIRST_SELECTED</Type>
+                <Value>id</Value>
+              </Param>
+            </Params>
+          </Command>
+        </Action>
+        <Action>
+          <Id>ShowNowPlaying</Id>
+          <Name>Now Playing</Name>
+          <Command>
+            <Name>ShowNowPlaying</Name>
             <Type>PROTOCOL</Type>
             <Params>
               <Param>

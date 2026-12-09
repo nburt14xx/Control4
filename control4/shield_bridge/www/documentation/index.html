@@ -31,12 +31,12 @@ adb shell appops set dev.shieldbridge SYSTEM_ALERT_WINDOW allow</pre></li>
 <ol>
   <li>Install the driver file named exactly <code>shield_bridge.c4z</code> (Driver &gt; Add or Update Driver). Control4 finds the driver's icons by that file name: a copy saved as <code>shield_bridge (1).c4z</code> or with a version in its name shows "?" on the Now Playing buttons and a generic device icon. The read-only <em>Driver File</em> property shows the installed name.</li>
   <li>Add the <em>Shield Bridge</em> driver to the room that has the Shield.</li>
-  <li><strong>Connections</strong>: Shield Bridge is the room's Shield source.
+  <li><strong>Connections</strong>: the driver adds two devices. <em>Shield Bridge Remote</em> is the room's Shield source, with Control4's standard D-pad remote screen. <em>Shield Bridge</em> holds the lists (Continue Watching, Apps, Search).
     <ul>
       <li>Move the Shield's own driver to an unused room and disconnect its HDMI and audio outputs from the TV/AVR.</li>
-      <li>Bind Shield Bridge <em>Video Out</em> and <em>Audio Out</em> to the TV/AVR input the Shield is plugged into.</li>
+      <li>Bind Shield Bridge <em>Video Out</em> and <em>Audio Out</em> to the TV/AVR input the Shield is plugged into. Shield Bridge Remote needs no connections; it feeds Shield Bridge internally.</li>
     </ul>
-    Only Shield Bridge then appears under Watch in the room.</li>
+    Both then appear under Watch in the room. Rename them in Composer if you like.</li>
   <li><strong>Properties</strong>: set <em>Bridge Address</em>. Set <em>Shield Control Device ID</em> to the device ID of the Shield's own driver (hover over it in the project tree): remote and transport buttons are relayed to it. Set <em>API Key</em> only if you turned that on in the app.</li>
   <li><strong>Actions &gt; Test Connection</strong> and read the Lua output: it reports the app version and whether both permissions are granted.</li>
   <li>Refresh Navigators.</li>
@@ -44,17 +44,18 @@ adb shell appops set dev.shieldbridge SYSTEM_ALERT_WINDOW allow</pre></li>
 
 <h2>3. Using it</h2>
 <ul>
-  <li>Watch &gt; Shield Bridge &gt; <em>Continue Watching</em>. Tap a show: the room switches to the Shield and the show resumes where it left off.</li>
+  <li><strong>Watch &gt; Shield Bridge Remote</strong> is the room's Shield source: Control4's standard remote screen with the D-pad, transport, menu and number keys. Its keys are relayed to the Shield Control Device.</li>
+  <li><strong>Watch &gt; Shield Bridge</strong> opens the lists. Opening them never changes the room's source. Tap a show under <em>Continue Watching</em> and it resumes where it left off. With <em>Select Room Source</em> = Select Shield Bridge the room is put on Shield Bridge Remote if it is not already there; with Never, choose Shield Bridge Remote yourself.</li>
+  <li>While something is playing or paused, Continue Watching starts with a <strong>Now playing</strong> row: live thumbnail, title, app and position. Control4's remote screen draws no artwork (the driver sends it there anyway, in case a screen shows it), so this row is where the thumbnail lives.</li>
   <li>Press and hold (or use the item menu) &gt; <em>Add to Room Favorites</em> to put a show on the room's home screen.</li>
   <li><em>Apps</em> tab opens any installed TV app.</li>
-  <li><strong>Shield Bridge Remote</strong> appears as a second Watch device: the standard Control4 remote screen (D-pad, transport, menu, numbers). It feeds Shield Bridge internally, so it needs no connections. Set <em>After Launch</em> to <em>Switch to Remote</em> to land on it after starting a show. Control4 shows no artwork on this screen type; the poster stays on Shield Bridge's Now Playing.</li>
   <li>Remote and transport buttons, from the physical remote, the <em>Remote</em> tab or the Now Playing bar, are relayed to the Shield Control Device. <em>Home</em> works through the Shield Bridge app itself.</li>
-  <li><strong>Now Playing</strong> shows what is actually playing on the Shield (title, artwork, progress), however it was started. Without Notification access, or for an app that reports nothing, it shows the last show launched from Control4. <em>Now Playing Refresh (s)</em> sets how often it checks while selected.</li>
-  <li><strong>Now Playing bar</strong>: OK, Play or Pause (whichever applies), Next, Menu and a <em>D-pad</em> button. D-pad swaps the bar to Back, Left, Up, OK, Down, Right, so you can move around the Shield's menus with the poster still on screen; the last button swaps back to playback. Each touch screen or phone keeps its own mode, and selecting the source or launching a show puts the bar back on playback.</li>
+  <li>What is playing is read from the Shield itself, however it was started. Without Notification access, or for an app that reports nothing, the last show launched from Control4 is shown. <em>Now Playing Refresh (s)</em> sets how often it checks while the source is selected.</li>
+  <li><em>After Launch</em> sets what the touch screen does after you start a show from the lists: <em>Go to Now Playing</em> asks Control4 for the poster page with the transport bar (Control4 may only offer it while Shield Bridge itself is the room's source), <em>Switch to Remote</em> puts the room on Shield Bridge Remote and stays on the list, <em>Stay on list</em> does nothing.</li>
 </ul>
 
 <h2>Search</h2>
-<p><strong>Results inside Control4.</strong> Tap the magnifier in Shield Bridge and type a show or movie. Results come with posters, filtered to what streams in your <em>Search Country</em>, and each one names which of the Shield's installed apps carries it. Tap a result to play it: if one installed app has it, it opens there straight away; if several do, a <em>Where to watch</em> list lets you choose. If the title is already in Continue Watching, it <strong>resumes</strong> from that row instead of opening the title page. Titles that only stream on services whose app is not installed are listed under their own heading. The last item of every result list runs the same search on the TV instead.</p>
+<p><strong>Results inside Control4.</strong> Tap the magnifier in Shield Bridge and type a show or movie. Results come with posters, filtered to what streams in your <em>Search Country</em>, and each one names which of the Shield's installed apps carries it. Tap a movie to play it: if one installed app has it, it opens there straight away; if several do, a <em>Where to watch</em> list lets you choose. Tap a series and its seasons and episodes are listed (<em>Series In Search</em> = Show episodes): <strong>Resume</strong> first when the show is in Continue Watching, then <em>Open the show</em>, then every episode that app carries, each of which opens directly. Each episode list is one more search-service request, cached for 30 minutes. Titles that only stream on services whose app is not installed are listed under their own heading. The last item of every result list runs the same search on the TV instead.</p>
 <p>This needs a free key from the Streaming Availability API (Movie of the Night): sign up via the Authentication guide at docs.movieofthenight.com, paste the key into <em>Search API Key</em>, set <em>Search Country</em> (two letters, e.g. us), then run <em>Actions &gt; Test Search</em> and read the Lua output. Results are cached for ten minutes to save the free quota. Rentals and purchases are hidden unless <em>Search Includes</em> says otherwise.</p>
 <p><strong>The Search tab</strong> holds a text box: <em>Show results here</em> opens the same poster results (use it if your touch screens do not show the magnifier), and <em>Search on TV</em> runs the Shield's own cross-app search with results on the TV. A <em>Search</em> programming command runs a fixed TV search from a keypad, scene or voice command. None of this changes the room source or power.</p>
 
@@ -73,9 +74,10 @@ adb shell appops set dev.shieldbridge SYSTEM_ALERT_WINDOW allow</pre></li>
 <table>
   <tr><th>Property</th><th>Meaning</th></tr>
   <tr><td>Wake on Select</td><td>Send Wake-on-LAN and a wake request when the source is selected or an item launched.</td></tr>
-  <tr><td>Select Room Source</td><td>Never (default) sends no room command on launch. <em>Select Shield Bridge</em> also selects this source, for keypad or scene launches that should turn the room on.</td></tr>
+  <tr><td>Select Room Source</td><td>Never (default) sends no room command on launch: choose Shield Bridge Remote under Watch yourself. <em>Select Shield Bridge</em> puts the room on Shield Bridge Remote when a show is started from the lists, a keypad or a scene, unless it is already there.</td></tr>
   <tr><td>Launch Delay (ms)</td><td>Wait after selecting the room source before launching, for slow TVs.</td></tr>
-  <tr><td>After Launch</td><td>Jump to Now Playing or stay on the list after a launch.</td></tr>
+  <tr><td>After Launch</td><td>What the touch screen does after a launch from the lists: ask for Now Playing, put the room on Shield Bridge Remote, or stay on the list.</td></tr>
+  <tr><td>Series In Search</td><td>Show episodes (default): tapping a series lists its seasons and episodes, each playable. Open the show: tapping a series opens its page in the app.</td></tr>
   <tr><td>Forward Remote Commands</td><td>Relay remote buttons to the Shield Control Device, or not.</td></tr>
   <tr><td>Rows</td><td>Which Watch Next row types to show.</td></tr>
   <tr><td>Refresh Interval (s)</td><td>Background refresh of the cached list used by programming.</td></tr>

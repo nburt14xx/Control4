@@ -62,13 +62,18 @@ show both permissions `true`.
    generic device icon. The read-only *Driver File* property shows the
    installed name.
 2. Add *Shield Bridge* (under NVIDIA) to the room that has the Shield.
-3. **Connections**. Shield Bridge is the Shield source for the room. The real
+3. **Connections**. The driver adds two devices: **Shield Bridge Remote**, the
+   room's Shield source with Control4's standard D-pad remote screen, and
+   **Shield Bridge**, the lists (Continue Watching, Apps, Search). The real
    Shield driver is only used behind the scenes for remote keys:
    - Move the Shield's own driver to a room nobody uses (a "Equipment" room),
      and disconnect its HDMI and audio outputs from the TV or AVR.
    - Bind Shield Bridge **Video Out** and **Audio Out** to the TV or AVR input
-     the Shield is physically plugged into.
-   - The main room now lists only Shield Bridge under Watch.
+     the Shield is physically plugged into. Shield Bridge Remote needs no
+     wiring; it feeds Shield Bridge internally.
+   - The main room now lists Shield Bridge Remote and Shield Bridge under
+     Watch. Rename them in Composer if you like (for example "Shield" and
+     "Shield Shows").
 4. **Properties**:
    - *Bridge Address*: `192.168.1.50` (port 8765 assumed) or `host:port`.
    - *Shield Control Device ID*: the device ID of the Shield's own driver
@@ -102,39 +107,47 @@ Behaviour worth knowing:
 - Only what streams in your country is shown, and each result names the
   installed Shield app that plays it. *Search Includes* adds add-ons or
   rent/buy; the default is subscription and free only.
-- Tapping a title already in Continue Watching resumes it exactly. Otherwise
-  the title opens in its app: movies usually start playing, series open on the
-  show's page so you pick the episode.
+- Tapping a movie plays it. Tapping a series lists its seasons and episodes
+  (*Series In Search* = Show episodes, the default): **Resume** first when the
+  show is in Continue Watching, then **Open the show**, then every episode
+  that app carries. Tapping an episode opens that episode in the app. Each
+  episode list is one extra search-service request, cached for 30 minutes.
+  *Series In Search* = Open the show skips the list and opens the show's page.
 - If an app refuses the link, the driver opens the app instead.
 - Results are cached for ten minutes per search to stretch the free quota.
 
 ## 4. Daily use
 
-- Watch > Shield Bridge > **Continue Watching**. Tap a show. The room switches
-  to the Shield and the show resumes where it stopped.
+- **Watch > Shield Bridge Remote** is the room's Shield source: Control4's
+  standard remote screen with the D-pad, transport, menu and number keys, as
+  for a cable box or Kaleidescape. Its keys are relayed to the Shield Control
+  Device.
+- **Watch > Shield Bridge** opens the lists. Opening them never changes the
+  room's source, so you can browse while something plays. Tap a show under
+  **Continue Watching** and it resumes where it stopped. With *Select Room
+  Source* = Select Shield Bridge the room is put on Shield Bridge Remote if it
+  is not already there; with Never, choose Shield Bridge Remote yourself.
+- While something is playing or paused, the Continue Watching list starts with
+  a **Now playing** row: the live thumbnail, title, app and position. This is
+  where the thumbnail lives; Control4's remote screen draws no artwork (the
+  driver sends it there anyway, in case a screen shows it).
 - Long-press (or use the item's action menu) > **Add to Room Favorites** to
   pin a show to the room's home screen for one-tap resume.
 - **Apps** tab opens any installed TV app.
 - The physical remote's arrows, OK, back and transport buttons work as usual:
   Shield Bridge relays them to the Shield Control Device.
-- **Now Playing** shows what is actually playing on the Shield, with its
-  artwork, a progress bar, and only the Play or Pause button that applies,
-  however the show was started. An app that reports nothing (or a Shield
-  without Notification access) shows the last show launched from Control4.
-  *Now Playing Refresh (s)* sets how often it checks while selected (default 5).
-- The **Remote** tab is an on-screen remote.
-- The **Now Playing bar** has OK, play, pause, next, menu and a **D-pad**
-  button. D-pad swaps the bar to back, left, up, OK, down and right, so you can
-  move around the Shield's menus without leaving the poster; the last button
-  swaps back. Each touch screen or phone keeps its own mode, and selecting the
-  source or launching a show returns the bar to playback.
-- **Shield Bridge Remote** is a second device in the room's Watch list: the
-  standard Control4 remote screen with D-pad, transport, menu and number keys.
-  Its keys are relayed to the Shield Control Device too. It needs no wiring:
-  it feeds Shield Bridge internally. Set *After Launch* to **Switch to Remote**
-  to land on it automatically after starting a show. Control4 does not draw
-  artwork on this screen type, so the poster stays on Shield Bridge's own Now
-  Playing.
+- What is playing is read from the Shield itself, however the show was
+  started. An app that reports nothing (or a Shield without Notification
+  access) shows the last show launched from Control4. *Now Playing Refresh
+  (s)* sets how often it checks while the source is selected (default 5).
+- The **Remote** tab in the lists is an on-screen key list, for a quick press
+  without leaving the lists.
+- *After Launch* sets what the touch screen does after you start a show from
+  the lists: **Go to Now Playing** asks Control4 for the poster page (it has
+  the transport bar with the D-pad button; Control4 may only offer it while
+  Shield Bridge itself is the room's source), **Switch to Remote** puts the
+  room on Shield Bridge Remote and stays on the list, **Stay on list** does
+  nothing. The room's active-source button opens the D-pad screen at any time.
 
 ### One physical button
 

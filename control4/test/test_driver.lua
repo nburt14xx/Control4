@@ -103,12 +103,26 @@ local function drain()
 	end
 end
 
+-- Answer the oldest outstanding request whose URL contains pat.
+local function respondTo(pat, code, body, err)
+	for i, r in ipairs(stub.urlRequests) do
+		if (r.url:find(pat, 1, true)) then
+			table.remove(stub.urlRequests, i)
+			r.callback(1, body, code, {}, err)
+			return r
+		end
+	end
+	return nil
+end
+local IDLE = '{"ok":true,"active":false}'   -- /api/nowplaying with nothing playing
+
 ReceivedFromProxy(5001, 'GetContinue', { NAVID = 'nav1', SEQ = '7', ROOMID = '12',
 	ARGS = '<params><param name="screenId">ContinueScreen</param><param name="tabId">Continue</param></params>' })
 local req = stub.urlRequests[#stub.urlRequests]
 find(req.url, '/api/continue?limit=40&types=CONTINUE,NEXT,NEW', 'continue request url')
 eq(req.headers['X-Api-Key'], 'ABC123', 'continue request carries api key')
-stub.respond(200, sampleContinue)
+check(respondTo('/api/nowplaying', 200, IDLE) ~= nil, 'the list also asks what is playing')
+respondTo('/api/continue', 200, sampleContinue)
 local msg = stub.proxyMessages[#stub.proxyMessages]
 eq(msg.command, 'DATA_RECEIVED', 'list returned via DATA_RECEIVED')
 eq(msg.params.NAVID, 'nav1', 'navid echoed')
@@ -136,7 +150,7 @@ local before = #stub.deviceMessages
 ReceivedFromProxy(5001, 'LaunchItem', { NAVID = 'nav1', SEQ = '8', ROOMID = '12',
 	ARGS = '<params><param name="id">101</param><param name="title">Severance</param></params>' })
 local sel = stub.deviceMessages[before + 1]
-check(sel and sel.device == 12 and sel.command == 'SELECT_VIDEO_DEVICE' and sel.params.deviceid == stub.proxyDeviceId, 'room selects our video device')
+check(sel and sel.device == 12 and sel.command == 'SELECT_VIDEO_DEVICE' and sel.params.deviceid == 780, 'room is put on the D-pad device, the main source')
 eq(stub.wol[#stub.wol], '00044baabbcc', 'WOL sent')
 local wakeReq, launchReq
 for _, r in ipairs(stub.urlRequests) do
@@ -178,7 +192,8 @@ Properties['Launch Delay (ms)'] = '0'
 
 ------------------------------------------------------------------ launch fallback to package on failure
 ReceivedFromProxy(5001, 'GetContinue', { NAVID = 'navF', SEQ = '30', ROOMID = '12' })
-stub.respond(200, sampleContinue)
+respondTo('/api/nowplaying', 200, IDLE)
+respondTo('/api/continue', 200, sampleContinue)
 ReceivedFromProxy(5001, 'LaunchItem', { NAVID = 'navF', SEQ = '31', ROOMID = '12', ARGS = '<params><param name="id">103</param></params>' })
 local launchBodies, launchUrls, guard = {}, {}, 0
 while (#stub.urlRequests > 0 and guard < 60) do
@@ -310,7 +325,8 @@ Properties['Shield Control Device'] = '4242'
 ReceivedFromProxy(5001, 'GetContinue', { NAVID = 'nav2', SEQ = '19', ROOMID = '12' })
 drain()
 ReceivedFromProxy(5001, 'GetContinue', { NAVID = 'nav2', SEQ = '20', ROOMID = '12' })
-stub.respond(0, '', 'connection refused')
+respondTo('/api/nowplaying', 0, '', 'connection refused')
+respondTo('/api/continue', 0, '', 'connection refused')
 local off = stub.proxyMessages[#stub.proxyMessages]
 eq(off.params.ERROR, nil, 'cached list shown instead of error when cache exists')
 find(off.params.DATA, 'Bridge offline, showing last known list', 'offline notice header')
@@ -318,7 +334,8 @@ eq(Bridge.online, false, 'bridge marked offline')
 check(stub.events[#stub.events] == 'Bridge Offline', 'Bridge Offline event')
 Bridge.items = {}
 ReceivedFromProxy(5001, 'GetContinue', { NAVID = 'nav2', SEQ = '21', ROOMID = '12' })
-stub.respond(0, '', 'connection refused')
+respondTo('/api/nowplaying', 0, '', 'connection refused')
+respondTo('/api/continue', 0, '', 'connection refused')
 off = stub.proxyMessages[#stub.proxyMessages]
 find(off.params.ERROR or '', 'Shield Bridge unreachable', 'error surfaced when no cache')
 
@@ -360,15 +377,24 @@ eq(selectsSent(), n0, 'Never: no room select')
 Properties['Select Room Source'] = 'Select Shield'
 SelectInRoom('12')
 eq(selectsSent(), n0, 'legacy Select Shield value sends nothing')
--- Select Shield Bridge: selects this source, unless the room is already on it
+-- Select Shield Bridge: puts the room on the D-pad device, unless it is already there
 Properties['Select Room Source'] = 'Select Shield Bridge'
 SelectInRoom('12')
 eq(selectsSent(), n0 + 1, 'Select Shield Bridge: sends a select')
-eq(lastSelect().params.deviceid, stub.proxyDeviceId, 'Select Shield Bridge: targets this driver')
-stub.roomDevice[12] = stub.proxyDeviceId
+eq(lastSelect().params.deviceid, 780, 'Select Shield Bridge: targets the D-pad device (Shield Bridge Remote)')
+stub.roomDevice[12] = 780
 SelectInRoom('12')
-eq(selectsSent(), n0 + 1, 'no re-select when the room is already on Shield Bridge')
+eq(selectsSent(), n0 + 1, 'no re-select when the room is already on the D-pad device')
+stub.roomDevice[12] = 777
+SelectInRoom('12')
+eq(lastSelect().params.deviceid, 780, 'a room still on the browse device is moved to the D-pad device')
 stub.roomDevice[12] = nil
+do
+	local fh = assert(io.open('control4/shield_bridge/driver.xml'))
+	local xml = fh:read('*a')
+	fh:close()
+	find(xml, '<ui_selects_device>False</ui_selects_device>', 'opening the lists never makes the browse device the room source')
+end
 
 ------------------------------------------------------------------ rows property------------------------------------------------------------------ rows property
 Properties['Rows'] = 'Continue Watching only'
@@ -610,16 +636,6 @@ stub.driverFileName = nil
 eq(DriverAsset('icons/x.png'), 'controller://driver/shield_bridge/icons/x.png', 'asset path falls back to the canonical name')
 
 ------------------------------------------------------------------ live Now Playing (media sessions)
-local function respondTo(pat, code, body)
-	for i, r in ipairs(stub.urlRequests) do
-		if (r.url:find(pat, 1, true)) then
-			table.remove(stub.urlRequests, i)
-			r.callback(1, body, code, {}, nil)
-			return r
-		end
-	end
-	return nil
-end
 local function lastMedia()
 	for i = #stub.proxyMessages, 1, -1 do
 		local m = stub.proxyMessages[i]
@@ -684,7 +700,7 @@ eq(dashFor('navP', mark + 1), '<Items>Back Left Up Ok Down Right DpadOff</Items>
 ReceivedFromProxy(5001, 'PlaybackMode', { NAVID = 'navP', ROOMID = '14', SEQ = '702' })
 -- no artwork from the app: the launched poster for the same show, else the app icon
 FetchNowPlaying()
-respondTo('/api/nowplaying', 200, NP_PLAYING:gsub('"art":"[^"]*"', '"art":""'))
+respondTo('/api/nowplaying', 200, (NP_PLAYING:gsub('"art":"[^"]*"', '"art":""')))
 eq(lastMedia().IMAGEURL, C4:Base64Encode('http://192.168.1.50:8765/api/art/101'), 'same show as the launch: its poster')
 local yt = '{"ok":true,"active":true,"package":"com.google.android.youtube.tv","app":"YouTube","state":"playing",' ..
 	'"title":"Cat video","subtitle":"","artist":"Cats Inc","album":"","durationMs":0,"positionMs":0,"artKey":"x","art":""}'
@@ -700,7 +716,7 @@ respondTo('/api/nowplaying', 200, '{"ok":true,"active":false}')
 eq(lastMedia().TITLE, 'Severance', 'nothing playing: last launch')
 eq(Bridge.playState, nil, 'no play state when nothing plays')
 FetchNowPlaying()
-respondTo('/api/nowplaying', 200, NP_PLAYING:gsub('"state":"playing"', '"state":"stopped"'))
+respondTo('/api/nowplaying', 200, (NP_PLAYING:gsub('"state":"playing"', '"state":"stopped"')))
 eq(lastMedia().TITLE, 'Severance', 'a stopped session does not count')
 FetchNowPlaying()
 respondTo('/api/nowplaying', 403, '{"ok":false,"error":"notification access not granted; open the Shield Bridge app on the TV"}')
@@ -719,7 +735,7 @@ respondTo('/api/nowplaying', 200, yt)
 eq(lastMedia().TITLE, 'Severance', 'old app still reporting right after a launch: launched title kept')
 Bridge.lastLaunched.launchedAt = os.time() - LAUNCH_SETTLE_SECS - 1
 FetchNowPlaying()
-respondTo('/api/nowplaying', 200, yt:gsub('Cat video', 'Dog video'))
+respondTo('/api/nowplaying', 200, (yt:gsub('Cat video', 'Dog video')))
 eq(lastMedia().TITLE, 'Dog video', 'after the settle time the live report wins')
 -- the Now Playing list leads with what is playing
 UpdateQueue('navP', '14')
@@ -759,6 +775,80 @@ find(Properties['Bridge Status'], 'no watch next row 7', 'the app\'s reason is s
 LaunchOnShield({ package = 'com.netflix.ninja' }, nil, nil)
 respondTo('/api/launch', 200, '{"ok":true,"message":"launched"}')
 eq(Properties['Bridge Status'], 'Online', 'a successful launch clears the old failure')
+stub.urlRequests = {}
+
+------------------------------------------------------------------ live "Now playing" row on the Continue Watching list
+stub.urlRequests = {}
+Bridge.lastLaunched = nil
+Bridge.nowPlaying = nil
+ReceivedFromProxy(5001, 'GetContinue', { NAVID = 'navL', SEQ = '800', ROOMID = '14' })
+respondTo('/api/continue', 200, sampleContinue)
+eq(stub.proxyMessages[#stub.proxyMessages].params.SEQ ~= '800', true, 'the list waits for the now-playing answer')
+respondTo('/api/nowplaying', 200, NP_PLAYING)
+local listMsg = stub.proxyMessages[#stub.proxyMessages]
+check(listMsg.command == 'DATA_RECEIVED' and listMsg.params.SEQ == '800', 'list sent once both answers are in')
+local lx = listMsg.params.DATA
+find(lx, '<List><item><title>Now playing</title><isHeader>true</isHeader></item><item><id>nowplaying</id><title>Hide and Seek</title>', 'the list leads with what is playing')
+find(lx, '<subtitle>Severance \194\183 Netflix \194\183 Playing 20:00 / 55:00</subtitle>', 'with the show, app, state and position')
+find(lx, '<image_list width="300" height="169">http://192.168.1.50:8765/api/nowplaying/art?v=ab12</image_list>', 'and the live thumbnail')
+find(lx, '<default_action>ShowNowPlaying</default_action>', 'tapping it asks for Now Playing')
+check(lx:find('<title>Continue Watching</title>', 1, true) > lx:find('<id>nowplaying</id>', 1, true), 'Continue Watching follows it')
+ReceivedFromProxy(5001, 'ShowNowPlaying', { NAVID = 'navL', SEQ = '801', ARGS = '<params><param name="id">nowplaying</param></params>' })
+eq(stub.proxyMessages[#stub.proxyMessages].params.DATA, '<NextScreen>#nowplaying</NextScreen>', 'Now playing row opens Now Playing')
+eq(#stub.urlRequests, 0, 'and launches nothing')
+-- nothing playing: no row
+ReceivedFromProxy(5001, 'GetContinue', { NAVID = 'navL', SEQ = '802', ROOMID = '14' })
+respondTo('/api/nowplaying', 200, IDLE)
+respondTo('/api/continue', 200, sampleContinue)
+lx = stub.proxyMessages[#stub.proxyMessages].params.DATA
+check(lx:find('Now playing', 1, true) == nil and lx:find('<id>nowplaying</id>', 1, true) == nil, 'no row when nothing is playing')
+find(lx, '<List><item><title>Continue Watching</title>', 'list starts with Continue Watching again')
+-- an app without notification access: the list still loads
+ReceivedFromProxy(5001, 'GetContinue', { NAVID = 'navL', SEQ = '803', ROOMID = '14' })
+respondTo('/api/nowplaying', 403, '{"ok":false,"error":"notification access not granted"}')
+respondTo('/api/continue', 200, sampleContinue)
+find(stub.proxyMessages[#stub.proxyMessages].params.DATA, '<id>101</id>', 'list loads when what-is-playing is unavailable')
+
+------------------------------------------------------------------ the D-pad device gets the art and titles too
+local function remoteNotes(from)
+	local out = {}
+	for i = (from or 1), #stub.proxyMessages do
+		local m = stub.proxyMessages[i]
+		if (m.binding == 5002) then table.insert(out, m) end
+	end
+	return out
+end
+Bridge.remoteInfoKey = nil
+Bridge.nowPlaying = nil
+local mark = #stub.proxyMessages + 1
+FetchNowPlaying()
+respondTo('/api/nowplaying', 200, NP_PLAYING)
+local notes = remoteNotes(mark)
+eq(#notes, 2, 'two notifications to the D-pad device')
+check(notes[1].command == 'COVERART_PATH_CHANGED' and notes[1].message == 'NOTIFY' and
+	notes[1].params.image_path == 'http://192.168.1.50:8765/api/nowplaying/art?v=ab12', 'cover art path sent as a notification')
+check(notes[2].command == 'MEDIA_INFO_CHANGED' and notes[2].params.MEDIA_INFO_1 == 'Hide and Seek' and
+	notes[2].params.MEDIA_INFO_2 == 'Severance' and notes[2].params.MEDIA_INFO_3 == 'Netflix', 'title, show and app sent')
+mark = #stub.proxyMessages + 1
+FetchNowPlaying()
+respondTo('/api/nowplaying', 200, NP_PLAYING)
+UpdateMediaInfo()
+eq(#remoteNotes(mark), 0, 'nothing re-sent while it is unchanged')
+mark = #stub.proxyMessages + 1
+ReceivedFromProxy(5002, 'GET_COVERART', {})
+eq(#remoteNotes(mark), 2, 'the art is sent again when the D-pad device asks for it')
+mark = #stub.proxyMessages + 1
+FetchNowPlaying()
+respondTo('/api/nowplaying', 200, IDLE)
+notes = remoteNotes(mark)
+check(#notes == 1 and notes[1].command == 'MEDIA_INFO_CHANGED' and notes[1].params.MEDIA_INFO_1 == '', 'titles cleared when playback ends')
+
+------------------------------------------------------------------ Back from either screen
+before = #stub.deviceMessages
+ReceivedFromProxy(5002, 'BACK', {})
+ReceivedFromProxy(5001, 'BACK', {})
+check(#stub.deviceMessages == before + 2 and stub.deviceMessages[before + 1].command == 'BACK' and
+	stub.deviceMessages[before + 2].device == 4242, 'BACK is relayed like CANCEL')
 stub.urlRequests = {}
 
 print(string.format('%d passed, %d failed', passed, failed))

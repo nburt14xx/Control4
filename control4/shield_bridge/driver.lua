@@ -12,10 +12,10 @@ control driver (Shield Control Device ID), which can live in any room.
 Lua 5.1 (Control4 DriverWorks).
 --]]
 
-DRIVER_VERSION = "0.7.1"
+DRIVER_VERSION = "0.8.0"
 
 MSP_PROXY = 5001          -- media_service proxy binding: browse, search, poster Now Playing
-REMOTE_PROXY = 5002       -- media_player proxy binding: Control4's standard remote screen
+REMOTE_PROXY = 5002       -- media_player proxy binding: Control4's native D-pad screen, the room's main source
 
 DEFAULT_BRIDGE_PORT = 8765
 
@@ -569,6 +569,11 @@ function BuildContinueList(items, notice)
 	if (notice) then
 		table.insert(x, HeaderXml(notice))
 	end
+	local live = NowPlayingRowXml()
+	if (live) then
+		table.insert(x, HeaderXml('Now playing'))
+		table.insert(x, live)
+	end
 	local count = 0
 	for _, g in ipairs(groups) do
 		local list = byGroup[g.key]
@@ -656,14 +661,17 @@ end
 -- room command (the user is already on this source); "Select Shield Bridge"
 -- exists for keypad or scene launches that should also turn the room on. The
 -- command is skipped when the room is already on this source.
+-- The room's main Shield source is the D-pad device (media_player proxy), as
+-- with Kaleidescape's driver. The browse device never becomes the source
+-- (ui_selects_device is False), so switching never interrupts it.
 function SelectInRoom(roomId)
 	roomId = tonumber(roomId)
 	if (not roomId or roomId == 0) then return end
 	if ((Properties['Select Room Source'] or 'Never') ~= 'Select Shield Bridge') then return end
-	local targetId = ProxyIdFor(MSP_PROXY)
+	local targetId = ProxyIdFor(REMOTE_PROXY) or ProxyIdFor(MSP_PROXY)
 	local current = RoomCurrentDevice(roomId)
 	if (current and current == targetId) then
-		dbg('room ' .. roomId .. ' already on Shield Bridge; not re-selecting')
+		dbg('room ' .. roomId .. ' already on Shield Bridge Remote; not re-selecting')
 		return
 	end
 	dbg('SELECT_VIDEO_DEVICE in room ' .. roomId .. ' -> ' .. tostring(targetId))
@@ -798,7 +806,7 @@ FORWARDED_COMMANDS = {}
 do
 	local base = {
 		'PLAY', 'PAUSE', 'STOP', 'SKIP_FWD', 'SKIP_REV', 'SCAN_FWD', 'SCAN_REV', 'RECORD',
-		'UP', 'DOWN', 'LEFT', 'RIGHT', 'ENTER', 'CANCEL', 'MENU', 'INFO', 'GUIDE', 'RECALL',
+		'UP', 'DOWN', 'LEFT', 'RIGHT', 'ENTER', 'CANCEL', 'BACK', 'MENU', 'INFO', 'GUIDE', 'RECALL',
 		'PAGE_UP', 'PAGE_DOWN', 'CH_UP', 'CH_DOWN', 'STAR', 'POUND', 'DVR', 'TV_VIDEO',
 		'PROGRAM_A', 'PROGRAM_B', 'PROGRAM_C', 'PROGRAM_D', 'CLOSED_CAPTIONED',
 		'NUMBER_0', 'NUMBER_1', 'NUMBER_2', 'NUMBER_3', 'NUMBER_4', 'NUMBER_5', 'NUMBER_6', 'NUMBER_7', 'NUMBER_8', 'NUMBER_9',
@@ -859,6 +867,26 @@ function UpdateMediaInfo()
 		args.IMAGEURL = C4:Base64Encode(d.art)
 	end
 	C4:SendToProxy(MSP_PROXY, 'UPDATE_MEDIA_INFO', args, 'COMMAND', true)
+	SendRemoteNowPlaying(d)
+end
+
+-- The D-pad device gets the same details through the media player proxy's own
+-- cover-art and media-info notifications. Control4's screens may not draw them
+-- on the remote screen (Kaleidescape documents "No cover art is provided to
+-- touch screens"); sending them costs nothing and shows them wherever the UI
+-- does use them. Only changes are sent.
+function SendRemoteNowPlaying(d)
+	local title = (d and d.title) or ''
+	local subtitle = (d and d.subtitle) or ''
+	local app = (d and d.app) or ''
+	local art = (d and d.art) or ''
+	local key = table.concat({ title, subtitle, app, art }, '|')
+	if (key == Bridge.remoteInfoKey) then return end
+	Bridge.remoteInfoKey = key
+	if (art ~= '') then
+		C4:SendToProxy(REMOTE_PROXY, 'COVERART_PATH_CHANGED', { image_path = art, width = 512, height = 512 }, 'NOTIFY')
+	end
+	C4:SendToProxy(REMOTE_PROXY, 'MEDIA_INFO_CHANGED', { MEDIA_INFO_1 = title, MEDIA_INFO_2 = subtitle, MEDIA_INFO_3 = app }, 'NOTIFY')
 end
 
 -- Now Playing transport bar. Two sets share it: playback, and a D-pad set for
@@ -1018,8 +1046,11 @@ function SetLiveNowPlaying(np)
 	end
 end
 
-function FetchNowPlaying()
-	if (not BridgeBaseUrl()) then return end
+function FetchNowPlaying(done)
+	if (not BridgeBaseUrl()) then
+		if (done) then done() end
+		return
+	end
 	BridgeRequest('GET', '/api/nowplaying', nil, function(err, data, code)
 		if (err) then
 			local note = nil
@@ -1033,11 +1064,37 @@ function FetchNowPlaying()
 				print('Shield Bridge: ' .. note .. '. Until then Now Playing shows the last launched title.')
 			end
 			SetLiveNowPlaying(nil)
+			if (done) then done() end
 			return
 		end
 		Bridge.nowPlayingNote = nil
 		SetLiveNowPlaying((type(data) == 'table' and data.active) and data or nil)
+		if (done) then done() end
 	end)
+end
+
+-- The row that leads the Continue Watching list while something is playing or
+-- paused: live artwork, title, and where it is up to.
+function NowPlayingRowXml()
+	local np = Bridge.nowPlaying
+	local d = np and CurrentDisplay() or nil
+	if (not d or trim(d.title) == '') then return nil end
+	local parts = {}
+	if (trim(d.subtitle) ~= '') then table.insert(parts, d.subtitle) end
+	if (trim(d.app) ~= '' and d.app ~= d.subtitle) then table.insert(parts, d.app) end
+	local state = (np.state == 'playing' and 'Playing') or (np.state == 'paused' and 'Paused') or ''
+	local dur = tonumber(np.durationMs) or 0
+	if (dur > 0) then
+		state = trim(state .. ' ' .. fmtClock((tonumber(np.positionMs) or 0) / 1000) .. ' / ' .. fmtClock(dur / 1000))
+	end
+	if (state ~= '') then table.insert(parts, state) end
+	local x = { '<item>', XMLTag('id', 'nowplaying'), XMLTag('title', d.title),
+		XMLTag('subtitle', table.concat(parts, ' \194\183 ')) }
+	if (d.art and d.art ~= '') then
+		table.insert(x, '<image_list width="300" height="169">' .. XMLEncode(d.art) .. '</image_list>')
+	end
+	table.insert(x, '<default_action>ShowNowPlaying</default_action></item>')
+	return table.concat(x)
 end
 
 function StartNowPlayingPoll()
@@ -1103,16 +1160,31 @@ end
 -- Handlers for commands arriving from the proxy. Each receives (tParams, args).
 RFP = {}
 
+-- The list and what is playing are read together, so the "Now playing" row
+-- at the top is current each time the list opens.
 function RFP.GetContinue(tParams, args, idBinding)
 	local navId, seq = tParams.NAVID, tParams.SEQ
-	FetchContinue(function(err, items)
-		if (err and #(items or {}) == 0) then
-			DataReceivedError(idBinding, navId, seq, 'Shield Bridge unreachable: ' .. tostring(err))
+	local waiting, listErr, listItems = 2, nil, nil
+	local function finish()
+		waiting = waiting - 1
+		if (waiting > 0) then return end
+		if (listErr and #(listItems or {}) == 0) then
+			DataReceivedError(idBinding, navId, seq, 'Shield Bridge unreachable: ' .. tostring(listErr))
 			return
 		end
-		local notice = err and 'Bridge offline, showing last known list' or nil
-		DataReceived(idBinding, navId, seq, BuildContinueList(items, notice))
+		local notice = listErr and 'Bridge offline, showing last known list' or nil
+		DataReceived(idBinding, navId, seq, BuildContinueList(listItems, notice))
+	end
+	FetchNowPlaying(finish)
+	FetchContinue(function(err, items)
+		listErr, listItems = err, items
+		finish()
 	end)
+end
+
+-- Tapping the "Now playing" row asks for the Now Playing page.
+function RFP.ShowNowPlaying(tParams, args, idBinding)
+	DataReceived(idBinding, tParams.NAVID, tParams.SEQ, '<NextScreen>#nowplaying</NextScreen>')
 end
 
 function RFP.GetApps(tParams, args, idBinding)
@@ -1179,6 +1251,13 @@ function RFP.FavoriteToRoom(tParams, args, idBinding)
 		local app = Bridge.appsByPackage[id]
 		if (app) then
 			fav = { kind = 'package', package = id, title = app.label or id, art = app.icon }
+		end
+	elseif (screen == 'EpisodesScreen') then
+		local show, e, ep = EpisodeFromId(id)
+		if (ep) then
+			local d = EpisodeDisplay(show, e, ep)
+			fav = { kind = 'intent', intentUri = EpisodeIntent(e, ep), package = e.package,
+				title = d.title .. ' ' .. EpisodeLabel(ep), subtitle = d.subtitle, app = d.app, art = d.art }
 		end
 	else
 		local item = Bridge.itemsById[tostring(id)]
@@ -1395,6 +1474,11 @@ function HandleRemoteProxy(strCommand, tParams)
 		RFP.HOME(tParams, {}, REMOTE_PROXY)
 		return
 	end
+	if (strCommand == 'GET_COVERART') then
+		Bridge.remoteInfoKey = nil
+		SendRemoteNowPlaying(CurrentDisplay())
+		return
+	end
 	if (FORWARDED_COMMANDS[strCommand]) then
 		ForwardToShield(strCommand, tParams)
 		if (PLAYBACK_KEYS[strCommand]) then SoonNowPlaying('npquick', 1500) end
@@ -1485,6 +1569,9 @@ SERVICE_ALIASES = {
 }
 
 Finder = Finder or { cache = {}, cacheOrder = {}, shows = {}, showCount = 0, lastQuery = {}, lastShow = {} }
+Finder.episodeCache = Finder.episodeCache or {}     -- [showId] = { at, show } with seasons
+Finder.episodeLists = Finder.episodeLists or {}     -- ["show|option"] = episodes listed on screen
+Finder.episodeTarget = Finder.episodeTarget or {}   -- [navId] = "show|option" being browsed
 
 -- "Disney+", "Disney Plus" and "disney" all become "disney".
 function NormName(s)
@@ -1729,7 +1816,7 @@ function ShowItemXml(show, playable, missing, actionable)
 	end
 	if (actionable) then
 		table.insert(x, '<default_action>SearchPick</default_action>')
-		if (#playable > 1) then table.insert(x, '<isLink>true</isLink>') end
+		if (#playable > 1 or EpisodesWanted(show)) then table.insert(x, '<isLink>true</isLink>') end
 	end
 	table.insert(x, '</item>')
 	return table.concat(x)
@@ -1777,7 +1864,8 @@ end
 -- Netflix's TV app only jumps to a specific title when the link has source=30.
 function TweakServiceUrl(serviceId, url)
 	url = tostring(url or ''):gsub('#.*$', '')
-	if (serviceId == 'netflix' and url:find('netflix%.com/title/') and not url:find('source=', 1, true)) then
+	if (serviceId == 'netflix' and (url:find('netflix%.com/title/') or url:find('netflix%.com/watch/')) and
+		not url:find('source=', 1, true)) then
 		url = url .. (url:find('?', 1, true) and '&' or '?') .. 'source=30'
 	end
 	return url
@@ -1895,6 +1983,11 @@ function RFP.SearchPick(tParams, args, idBinding)
 		return
 	end
 	Finder.lastShow[tostring(navId)] = id
+	if (#playable == 1 and EpisodesWanted(show)) then
+		Finder.episodeTarget[tostring(navId)] = id .. '|1'
+		DataReceived(idBinding, navId, seq, '<NextScreen>EpisodesScreen</NextScreen>')
+		return
+	end
 	if (#playable == 1) then
 		PlayShowOption(show, playable[1], tParams.ROOMID, true)
 		DataReceived(idBinding, navId, seq, AfterLaunchScreen(tParams.ROOMID))
@@ -1924,10 +2017,12 @@ function RFP.GetWhereToWatch(tParams, args, idBinding)
 				XMLTag('subtitle', ItemSubtitle(row)) .. '<default_action>SearchPlay</default_action></item>')
 		end
 	end
+	local episodes = EpisodesWanted(show)
 	for i, e in ipairs(playable) do
 		table.insert(x, '<item>' .. XMLTag('id', id .. '|' .. i) ..
 			XMLTag('title', tostring(e.appLabel or e.serviceName)) ..
-			XMLTag('subtitle', OptionDescription(e.opt)) .. '<default_action>SearchPlay</default_action></item>')
+			XMLTag('subtitle', OptionDescription(e.opt)) .. '<default_action>SearchPlay</default_action>' ..
+			(episodes and '<isLink>true</isLink>' or '') .. '</item>')
 	end
 	table.insert(x, '</List>')
 	DataReceived(idBinding, navId, seq, table.concat(x))
@@ -1944,7 +2039,181 @@ function RFP.SearchPlay(tParams, args, idBinding)
 		DataReceivedError(idBinding, navId, seq, 'That result has expired; search again')
 		return
 	end
+	if (not resume and EpisodesWanted(show)) then
+		Finder.episodeTarget[tostring(navId)] = showId .. '|' .. idx
+		DataReceived(idBinding, navId, seq, '<NextScreen>EpisodesScreen</NextScreen>')
+		return
+	end
 	PlayShowOption(show, e, tParams.ROOMID, resume)
+	DataReceived(idBinding, navId, seq, AfterLaunchScreen(tParams.ROOMID))
+end
+
+-------------------------------------------------------------------------------
+-- Episodes. A series in the search results opens its episode list, from the
+-- same search service (one call per show, cached): Resume first when the show
+-- is in Continue Watching, then the show page, then every season. Each episode
+-- plays straight from its own link in that app.
+-------------------------------------------------------------------------------
+
+EPISODE_CACHE_SECS = 1800
+
+function EpisodesWanted(show)
+	return show ~= nil and show.showType == 'series' and
+		(Properties['Series In Search'] or 'Show episodes') == 'Show episodes'
+end
+
+function FetchEpisodes(showId, callback)
+	local hit = Finder.episodeCache[showId]
+	if (hit and (os.time() - hit.at) < EPISODE_CACHE_SECS) then
+		callback(nil, hit.show)
+		return
+	end
+	SearchApiGet('/shows/' .. URLEncode(showId) .. '?country=' .. SearchCountry() ..
+		'&series_granularity=episode&output_language=en', function(err, data)
+		if (err) then callback(err) return end
+		if (type(data) ~= 'table') then callback('unexpected reply from search service') return end
+		local n = 0
+		for _ in pairs(Finder.episodeCache) do n = n + 1 end
+		if (n >= 20) then Finder.episodeCache = {} end
+		Finder.episodeCache[showId] = { at = os.time(), show = data }
+		callback(nil, data)
+	end)
+end
+
+-- Episodes of `full` (the show with its seasons) that option e's service streams.
+function EpisodeEntries(full, e)
+	local out = {}
+	local country = SearchCountry()
+	local seasons = (type(full) == 'table' and type(full.seasons) == 'table') and full.seasons or {}
+	for si, season in ipairs(seasons) do
+		local number = tonumber(tostring(season.title or ''):match('(%d+)')) or si
+		local episodes = (type(season.episodes) == 'table') and season.episodes or {}
+		for k, ep in ipairs(episodes) do
+			local opts = (type(ep.streamingOptions) == 'table' and ep.streamingOptions[country]) or {}
+			for _, o in ipairs(opts) do
+				if (type(o.service) == 'table' and o.service.id == e.serviceId and SearchTypeAllowed(o.type)) then
+					table.insert(out, { season = number, seasonTitle = season.title or ('Season ' .. number), number = k,
+						title = ep.title or ('Episode ' .. k), year = ep.airYear, link = o.link, videoLink = o.videoLink })
+					break
+				end
+			end
+		end
+	end
+	return out
+end
+
+function EpisodeLabel(ep)
+	return string.format('S%d E%d', ep.season, ep.number)
+end
+
+-- The link that opens one episode in its app (a direct video link when the
+-- service has one), pinned to that app.
+function EpisodeIntent(e, ep)
+	local url = (ep.videoLink and ep.videoLink ~= '') and ep.videoLink or ep.link
+	if (not url or url == '') then return nil end
+	return UrlToAppIntent(TweakServiceUrl(e.serviceId, url), e.package)
+end
+
+function EpisodeDisplay(show, e, ep)
+	return { title = show.title or '', subtitle = EpisodeLabel(ep) .. ' \194\183 ' .. tostring(ep.title),
+		app = e.appLabel or e.serviceName, art = ShowPoster(show), id = 'search:' .. tostring(show.id), package = e.package }
+end
+
+function LaunchEpisode(show, e, ep, roomId)
+	local intentUri = EpisodeIntent(e, ep)
+	local display = EpisodeDisplay(show, e, ep)
+	local target = intentUri and { intentUri = intentUri } or { package = e.package }
+	LaunchOnShield(target, display, roomId, function(ok, err)
+		if (ok or not intentUri) then return end
+		print('Shield Bridge: ' .. tostring(display.app) .. ' would not open that episode (' .. tostring(err) ..
+			'); opening the show instead')
+		LaunchShowOption(show, e, roomId)
+	end)
+end
+
+-- "<show>|<option>|<n>" -> show, option, episode
+function EpisodeFromId(itemId)
+	local showId, idx, n = tostring(itemId or ''):match('^(.-)|(%d+)|(%d+)$')
+	local show = showId and Finder.shows[showId]
+	local e = show and ShowOptions(show)[tonumber(idx)]
+	local list = showId and Finder.episodeLists[showId .. '|' .. idx]
+	local ep = list and list[tonumber(n)]
+	if (not e or not ep) then return nil end
+	return show, e, ep
+end
+
+function RFP.GetEpisodes(tParams, args, idBinding)
+	local navId, seq = tParams.NAVID, tParams.SEQ
+	local target = tostring(args.id or '')
+	local showId, idx = target:match('^(.-)|(%d+)$')
+	if (not showId) then showId, idx = target, '1' end
+	if (not Finder.shows[showId]) then
+		showId, idx = tostring(Finder.episodeTarget[tostring(navId)] or ''):match('^(.-)|(%d+)$')
+	end
+	local show = showId and Finder.shows[showId]
+	local e = show and ShowOptions(show)[tonumber(idx)]
+	if (not e) then
+		DataReceivedError(idBinding, navId, seq, 'That result has expired; search again')
+		return
+	end
+	local key = showId .. '|' .. idx
+	FetchEpisodes(showId, function(err, full)
+		local entries = err and {} or EpisodeEntries(full, e)
+		Finder.episodeLists[key] = entries
+		local app = tostring(e.appLabel or e.serviceName)
+		local x = { '<List>', HeaderXml(tostring(show.title or '') .. ' on ' .. app) }
+		local row = FindResumeRow(show, e.package)
+		if (row) then
+			table.insert(x, '<item>' .. XMLTag('id', key .. '|resume') .. XMLTag('title', 'Resume') ..
+				XMLTag('subtitle', ItemSubtitle(row)) .. '<default_action>PlayEpisode</default_action></item>')
+		end
+		table.insert(x, '<item>' .. XMLTag('id', key .. '|show') .. XMLTag('title', 'Open the show in ' .. app) ..
+			XMLTag('subtitle', 'Show page; pick an episode on the TV') .. '<default_action>PlayEpisode</default_action></item>')
+		if (err) then
+			table.insert(x, HeaderXml('Episode list unavailable: ' .. SearchErrorText(err)))
+		elseif (#entries == 0) then
+			table.insert(x, HeaderXml('No episode list for ' .. app))
+		end
+		local curSeason, curEpisode = row and tonumber(row.season), row and tonumber(row.episode)
+		local season = nil
+		for n, ep in ipairs(entries) do
+			if (ep.season ~= season) then
+				season = ep.season
+				table.insert(x, HeaderXml(ep.seasonTitle))
+			end
+			local sub = ep.year and tostring(ep.year) or ''
+			if (curSeason == ep.season and curEpisode == ep.number) then sub = 'In progress' end
+			table.insert(x, '<item>' .. XMLTag('id', key .. '|' .. n) .. XMLTag('title', ep.number .. '. ' .. ep.title) ..
+				XMLTag('subtitle', sub) ..
+				'<default_action>PlayEpisode</default_action><actions_list>PlayEpisode FavoriteToRoom</actions_list></item>')
+		end
+		table.insert(x, '</List>')
+		DataReceived(idBinding, navId, seq, table.concat(x))
+	end)
+end
+
+function RFP.PlayEpisode(tParams, args, idBinding)
+	local navId, seq = tParams.NAVID, tParams.SEQ
+	local itemId = tostring(args.id or '')
+	local showId, idx, what = itemId:match('^(.-)|(%d+)|(%w+)$')
+	local show = showId and Finder.shows[showId]
+	local e = show and ShowOptions(show)[tonumber(idx)]
+	if (not e) then
+		DataReceivedError(idBinding, navId, seq, 'That result has expired; search again')
+		return
+	end
+	if (what == 'resume') then
+		PlayShowOption(show, e, tParams.ROOMID, true)
+	elseif (what == 'show') then
+		LaunchShowOption(show, e, tParams.ROOMID)
+	else
+		local _, _, ep = EpisodeFromId(itemId)
+		if (not ep) then
+			DataReceivedError(idBinding, navId, seq, 'That episode list has expired; open it again')
+			return
+		end
+		LaunchEpisode(show, e, ep, tParams.ROOMID)
+	end
 	DataReceived(idBinding, navId, seq, AfterLaunchScreen(tParams.ROOMID))
 end
 

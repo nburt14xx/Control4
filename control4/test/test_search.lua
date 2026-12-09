@@ -21,6 +21,7 @@ Properties = {
 	['Search Country'] = 'us',
 	['Search Includes'] = 'Subscription and free',
 	['Show Titles Not On Shield'] = 'Yes',
+	['Series In Search'] = 'Open the show',   -- the episode lists are tested on their own below
 	['Search Status'] = '',
 }
 stub.properties = Properties
@@ -307,6 +308,152 @@ respondTo('/api/apps', 200, APPS)
 -- "Severance" is not cached yet for this country/filter
 respondTo('movieofthenight', 200, SEARCH_JSON)
 find(Properties['Search Status'], 'OK: 5 results for "Severance" in US', 'Test Search reports into the status property')
+
+------------------------------------------------------------------ series: episode lists
+Properties['Series In Search'] = 'Show episodes'
+stub.urlRequests = {}
+RememberShows(JSON.decode(SEARCH_JSON))
+Bridge.items, Bridge.itemsById = {}, {}
+local NF = svc('netflix', 'Netflix')
+local HULU = svc('hulu', 'Hulu')
+local DIS = svc('disney', 'Disney+')
+local function episode(title, year, options)
+	return '{"itemType":"episode","title":"' .. title .. '","overview":"o","airYear":' .. year .. ',"streamingOptions":{"us":[' .. options .. ']}}'
+end
+local WEDNESDAY = '{"itemType":"show","showType":"series","id":"1004","title":"Wednesday","seasons":[' ..
+	'{"itemType":"season","title":"Season 1","firstAirYear":2022,"lastAirYear":2022,"streamingOptions":{},"episodes":[' ..
+		episode("Wednesday's Child Is Full of Woe", 2022, opt(NF, 'subscription', 'https://www.netflix.com/watch/81231991', '')) .. ',' ..
+		episode('Woe Is the Loneliest Number', 2022, opt(NF, 'subscription', 'https://www.netflix.com/watch/81231992', '')) .. ']},' ..
+	'{"itemType":"season","title":"Season 2","firstAirYear":2025,"lastAirYear":2025,"streamingOptions":{},"episodes":[' ..
+		episode('Here We Woe Again', 2025, opt(NF, 'subscription', 'https://www.netflix.com/watch/81577001', '')) .. ',' ..
+		episode('The Devil You Woe', 2025, opt(NF, 'subscription', 'https://www.netflix.com/watch/81577002', '')) .. ',' ..
+		episode('Call of the Woe', 2025, opt(NF, 'subscription', 'https://www.netflix.com/watch/81577003', '')) .. ',' ..
+		episode('Rent Only', 2025, opt(NF, 'rent', 'https://www.netflix.com/watch/1', '')) .. ']}' ..
+	']}'
+check(type(JSON.decode(WEDNESDAY)) == 'table', 'episode fixture decodes')
+
+-- a series in the results is a link, even on one app
+local rl = BuildSearchResultsList('wednesday', JSON.decode(SEARCH_JSON), nil)
+local seriesItem = rl:match('<item><id>1004</id>(.-)</item>') or ''
+find(seriesItem, '<isLink>true</isLink>', 'a series result is a link to its episodes')
+local movieItem = rl:match('<item><id>1001</id>(.-)</item>') or ''
+find(movieItem, '<default_action>SearchPick</default_action>', 'movie result is tappable')
+check(movieItem:find('isLink', 1, true) == nil, 'a movie on one app still plays on tap')
+
+-- one app: tapping the series opens its episode list instead of launching
+ReceivedFromProxy(5001, 'SearchPick', { NAVID = 'navE', SEQ = '50', ROOMID = '12', ARGS = '<params><param name="id">1004</param></params>' })
+eq(lastReply().DATA, '<NextScreen>EpisodesScreen</NextScreen>', 'series opens the episode list')
+eq(pending('/api/launch'), 0, 'nothing launched yet')
+-- Navigator may not pass the id to the next screen: the driver remembers it
+ReceivedFromProxy(5001, 'GetEpisodes', { NAVID = 'navE', SEQ = '51', ARGS = '' })
+eq(stub.urlRequests[#stub.urlRequests].url, 'https://api.movieofthenight.com/v4/shows/1004?country=us&series_granularity=episode&output_language=en', 'episodes requested for the country')
+respondTo('movieofthenight', 200, WEDNESDAY)
+data = lastReply().DATA
+find(data, '<List><item><title>Wednesday on Netflix</title><isHeader>true</isHeader></item>', 'list names the show and app')
+find(data, '<id>1004|1|show</id><title>Open the show in Netflix</title>', 'show page still offered')
+check(data:find('|resume', 1, true) == nil, 'no Resume row when it is not in Continue Watching')
+find(data, '<title>Season 1</title><isHeader>true</isHeader>', 'season headings')
+find(data, '<id>1004|1|2</id><title>2. Woe Is the Loneliest Number</title><subtitle>2022</subtitle>', 'episodes numbered within the season, with the year')
+find(data, '<id>1004|1|3</id><title>1. Here We Woe Again</title>', 'season 2 starts again at 1')
+check(data:find('Rent Only', 1, true) == nil, 'episodes outside Search Includes are left out')
+find(data, '<default_action>PlayEpisode</default_action><actions_list>PlayEpisode FavoriteToRoom</actions_list>', 'episodes play on tap and can be favorited')
+
+-- playing an episode: its own link, pinned to the app
+ReceivedFromProxy(5001, 'PlayEpisode', { NAVID = 'navE', SEQ = '52', ROOMID = '12', ARGS = '<params><param name="id">1004|1|4</param></params>' })
+eq(lastReply().DATA, '<NextScreen>#nowplaying</NextScreen>', 'episode plays and follows After Launch')
+launches = drainLaunches()
+eq(#launches, 1, 'one launch for the episode')
+eq(launches[1].data, '{"intentUri":"intent://www.netflix.com/watch/81577002?source=30#Intent;scheme=https;package=com.netflix.ninja;action=android.intent.action.VIEW;end"}',
+	'episode link, with source=30, pinned to Netflix')
+eq(Bridge.lastLaunched.title, 'Wednesday', 'Now Playing shows the series')
+eq(Bridge.lastLaunched.subtitle, 'S2 E2' .. DOT .. 'The Devil You Woe', 'and which episode')
+-- an episode link the app refuses falls back to the show page
+ReceivedFromProxy(5001, 'PlayEpisode', { NAVID = 'navE', SEQ = '53', ROOMID = '12', ARGS = '<params><param name="id">1004|1|1</param></params>' })
+respondTo('/api/launch', 400, '{"ok":false,"message":"no app can handle it"}')
+local fb = drainLaunches()
+check(#fb == 1 and fb[1].data:find('netflix.com/title/81231974', 1, true) ~= nil, 'a refused episode link opens the show instead')
+-- the show page row
+ReceivedFromProxy(5001, 'PlayEpisode', { NAVID = 'navE', SEQ = '54', ROOMID = '12', ARGS = '<params><param name="id">1004|1|show</param></params>' })
+launches = drainLaunches()
+find(launches[1].data, 'netflix.com/title/81231974/?source=30', 'Open the show opens the title page')
+-- cached: opening the list again costs no search request
+ReceivedFromProxy(5001, 'GetEpisodes', { NAVID = 'navE', SEQ = '55', ARGS = '<params><param name="id">1004</param></params>' })
+eq(pending('movieofthenight'), 0, 'episode list served from cache')
+find(lastReply().DATA, '<id>1004|1|5</id><title>3. Call of the Woe</title>', 'cached list complete')
+
+-- in Continue Watching: Resume first, and the episode in progress is marked
+Bridge.items = { { id = 900, package = 'com.netflix.ninja', app = 'Netflix', title = 'Wednesday', season = '2', episode = '3',
+	watchNextType = 'CONTINUE', progress = 40, positionMs = 1000, durationMs = 3000 } }
+Bridge.itemsById = { ['900'] = Bridge.items[1] }
+ReceivedFromProxy(5001, 'GetEpisodes', { NAVID = 'navE', SEQ = '56', ARGS = '<params><param name="id">1004</param></params>' })
+data = lastReply().DATA
+find(data, '<id>1004|1|resume</id><title>Resume</title>', 'Resume leads the list')
+find(data, 'S2 E3', 'Resume row names the episode')
+check(data:find('|resume', 1, true) < data:find('|show', 1, true), 'Resume comes before the show page')
+find(data, '<id>1004|1|5</id><title>3. Call of the Woe</title><subtitle>In progress</subtitle>', 'the episode in progress is marked')
+ReceivedFromProxy(5001, 'PlayEpisode', { NAVID = 'navE', SEQ = '57', ROOMID = '12', ARGS = '<params><param name="id">1004|1|resume</param></params>' })
+launches = drainLaunches()
+eq(launches[1].data, '{"id":900}', 'Resume plays the Continue Watching row')
+Bridge.items, Bridge.itemsById = {}, {}
+
+-- favorite an episode: the link itself is kept
+ReceivedFromProxy(5001, 'FavoriteToRoom', { NAVID = 'navE', SEQ = '58', ROOMID = '12',
+	ARGS = '<params><param name="screenId">EpisodesScreen</param><param name="id">1004|1|2</param></params>' })
+local favXml = lastReply().DATA
+find(favXml, '<FavoriteResponse><Title>Wednesday S1 E2</Title>', 'episode favorite named with its number')
+local favId = favXml:match('<favoriteId>(.-)</favoriteId>')
+Finder.episodeLists, Finder.episodeCache = {}, {}
+ReceivedFromProxy(5001, 'jumpToFavorite', { ROOMID = '12', ARGS = '<params><param name="id">' .. tostring(favId) .. '</param></params>' })
+launches = drainLaunches()
+find(launches[1] and launches[1].data or '', 'netflix.com/watch/81231992?source=30', 'episode favorite plays after the list expired')
+
+-- two apps: pick the app, then its episodes only
+local BEAR = '{"itemType":"show","showType":"series","id":"1002","title":"The Bear","seasons":[' ..
+	'{"itemType":"season","title":"Season 1","episodes":[' ..
+		episode('System', 2022, opt(HULU, 'subscription', 'https://www.hulu.com/watch/aaa', '') .. ',' ..
+			opt(DIS, 'subscription', 'https://www.disneyplus.com/play/bbb', ',"videoLink":"https://www.disneyplus.com/video/bbb"')) .. ',' ..
+		episode('Hands', 2022, opt(HULU, 'subscription', 'https://www.hulu.com/watch/ccc', '')) .. ']}' ..
+	']}'
+ReceivedFromProxy(5001, 'SearchPick', { NAVID = 'navE', SEQ = '60', ROOMID = '12', ARGS = '<params><param name="id">1002</param></params>' })
+eq(lastReply().DATA, '<NextScreen>WhereToWatchScreen</NextScreen>', 'series on two apps asks which app first')
+ReceivedFromProxy(5001, 'GetWhereToWatch', { NAVID = 'navE', SEQ = '61', ARGS = '' })
+local disneyRow = lastReply().DATA:match('<item><id>1002|2</id>(.-)</item>') or ''
+find(disneyRow, '<title>Disney+</title>', 'Disney+ row present')
+find(disneyRow, '<isLink>true</isLink>', 'each app is a link to its episodes')
+ReceivedFromProxy(5001, 'SearchPlay', { NAVID = 'navE', SEQ = '62', ROOMID = '12', ARGS = '<params><param name="id">1002|2</param></params>' })
+eq(lastReply().DATA, '<NextScreen>EpisodesScreen</NextScreen>', 'choosing the app opens its episodes')
+eq(pending('/api/launch'), 0, 'still nothing launched')
+ReceivedFromProxy(5001, 'GetEpisodes', { NAVID = 'navE', SEQ = '63', ARGS = '' })
+respondTo('movieofthenight', 200, BEAR)
+data = lastReply().DATA
+find(data, '<title>The Bear on Disney+</title>', 'episode list is for the chosen app')
+find(data, '<id>1002|2|1</id><title>1. System</title>', 'the episode Disney+ carries')
+check(data:find('Hands', 1, true) == nil, 'episodes only the other app carries are left out')
+ReceivedFromProxy(5001, 'PlayEpisode', { NAVID = 'navE', SEQ = '64', ROOMID = '12', ARGS = '<params><param name="id">1002|2|1</param></params>' })
+launches = drainLaunches()
+find(launches[1].data, 'intent://www.disneyplus.com/video/bbb#Intent;scheme=https;package=com.disney.disneyplus', 'a direct video link is preferred, pinned to Disney+')
+
+-- the search service cannot list episodes: the show page is still one tap away
+Finder.episodeCache = {}
+ReceivedFromProxy(5001, 'GetEpisodes', { NAVID = 'navE', SEQ = '65', ARGS = '<params><param name="id">1004</param></params>' })
+respondTo('movieofthenight', 429, '{"message":"quota"}')
+data = lastReply().DATA
+find(data, 'Episode list unavailable: Search limit reached', 'the reason is shown')
+find(data, '<id>1004|1|show</id>', 'show page offered when episodes cannot be listed')
+ReceivedFromProxy(5001, 'GetEpisodes', { NAVID = 'navE', SEQ = '66', ARGS = '<params><param name="id">1004</param></params>' })
+respondTo('movieofthenight', 200, '{"itemType":"show","showType":"series","id":"1004","title":"Wednesday"}')
+find(lastReply().DATA, 'No episode list for Netflix', 'a show without season data says so')
+-- stale ids
+ReceivedFromProxy(5001, 'PlayEpisode', { NAVID = 'navE', SEQ = '67', ROOMID = '12', ARGS = '<params><param name="id">1004|1|99</param></params>' })
+find(lastReply().ERROR or '', 'episode list has expired', 'unknown episode handled')
+ReceivedFromProxy(5001, 'GetEpisodes', { NAVID = 'navZ', SEQ = '68', ARGS = '<params><param name="id">nope</param></params>' })
+find(lastReply().ERROR or '', 'expired; search again', 'unknown show handled')
+eq(pending('/api/launch'), 0, 'no stray launches')
+
+-- Open the show mode keeps the one-tap behaviour
+Properties['Series In Search'] = 'Open the show'
+ReceivedFromProxy(5001, 'SearchPick', { NAVID = 'navE', SEQ = '70', ROOMID = '12', ARGS = '<params><param name="id">1004</param></params>' })
+eq(#drainLaunches(), 1, 'Open the show: a series on one app launches on tap')
 
 print(string.format('%d passed, %d failed', passed, failed))
 if (failed > 0) then os.exit(1) end
