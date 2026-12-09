@@ -1,0 +1,57 @@
+--- shield-bridge/app/build.gradle.kts	2026-12-09 12:24:47.757098545 +0000
++++ app/build.gradle.kts	2026-12-09 12:30:19.824959514 +0000
+@@ -45,6 +45,20 @@
+         targetCompatibility = JavaVersion.VERSION_17
+     }
+ 
++    testOptions {
++        unitTests {
++            isIncludeAndroidResources = true
++            all {
++                it.systemProperty("robolectric.graphicsMode", "NATIVE")
++                it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2/")
++                it.systemProperty("shots", System.getProperty("shots") ?: "")
++                it.systemProperty("only", System.getProperty("only") ?: "")
++                it.maxHeapSize = "2g"
++                it.outputs.upToDateWhen { false }
++            }
++        }
++    }
++
+     kotlinOptions {
+         jvmTarget = "17"
+     }
+@@ -53,4 +67,6 @@
+ dependencies {
+     // Tiny embeddable HTTP server; the whole LAN API runs on it.
+     implementation("org.nanohttpd:nanohttpd:2.3.1")
++    testImplementation("junit:junit:4.13.2")
++    testImplementation("org.robolectric:robolectric:4.14.1")
+ }
+--- shield-bridge/settings.gradle.kts	2026-12-09 12:24:47.758415783 +0000
++++ settings.gradle.kts	2026-12-09 12:30:19.825254286 +0000
+@@ -1,5 +1,6 @@
+ pluginManagement {
+     repositories {
++        maven("https://maven-central.storage-download.googleapis.com/maven2/")
+         google()
+         mavenCentral()
+         gradlePluginPortal()
+@@ -9,6 +10,7 @@
+ dependencyResolutionManagement {
+     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+     repositories {
++        maven("https://maven-central.storage-download.googleapis.com/maven2/")
+         google()
+         mavenCentral()
+     }
+--- shield-bridge/gradle.properties	2026-12-09 12:24:47.757847824 +0000
++++ gradle.properties	2026-12-09 12:30:19.825453853 +0000
+@@ -1,6 +1,6 @@
+ org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8
+ # The app uses only framework APIs plus NanoHTTPD; no AndroidX / Jetifier needed.
+-android.useAndroidX=false
++android.useAndroidX=true
+ android.enableJetifier=false
+ android.nonTransitiveRClass=true
+ kotlin.code.style=official
