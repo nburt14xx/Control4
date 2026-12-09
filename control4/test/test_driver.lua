@@ -204,6 +204,7 @@ Properties['Launch Delay (ms)'] = '0'
 ReceivedFromProxy(5001, 'GetContinue', { NAVID = 'navF', SEQ = '30', ROOMID = '12' })
 respondTo('/api/nowplaying', 200, IDLE)
 respondTo('/api/continue', 200, sampleContinue)
+Bridge.lastWakeAt, Bridge.lastLaunchAt = nil, nil
 local evBefore, wolBefore, wakeSeen = #stub.events, #stub.wol, 0
 ReceivedFromProxy(5001, 'LaunchItem', { NAVID = 'navF', SEQ = '31', ROOMID = '12', ARGS = '<params><param name="id">103</param></params>' })
 local launchBodies, launchUrls, guard = {}, {}, 0
@@ -412,7 +413,7 @@ end
 Properties['Wake on Select'] = 'Off'
 
 -- Never: no room command from anywhere, whatever After Launch says
-Properties['Select Room Source'] = 'Never'
+Properties['Select Room Source'] = 'Never (no room commands)'
 for _, after in ipairs({ 'Go to Now Playing', 'Stay on list', 'Switch to Remote' }) do
 	Properties['After Launch'] = after
 	room(555)
@@ -423,9 +424,15 @@ for _, after in ipairs({ 'Go to Now Playing', 'Stay on list', 'Switch to Remote'
 end
 Properties['After Launch'] = 'Go to Now Playing'
 -- a value this version does not know is treated as Never
-Properties['Select Room Source'] = 'Select Shield'
+for _, old in ipairs({ 'Select Shield', 'Never', '' }) do
+	Properties['Select Room Source'] = old
+	room(555)
+	eq(navLaunch('202'), 0, 'setting value "' .. old .. '" sends nothing')
+	eq(progLaunch(), 0, 'setting value "' .. old .. '": programmed launches send nothing')
+end
+Properties['Select Room Source'] = nil
 room(555)
-eq(navLaunch('202'), 0, 'an unknown setting value sends nothing')
+eq(navLaunch('202'), 0, 'a missing setting sends nothing')
 
 -- From touch screens: the room the launch came from is put on the D-pad device
 Properties['Select Room Source'] = 'From touch screens'
@@ -469,18 +476,23 @@ do
 	ProxyIds = {}
 	eq(ProxyIdFor(5002), 780, 'D-pad device id found again')
 end
--- the room's source cannot be read
+-- the room's source cannot be read: not knowing is not a reason to select
 do
 	local real = C4.GetDeviceVariable
-	C4.GetDeviceVariable = function() error('no such variable') end
-	local savedSelected = Bridge.selected
+	for _, bad in ipairs({ 'error', 'nil', 'empty', 'text' }) do
+		C4.GetDeviceVariable = function()
+			if (bad == 'error') then error('no such variable') end
+			if (bad == 'nil') then return nil end
+			if (bad == 'empty') then return '' end
+			return 'abc'
+		end
+		RoomSelects = {}
+		eq(navLaunch('212'), 0, 'room source unreadable (' .. bad .. '): no room command')
+	end
+	find(DescribeRoom(12), 'is on a source that cannot be read. Starting a show from a touch screen there sends no room command.', 'room report says so')
+	C4.GetDeviceVariable = function() return '780' end
 	RoomSelects = {}
-	Bridge.selected = { ['5002:'] = true }
-	eq(navLaunch('212'), 0, 'room source unreadable while the D-pad device reports it is selected: no room command')
-	RoomSelects = {}
-	Bridge.selected = {}
-	eq(navLaunch('213'), 1, 'room source unreadable and the D-pad device not selected: one select')
-	Bridge.selected = savedSelected
+	eq(navLaunch('213'), 0, 'the room variable as text is still recognised as the D-pad device')
 	C4.GetDeviceVariable = real
 end
 
@@ -502,6 +514,7 @@ eq(progLaunch(), 1, 'older Select Shield Bridge value: programmed launches selec
 -- a link the app refuses, retried as the app: still one launch
 Properties['Wake on Select'] = 'On'
 room(555)
+Bridge.lastWakeAt, Bridge.lastLaunchAt = nil, nil
 do
 	local n, ev, wol = selectsSent(), #stub.events, #stub.wol
 	ReceivedFromProxy(5001, 'LaunchItem', { NAVID = 'navS', SEQ = '216', ROOMID = '12', ARGS = '<params><param name="id">103</param></params>' })
@@ -526,7 +539,7 @@ do
 	find(DescribeRoom(12), 'is on Shield Bridge, the lists (device 777). Starting a show from a touch screen there moves the room to Shield Bridge Remote.', 'room report: on the lists device')
 	room(555)
 	find(DescribeRoom(12), 'is on another source (device 555). Starting a show from a touch screen there switches the room to Shield Bridge Remote.', 'room report: on another source')
-	Properties['Select Room Source'] = 'Never'
+	Properties['Select Room Source'] = 'Never (no room commands)'
 	find(DescribeRoom(12), 'is on another source (device 555). Starting a show from a touch screen there sends no room command.', 'room report: Never')
 	eq(selectsSent(), n, 'describing a room sends no room command')
 	check(PersistData.rooms and PersistData.rooms['12'] == true, 'rooms that used the lists are remembered for the report')
@@ -538,12 +551,12 @@ do
 	drain()
 	check(okTc, 'Test Connection runs')
 	local report = table.concat(printed, '\n')
-	find(report, 'Devices: Shield Bridge Remote (D-pad, the room source) = 780, Shield Bridge (lists) = 777. Select Room Source = Never', 'Test Connection names both devices and the setting')
+	find(report, 'Devices: Shield Bridge Remote (D-pad, the room source) = 780, Shield Bridge (lists) = 777. Select Room Source = Never (no room commands)', 'Test Connection names both devices and the setting')
 	find(report, 'Room 12 is on another source (device 555).', 'and reports each room')
 	eq(selectsSent(), n, 'Test Connection sends no room command')
 end
 -- a room favorite tapped on a touch screen is a launch from that room
-for _, case in ipairs({ { 'From touch screens', 1 }, { 'From touch screens and programming', 1 }, { 'Never', 0 } }) do
+for _, case in ipairs({ { 'From touch screens', 1 }, { 'From touch screens and programming', 1 }, { 'Never (no room commands)', 0 } }) do
 	Properties['Select Room Source'] = case[1]
 	room(555)
 	local n = selectsSent()
@@ -558,6 +571,152 @@ do
 	local xml = fh:read('*a')
 	fh:close()
 	find(xml, '<ui_selects_device>False</ui_selects_device>', 'opening the lists never makes the browse device the room source')
+end
+
+------------------------------------------------------------------ every way of starting something follows the same rule
+do
+	local function navItem(seq) ReceivedFromProxy(5001, 'LaunchItem', { NAVID = 'navM', SEQ = seq, ROOMID = '12', ARGS = '<params><param name="id">101</param></params>' }) end
+	local function navApp(seq) ReceivedFromProxy(5001, 'LaunchApp', { NAVID = 'navM', SEQ = seq, ROOMID = '12', ARGS = '<params><param name="id">com.netflix.ninja</param></params>' }) end
+	local function navFavorite(seq) ReceivedFromProxy(5001, 'jumpToFavorite', { NAVID = 'navM', SEQ = seq, ROOMID = '12', ARGS = '<params><param name="id">' .. favId .. '</param></params>' }) end
+	local fromTouchScreen = { { 'a Continue Watching row', navItem }, { 'an app', navApp }, { 'a room favorite', navFavorite } }
+	local fromProgramming = {
+		{ 'Resume Latest', function() ExecuteCommand('Resume Latest', { Room = '12' }) end },
+		{ 'Launch Item', function() ExecuteCommand('Launch Item', { Item = '101', Room = '12' }) end },
+		{ 'Launch App', function() ExecuteCommand('Launch App', { App = 'com.netflix.ninja', Room = '12' }) end },
+		{ 'Launch URL', function() ExecuteCommand('Launch URL', { URL = 'https://www.youtube.com/watch?v=abc', Room = '12' }) end },
+	}
+	-- none of these starts a show in a room; they must never move one
+	local neverMoves = {
+		{ 'Home', function() ReceivedFromProxy(5001, 'HOME', { NAVID = 'navM', SEQ = '1', ROOMID = '12' }) end },
+		{ 'Home on the D-pad screen', function() ReceivedFromProxy(5002, 'HOME', { ROOMID = '12' }) end },
+		{ 'the Now playing row', function() ReceivedFromProxy(5001, 'ShowNowPlaying', { NAVID = 'navM', SEQ = '2', ROOMID = '12' }) end },
+		{ 'Search on TV (Search tab)', function() PersistData.searchQuery = 'the bear' ReceivedFromProxy(5001, 'SearchGo', { NAVID = 'navM', SEQ = '3', ROOMID = '12' }) end },
+		{ 'Search on TV (results list)', function() PersistData.searchQuery = 'the bear' ReceivedFromProxy(5001, 'SearchOnTv', { NAVID = 'navM', SEQ = '4', ROOMID = '12' }) end },
+		{ 'the Search command', function() ExecuteCommand('Search', { Query = 'the bear', Room = '12' }) end },
+		{ 'a Remote tab key', function() ReceivedFromProxy(5001, 'RemoteKey', { NAVID = 'navM', SEQ = '5', ROOMID = '12', ARGS = '<params><param name="id">ENTER</param></params>' }) end },
+		{ 'a D-pad key', function() ReceivedFromProxy(5002, 'UP', { ROOMID = '12' }) end },
+		{ 'opening the list', function() ReceivedFromProxy(5001, 'GetContinue', { NAVID = 'navM', SEQ = '6', ROOMID = '12' }) end },
+		{ 'opening Apps', function() ReceivedFromProxy(5001, 'GetApps', { NAVID = 'navM', SEQ = '7', ROOMID = '12' }) end },
+		{ 'the Wake Shield command', function() ExecuteCommand('Wake Shield', {}) end },
+		{ 'Test Connection', function() local p = print print = function() end pcall(ExecuteCommand, 'LUA_ACTION', { ACTION = 'Test Connection' }) print = p end },
+	}
+	-- room 12 on another source, nothing on record; returns the room selects one action caused
+	local function selectsFor(fn)
+		RoomSelects = {}
+		stub.roomDevice[12] = 555
+		local n = selectsSent()
+		fn('400')
+		drain()
+		return selectsSent() - n
+	end
+	for _, mode in ipairs({
+		{ 'From touch screens', 1, 0 },
+		{ 'From touch screens and programming', 1, 1 },
+		{ 'Never (no room commands)', 0, 0 },
+	}) do
+		Properties['Select Room Source'] = mode[1]
+		for _, c in ipairs(fromTouchScreen) do
+			eq(selectsFor(c[2]), mode[2], mode[1] .. ': ' .. c[1] .. ' from a touch screen sends ' .. mode[2] .. ' room select(s)')
+			if (mode[2] == 1) then
+				check(lastSelect().device == 12 and lastSelect().params.deviceid == 780, mode[1] .. ': ' .. c[1] .. ' selects the D-pad device in that room')
+			end
+		end
+		for _, c in ipairs(fromProgramming) do
+			eq(selectsFor(c[2]), mode[3], mode[1] .. ': ' .. c[1] .. ' from programming sends ' .. mode[3] .. ' room select(s)')
+		end
+		for _, c in ipairs(neverMoves) do
+			eq(selectsFor(c[2]), 0, mode[1] .. ': ' .. c[1] .. ' never moves a room')
+		end
+	end
+	Properties['Select Room Source'] = 'Never (no room commands)'
+	RoomSelects = {}
+	stub.roomDevice[12] = nil
+end
+
+------------------------------------------------------------------ one launch, with Control4 reporting the selection back
+-- Director answers a room select by telling the selected device it is on. That
+-- must not wake the Shield a second time: a wake after the launch covers the
+-- app that was just started.
+do
+	local queue = {}
+	stub.onSendToDevice = function(deviceId, cmd, params)
+		if (cmd == 'SELECT_VIDEO_DEVICE') then table.insert(queue, { room = deviceId, device = params.deviceid }) end
+	end
+	-- what the system sends once the driver's handler has returned
+	local function director()
+		while (#queue > 0) do
+			local e = table.remove(queue, 1)
+			stub.roomDevice[e.room] = e.device
+			if (e.device == 780) then
+				ReceivedFromProxy(5002, 'ON', {})
+				ReceivedFromProxy(5002, 'DEVICE_SELECTED', {})
+			end
+		end
+	end
+	local function requestOrder()
+		local order = {}
+		for _, r in ipairs(stub.urlRequests) do
+			if (r.url:find('/api/wake', 1, true)) then table.insert(order, 'wake') end
+			if (r.url:find('/api/launch', 1, true)) then table.insert(order, 'launch') end
+		end
+		return table.concat(order, ' ')
+	end
+	Properties['Wake on Select'] = 'On'
+	Properties['Launch Delay (ms)'] = '0'
+	for _, mode in ipairs({ 'From touch screens', 'From touch screens and programming' }) do
+		Properties['Select Room Source'] = mode
+		RoomSelects = {}
+		stub.roomDevice[12] = 555
+		Bridge.lastWakeAt, Bridge.lastLaunchAt = nil, nil
+		stub.urlRequests = {}
+		local wol, n = #stub.wol, selectsSent()
+		ReceivedFromProxy(5001, 'LaunchApp', { NAVID = 'navD', SEQ = '300', ROOMID = '12', ARGS = '<params><param name="id">com.netflix.ninja</param></params>' })
+		director()
+		eq(requestOrder(), 'wake launch', mode .. ': one wake, before the launch, none after the room reports the selection')
+		eq(#stub.wol - wol, 1, mode .. ': one Wake-on-LAN packet for the whole launch')
+		eq(selectsSent() - n, 1, mode .. ': one room select')
+		eq(stub.roomDevice[12], 780, mode .. ': the room ends up on the D-pad device')
+		drain()
+		-- the room is now on the D-pad device: the next launch there sends no room command
+		RoomSelects = {}
+		n = selectsSent()
+		ReceivedFromProxy(5001, 'LaunchApp', { NAVID = 'navD', SEQ = '301', ROOMID = '12', ARGS = '<params><param name="id">com.netflix.ninja</param></params>' })
+		director()
+		drain()
+		eq(selectsSent() - n, 0, mode .. ': the next launch in that room sends no room command')
+		ReceivedFromProxy(5002, 'OFF', {})
+	end
+	-- a launch whose own wake was dropped (one was sent seconds earlier) still holds off the wake on select
+	Properties['Select Room Source'] = 'From touch screens'
+	RoomSelects = {}
+	stub.roomDevice[12] = 555
+	Bridge.lastLaunchAt = nil
+	Bridge.lastWakeAt = os.time() - 5
+	stub.urlRequests = {}
+	local wolHeld = #stub.wol
+	ReceivedFromProxy(5001, 'LaunchApp', { NAVID = 'navD', SEQ = '302', ROOMID = '12', ARGS = '<params><param name="id">com.netflix.ninja</param></params>' })
+	Bridge.lastWakeAt = os.time() - WAKE_HOLD_SECS - 1   -- time passes before the room reports back
+	director()
+	eq(requestOrder(), 'launch', 'no wake lands after the launch, even when the launch itself did not need to wake')
+	eq(#stub.wol - wolHeld, 0, 'and no Wake-on-LAN packet')
+	drain()
+	ReceivedFromProxy(5002, 'OFF', {})
+	-- choosing the D-pad device under Watch (no launch) wakes once
+	Bridge.lastWakeAt, Bridge.lastLaunchAt = nil, nil
+	stub.urlRequests = {}
+	local wol = #stub.wol
+	table.insert(queue, { room = 12, device = 780 })
+	director()
+	eq(requestOrder(), 'wake', 'choosing the D-pad device under Watch wakes the Shield once')
+	eq(#stub.wol - wol, 1, 'with one Wake-on-LAN packet')
+	ReceivedFromProxy(5002, 'OFF', {})
+	stub.onSendToDevice = nil
+	stub.urlRequests = {}
+	Properties['Wake on Select'] = 'Off'
+	Properties['Select Room Source'] = 'Never (no room commands)'
+	RoomSelects = {}
+	stub.roomDevice[12] = nil
+	Bridge.lastWakeAt, Bridge.lastLaunchAt = nil, nil
 end
 
 ------------------------------------------------------------------ rows property
@@ -583,34 +742,35 @@ for _, m in ipairs(stub.deviceMessages) do if (m.command == 'SELECT_VIDEO_DEVICE
 eq(selAfter, selBefore, 'Home sends no room select / power command')
 drain()
 
------------------------------------------------------------------- one-time settings move
--- an install from before 0.8.2 on Never: opening the lists used to select the source for it
-PersistData.roomSelectMoved = nil
-Properties['Select Room Source'] = 'Never'
+------------------------------------------------------------------ settings from older versions
+local function startWith(value, moved)
+	PersistData.roomSelectMoved = moved
+	Properties['Select Room Source'] = value
+	OnDriverLateInit()
+	drain()
+	return Properties['Select Room Source']
+end
 Properties['Wake on Select'] = 'On'
-OnDriverLateInit()
-drain()
-eq(Properties['Select Room Source'], 'From touch screens', 'an older Never becomes From touch screens, once')
+-- before 0.8.2 "Never" was the default, and opening the lists selected the source for it
+eq(startWith('Never', nil), 'From touch screens', 'a Never from before 0.8.2 becomes From touch screens')
 eq(Properties['Wake on Select'], 'On', 'Wake on Select is left as the installer set it')
-check(PersistData.roomSelectMoved == true, 'the move marks itself done')
--- choosing Never afterwards sticks
-Properties['Select Room Source'] = 'Never'
-OnDriverLateInit()
-drain()
-eq(Properties['Select Room Source'], 'Never', 'Never chosen afterwards is kept')
+check(PersistData.roomSelectMoved == true, 'the move is recorded')
+eq(startWith('From touch screens', true), 'From touch screens', 'and stays put on later starts')
+-- a Never chosen in 0.8.2, after that move, is a choice: it keeps its meaning
+eq(startWith('Never', true), 'Never (no room commands)', 'a Never chosen in 0.8.2 is kept as Never')
+eq(RoomSelectMode(), 'never', 'and still means no room commands')
+-- from 0.8.3 on, Never is spelled so that it can never be mistaken for the old default
+eq(startWith('Never (no room commands)', true), 'Never (no room commands)', 'Never is kept')
+eq(startWith('Never (no room commands)', nil), 'Never (no room commands)', 'Never is kept even if the saved driver state is lost')
 -- the older opt-in keeps its meaning under its new name
-PersistData.roomSelectMoved = nil
-Properties['Select Room Source'] = 'Select Shield Bridge'
-OnDriverLateInit()
-drain()
-eq(Properties['Select Room Source'], 'From touch screens and programming', 'Select Shield Bridge becomes From touch screens and programming')
+eq(startWith('Select Shield Bridge', nil), 'From touch screens and programming', 'Select Shield Bridge becomes From touch screens and programming')
+eq(startWith('Select Shield Bridge', true), 'From touch screens and programming', 'whenever it is seen')
+-- a value no version offers any more is left alone, and means no room commands
+eq(startWith('Select Shield', nil), 'Select Shield', 'an unknown value is not rewritten')
+eq(RoomSelectMode(), 'never', 'and is read as no room commands')
 -- a new install keeps its default
-PersistData.roomSelectMoved = nil
-Properties['Select Room Source'] = 'From touch screens'
-OnDriverLateInit()
-drain()
-eq(Properties['Select Room Source'], 'From touch screens', 'a new install keeps the default')
-Properties['Select Room Source'] = 'Never'
+eq(startWith('From touch screens', nil), 'From touch screens', 'a new install keeps the default')
+Properties['Select Room Source'] = 'Never (no room commands)'
 Properties['Wake on Select'] = 'Off'
 
 ------------------------------------------------------------------ search
@@ -674,8 +834,19 @@ ReceivedFromProxy(5002, 'OFF', {})
 eq(#stub.deviceMessages, nd, 'remote screen selection sends nothing to the room or the Shield driver')
 eq(#stub.wol, nw, 'no wake when Wake on Select is off')
 Properties['Wake on Select'] = 'On'
+Bridge.lastWakeAt, Bridge.lastLaunchAt = nil, nil
 ReceivedFromProxy(5002, 'DEVICE_SELECTED', {})
-eq(#stub.wol, nw + 1, 'wakes the Shield when Wake on Select is on')
+ReceivedFromProxy(5002, 'ON', {})
+eq(#stub.wol, nw + 1, 'selecting the D-pad device wakes the Shield once, though ON and DEVICE_SELECTED both arrive')
+Bridge.lastWakeAt = os.time() - WAKE_HOLD_SECS - 1
+Bridge.lastLaunchAt = os.time()
+ReceivedFromProxy(5002, 'ON', {})
+eq(#stub.wol, nw + 1, 'no wake when the selection follows a launch a moment ago')
+Bridge.lastLaunchAt = os.time() - WAKE_HOLD_SECS - 1
+ReceivedFromProxy(5002, 'ON', {})
+eq(#stub.wol, nw + 2, 'a selection well after the last launch wakes again')
+ExecuteCommand('Wake Shield', {})
+eq(#stub.wol, nw + 3, 'the Wake Shield command always wakes')
 drain()
 Properties['Wake on Select'] = 'Off'
 -- the remote screen proxy is never a relay target
@@ -1009,6 +1180,41 @@ lx = stub.proxyMessages[#stub.proxyMessages].params.DATA
 find(lx, '<title>Now playing</title><isHeader>true</isHeader></item><item><id>nowplaying</id><title>Severance</title><subtitle>Netflix \194\183 S2 E4</subtitle>',
 	'just launched: the launched show, without the other app\'s state or position')
 check(lx:find('2:00 / 10:00', 1, true) == nil and lx:find('YouTube', 1, true) == nil, 'nothing from the previous app under the launched poster')
+-- a TV search, a raw link or a launch that failed is not a "last started" show
+Bridge.lastLaunched, Bridge.nowPlaying = nil, nil
+local function leadRow()
+	ReceivedFromProxy(5001, 'GetContinue', { NAVID = 'navL', SEQ = '806', ROOMID = '14' })
+	respondTo('/api/nowplaying', 200, IDLE)
+	respondTo('/api/continue', 200, sampleContinue)
+	return stub.proxyMessages[#stub.proxyMessages].params.DATA
+end
+ExecuteCommand('Search', { Query = 'the bear' })
+drain()
+check(leadRow():find('<id>nowplaying</id>', 1, true) == nil, 'a TV search is not listed as Last started')
+ExecuteCommand('Launch URL', { URL = 'https://www.youtube.com/watch?v=abc' })
+drain()
+check(leadRow():find('<id>nowplaying</id>', 1, true) == nil, 'a raw link is not listed as Last started')
+ReceivedFromProxy(5001, 'LaunchApp', { NAVID = 'navL', SEQ = '807', ROOMID = '14', ARGS = '<params><param name="id">com.netflix.ninja</param></params>' })
+respondTo('/api/launch', 0, '', 'connection refused')
+drain()
+check(leadRow():find('<id>nowplaying</id>', 1, true) == nil, 'a launch that failed is not listed as Last started')
+ReceivedFromProxy(5001, 'LaunchApp', { NAVID = 'navL', SEQ = '808', ROOMID = '14', ARGS = '<params><param name="id">com.netflix.ninja</param></params>' })
+drain()
+find(leadRow(), '<title>Last started</title><isHeader>true</isHeader></item><item><id>nowplaying</id><title>Netflix</title>', 'an app that did start is')
+-- only the app refusing a link is a reason to try another target
+Bridge.items = JSON.decode(sampleContinue).items
+Bridge.itemsById = {}
+for _, it in ipairs(Bridge.items) do Bridge.itemsById[tostring(it.id)] = it end
+for _, case in ipairs({ { 401, '{"ok":false,"error":"missing or wrong api key"}', nil, 0 }, { 0, '', 'connection refused', 0 }, { 400, '{"ok":false,"message":"no app can handle it"}', nil, 1 } }) do
+	stub.urlRequests = {}
+	ReceivedFromProxy(5001, 'LaunchItem', { NAVID = 'navL', SEQ = '809', ROOMID = '14', ARGS = '<params><param name="id">103</param></params>' })
+	respondTo('/api/launch', case[1], case[2], case[3])
+	local retries = 0
+	for _, r in ipairs(stub.urlRequests) do if (r.url:find('/api/launch', 1, true)) then retries = retries + 1 end end
+	eq(retries, case[4], 'HTTP ' .. case[1] .. ' on a launch: ' .. case[4] .. ' retry with another target')
+	if (case[1] == 401) then find(Properties['Bridge Status'], 'HTTP 401: missing or wrong api key', 'a wrong API key is reported as such') end
+	drain()
+end
 Bridge.lastLaunched = nil
 Bridge.nowPlaying = nil
 
@@ -1117,7 +1323,7 @@ do
 	end
 	offered('Select Room Source', ROOM_SELECT_NAV)
 	offered('Select Room Source', ROOM_SELECT_ALL)
-	offered('Select Room Source', 'Never')
+	offered('Select Room Source', ROOM_SELECT_NEVER)
 	offered('After Launch', 'Go to Now Playing')
 	offered('After Launch', 'Stay on list')
 	offered('Series In Search', 'Show episodes')

@@ -7,7 +7,7 @@
   <model>Shield TV - Continue Watching</model>
   <created>11/18/2025 12:00 AM</created>
   <modified>12/09/2026 12:00 AM</modified>
-  <version>18</version>
+  <version>19</version>
   <control>lua_gen</control>
   <controlmethod>ip</controlmethod>
   <driver>DriverWorks</driver>
@@ -74,11 +74,11 @@
         <items>
           <item>From touch screens</item>
           <item>From touch screens and programming</item>
-          <item>Never</item>
+          <item>Never (no room commands)</item>
         </items>
         <default>From touch screens</default>
         <readonly>false</readonly>
-        <tooltip>When the driver puts a room on Shield Bridge Remote, the room's Shield source with the D-pad. From touch screens: when a show, app or favorite is started from a touch screen or the app in that room. And programming: also for Resume Latest and the Launch commands with a Room. Never: no room command at all; choose Shield Bridge Remote under Watch yourself. A room that is already on Shield Bridge Remote is never selected again.</tooltip>
+        <tooltip>When the driver puts a room on Shield Bridge Remote, the room's Shield source with the D-pad. From touch screens: when a show, app or favorite is started from a touch screen or the app in that room. And programming: also for Resume Latest and the Launch commands with a Room. Never: no room command at all; choose Shield Bridge Remote under Watch yourself. A room that reports it is already on Shield Bridge Remote is not selected again, and nothing is sent when the room's source cannot be read.</tooltip>
       </property>
       <property>
         <name>Launch Delay (ms)</name>

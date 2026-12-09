@@ -57,11 +57,14 @@
         </activity>
 
         <!-- Invisible activity used only to wake the display (/api/wake). -->
+        <!-- Its own task: started from the service, it must never bring the
+             setup screen's task (MainActivity) to the front. -->
         <activity
             android:name=".WakeActivity"
             android:excludeFromRecents="true"
             android:exported="false"
             android:noHistory="true"
+            android:taskAffinity="dev.shieldbridge.wake"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <service

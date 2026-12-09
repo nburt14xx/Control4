@@ -127,10 +127,22 @@ Behaviour worth knowing:
   **Continue Watching** and it resumes where it stopped. Starting a show, an
   app or a room favorite from a touch screen also puts that room on Shield
   Bridge Remote if it is not already there (*Select Room Source* = From touch
-  screens, the default). A room already on Shield Bridge Remote is never
-  selected again, and a room gets at most one select every ten seconds.
-  *Select Room Source* = Never sends no room command at all: choose Shield
-  Bridge Remote under Watch yourself.
+  screens, the default). A room that reports it is already on Shield Bridge
+  Remote is not selected again, a room gets at most one select every ten
+  seconds, and nothing is sent when the room's source cannot be read.
+  *Select Room Source* = Never (no room commands) sends no room command at
+  all: choose Shield Bridge Remote under Watch yourself.
+- **Updating from a version before 0.8.2.** Those versions relied on Control4
+  selecting the source when the lists were opened, and stored *Select Room
+  Source* = Never by default. On the first start that Never becomes **From
+  touch screens**, and the Lua output says so, because otherwise starting a
+  show would no longer bring the room to the Shield. Choose **Never (no room
+  commands)** afterwards if you want the driver to leave rooms alone; that
+  choice is kept. An older *Select Shield Bridge* becomes *From touch screens
+  and programming*.
+- With *Wake on Select* = On the Shield is woken when Shield Bridge Remote is
+  selected or something is launched, once: a launch that also switches the
+  room does not wake it a second time.
 - While something is playing or paused, the Continue Watching list starts with
   a **Now playing** row: the live thumbnail, title, app and position. When the
   Shield reports nothing (no Notification access, or an app that publishes

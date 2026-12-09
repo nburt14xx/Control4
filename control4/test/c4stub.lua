@@ -85,6 +85,9 @@ end
 function C4:SendToDevice(deviceId, strCommand, tParams)
 	record("SendToDevice", deviceId, strCommand)
 	table.insert(stub.deviceMessages, { device = deviceId, command = strCommand, params = tParams })
+	-- A test can play Director: the hook sees every command and may queue what
+	-- the system would send back (see stub.roomReacts in the tests).
+	if (stub.onSendToDevice) then stub.onSendToDevice(deviceId, strCommand, tParams) end
 end
 
 function C4:UpdateProperty(name, value)

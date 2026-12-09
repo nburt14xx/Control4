@@ -12,7 +12,7 @@ control driver (Shield Control Device ID), which can live in any room.
 Lua 5.1 (Control4 DriverWorks).
 --]]
 
-DRIVER_VERSION = "0.8.2"
+DRIVER_VERSION = "0.8.3"
 
 MSP_PROXY = 5001          -- media_service proxy binding: browse, search, poster Now Playing
 REMOTE_PROXY = 5002       -- media_player proxy binding: Control4's native D-pad screen, the room's main source
@@ -623,7 +623,17 @@ function ShieldMac()
 	return mac
 end
 
-function WakeShield()
+WAKE_HOLD_SECS = 15
+
+-- Wakes the Shield: Wake-on-LAN plus a wake request to the app. A second wake
+-- within a few seconds is dropped unless forced (ON and DEVICE_SELECTED both
+-- arrive for one selection).
+function WakeShield(force)
+	if (not force and Bridge.lastWakeAt and (os.time() - Bridge.lastWakeAt) < WAKE_HOLD_SECS) then
+		dbg('wake skipped: one was sent ' .. (os.time() - Bridge.lastWakeAt) .. ' s ago')
+		return false
+	end
+	Bridge.lastWakeAt = os.time()
 	local mac = ShieldMac()
 	if (mac) then
 		dbg('WOL to ' .. mac)
@@ -634,6 +644,20 @@ function WakeShield()
 	-- next request on the same connection: the launch that followed a wake
 	-- failed with 'HTTP verb {}POST unhandled'.
 	BridgeRequest('GET', '/api/wake', nil, nil)
+	return true
+end
+
+-- A source being selected wakes the Shield, but not when that selection is the
+-- result of a launch a moment ago: the launch has already woken it, and a wake
+-- arriving after the launch puts the app's wake screen on top of what was
+-- just started.
+function WakeOnSelect()
+	if ((Properties['Wake on Select'] or 'Off') ~= 'On') then return false end
+	if (Bridge.lastLaunchAt and (os.time() - Bridge.lastLaunchAt) < WAKE_HOLD_SECS) then
+		dbg('no wake on select: a launch was sent ' .. (os.time() - Bridge.lastLaunchAt) .. ' s ago')
+		return false
+	end
+	return WakeShield()
 end
 
 -- Device id of the proxy on one of this driver's proxy bindings. With two
@@ -671,6 +695,7 @@ end
 -- room; a launch is what puts the room on the Shield.
 ROOM_SELECT_NAV = 'From touch screens'
 ROOM_SELECT_ALL = 'From touch screens and programming'
+ROOM_SELECT_NEVER = 'Never (no room commands)'
 SELECT_HOLD_SECS = 10
 RoomSelects = RoomSelects or {}     -- [roomId] = when the last room select was sent
 
@@ -684,19 +709,13 @@ function RoomSelectMode()
 	return 'never'
 end
 
-local function remoteReportedSelected()
-	for k, _ in pairs(Bridge.selected or {}) do
-		if (k:find('^' .. REMOTE_PROXY .. ':')) then return true end
-	end
-	return false
-end
-
 -- Puts a room on the D-pad device unless it is already there. This is the only
 -- place that sends a room command. Selecting the source a room is already on
 -- makes Control4 run the room's power-on sequence again, which flips a display
--- on an IR power toggle, so nothing is sent when the room reports this driver
--- as its source, and at most one select goes to a room every few seconds (the
--- room variable lags behind a select that was just sent).
+-- on an IR power toggle. So nothing is sent when the room reports this driver
+-- as its source, nothing when the room's source cannot be read, and at most
+-- one select goes to a room every few seconds (the room variable lags behind a
+-- select that was just sent).
 function PutRoomOnRemote(roomId)
 	roomId = tonumber(roomId)
 	if (not roomId or roomId == 0) then return false end
@@ -713,9 +732,13 @@ function PutRoomOnRemote(roomId)
 		dbg('room ' .. roomId .. ' is already on Shield Bridge Remote (' .. remoteId .. '); no room command')
 		return true
 	end
-	if (current == nil and remoteReportedSelected()) then
-		dbg('room ' .. roomId .. ": cannot read the room's source, and Shield Bridge Remote reports it is selected; no room command")
-		return true
+	if (current == nil) then
+		-- Not knowing is not a reason to select: the room may already be here.
+		if (not Bridge.roomUnreadableNoted) then
+			Bridge.roomUnreadableNoted = true
+			print('Shield Bridge: cannot read what room ' .. roomId .. ' is on, so no room command was sent. Choose Shield Bridge Remote under Watch.')
+		end
+		return false
 	end
 	local last = RoomSelects[roomId]
 	if (last and (os.time() - last) < SELECT_HOLD_SECS) then
@@ -737,7 +760,7 @@ function DescribeRoom(roomId)
 	local current = RoomCurrentDevice(roomId)
 	local on, effect
 	if (current == nil) then
-		on, effect = 'a source that cannot be read', 'may send one room select for Shield Bridge Remote'
+		on, effect = 'a source that cannot be read', 'sends no room command'
 	elseif (current == remoteId or current == tonumber(C4:GetDeviceID())) then
 		on, effect = 'Shield Bridge Remote (device ' .. current .. ')', 'sends no room command'
 	elseif (current == 0) then
@@ -760,7 +783,7 @@ end
 -- Core launch path used by Navigator actions, favorites and programming.
 -- target = { id = <watch next row id> } | { package = ... } | { url = ... } | { intentUri = ... }
 -- display = { title, subtitle, art } for Now Playing / variables.
-function SendLaunch(target, onResult)
+function SendLaunch(target, onResult, display)
 	local qs = {}
 	for _, k in ipairs({ 'id', 'package', 'url', 'intentUri' }) do
 		if (target[k] ~= nil and target[k] ~= '') then
@@ -769,11 +792,12 @@ function SendLaunch(target, onResult)
 	end
 	local path = '/api/launch'
 	if (#qs > 0) then path = path .. '?' .. table.concat(qs, '&') end
-	BridgeRequest('POST', path, target, function(err, data)
+	BridgeRequest('POST', path, target, function(err, data, code)
+		if (display) then display.failed = (err ~= nil) or nil end
 		if (err) then
 			print('Shield Bridge: launch failed: ' .. tostring(err))
 			C4:UpdateProperty('Bridge Status', 'Launch failed: ' .. tostring(err))
-			if (onResult) then onResult(false, err) end
+			if (onResult) then onResult(false, err, code) end
 			return
 		end
 		dbg('launch ok: ' .. tostring(type(data) == 'table' and data.message or data))
@@ -781,6 +805,13 @@ function SendLaunch(target, onResult)
 		C4:UpdateProperty('Bridge Status', 'Online')
 		if (onResult) then onResult(true) end
 	end)
+end
+
+-- The app answers 400 when it would not open what it was asked to. Only then
+-- is another target worth trying; a wrong API key or an unreachable Shield
+-- fails the same way whatever the target.
+function AppRefused(ok, code)
+	return (not ok) and tonumber(code) == 400
 end
 
 -- What Now Playing shows for a launch. announce = false for a second attempt
@@ -806,15 +837,16 @@ function LaunchOnShield(target, display, roomId, onResult)
 	if ((Properties['Wake on Select'] or 'Off') == 'On') then
 		WakeShield()
 	end
+	Bridge.lastLaunchAt = os.time()
 	local delay = tonumber(Properties['Launch Delay (ms)']) or 0
 	if (delay > 0) then
 		KillTimer('launch')
 		Timer.launch = C4:SetTimer(delay, function(timer)
 			Timer.launch = nil
-			SendLaunch(target, onResult)
+			SendLaunch(target, onResult, display)
 		end)
 	else
-		SendLaunch(target, onResult)
+		SendLaunch(target, onResult, display)
 	end
 	if (display) then SetLaunched(display, true) end
 end
@@ -824,7 +856,7 @@ end
 -- the request goes out (and Now Playing changes if the retry opens something
 -- else).
 function RelaunchOnShield(target, display, onResult)
-	SendLaunch(target, onResult)
+	SendLaunch(target, onResult, display or Bridge.lastLaunched)
 	if (display) then SetLaunched(display, false) end
 end
 
@@ -842,8 +874,8 @@ end
 function LaunchItemById(id, roomId)
 	local item = Bridge.itemsById[tostring(id)]
 	local display = item and DisplayForItem(item) or { title = 'Item ' .. tostring(id), app = '' }
-	LaunchOnShield({ id = tonumber(id) or id }, display, roomId, function(ok, err)
-		if (ok) then return end
+	LaunchOnShield({ id = tonumber(id) or id }, display, roomId, function(ok, err, code)
+		if (not AppRefused(ok, code)) then return end
 		-- The app refused the resume deep link. Open the app itself so the user
 		-- is not left on a black input; the room is already selected and awake.
 		if (item and item.package and item.package ~= '') then
@@ -1170,6 +1202,9 @@ function NowPlayingRowXml()
 	local np = Bridge.nowPlaying
 	local d = CurrentDisplay()
 	if (not d or trim(d.title) == '') then return nil end
+	-- "Last started" is for shows and apps that did start, not for a TV search,
+	-- a raw link or a launch that failed
+	if (not np and (d.transient or d.failed)) then return nil end
 	local parts = {}
 	if (trim(d.subtitle) ~= '') then table.insert(parts, d.subtitle) end
 	if (np and d.live) then
@@ -1411,7 +1446,7 @@ function DoSearch(query, target, roomId)
 	dbg('search "' .. query .. '" in ' .. label)
 	-- Search is a lookup, not a source change: never select the room or touch
 	-- power (roomId is intentionally dropped). Results appear on the TV.
-	LaunchOnShield(t, { title = 'Search: ' .. query, app = 'Search' }, nil)
+	LaunchOnShield(t, { title = 'Search: ' .. query, app = 'Search', transient = true }, nil)
 	return true
 end
 
@@ -1497,7 +1532,7 @@ function RFP.GetQueue(tParams, args, idBinding)
 end
 
 function RFP.DEVICE_SELECTED(tParams, args, idBinding)
-	if ((Properties['Wake on Select'] or 'Off') == 'On') then WakeShield() end
+	WakeOnSelect()
 	FetchContinue(nil)
 	UpdateMediaInfo()
 	UpdateDashboard()
@@ -1550,7 +1585,7 @@ end
 -- relayed to the Shield Control Device exactly like the browse screen's.
 function HandleRemoteProxy(strCommand, tParams)
 	if (strCommand == 'ON' or strCommand == 'DEVICE_SELECTED') then
-		if ((Properties['Wake on Select'] or 'Off') == 'On') then WakeShield() end
+		WakeOnSelect()
 		SetSelected(REMOTE_PROXY, tParams, true)
 		-- a screen that has just opened has not seen the current picture
 		SendRemoteNowPlaying(CurrentDisplay(), true)
@@ -1985,8 +2020,8 @@ function LaunchShowOption(show, e, roomId, isRetry)
 		app = e.appLabel or e.serviceName, art = ShowPoster(show), id = 'search:' .. tostring(show.id), package = e.package }
 	local intentUri = UrlToAppIntent(url, e.package)
 	local target = intentUri and { intentUri = intentUri } or { package = e.package }
-	local function refused(ok, err)
-		if (ok or not intentUri) then return end
+	local function refused(ok, err, code)
+		if (not intentUri or not AppRefused(ok, code)) then return end
 		print('Shield Bridge: ' .. tostring(e.appLabel or e.serviceName) .. ' would not open that title (' ..
 			tostring(err) .. '); opening the app instead')
 		RelaunchOnShield({ package = e.package })
@@ -2226,8 +2261,8 @@ function LaunchEpisode(show, e, ep, roomId)
 	local intentUri = EpisodeIntent(e, ep)
 	local display = EpisodeDisplay(show, e, ep)
 	local target = intentUri and { intentUri = intentUri } or { package = e.package }
-	LaunchOnShield(target, display, roomId, function(ok, err)
-		if (ok or not intentUri) then return end
+	LaunchOnShield(target, display, roomId, function(ok, err, code)
+		if (not intentUri or not AppRefused(ok, code)) then return end
 		print('Shield Bridge: ' .. tostring(display.app) .. ' would not open that episode (' .. tostring(err) ..
 			'); opening the show instead')
 		LaunchShowOption(show, e, roomId, true)
@@ -2374,7 +2409,7 @@ end
 function EC.Launch_URL(tParams)
 	local url = trim(tParams.URL)
 	if (url == '') then return end
-	LaunchOnShield({ url = url }, { title = url, app = '' }, tParams.Room)
+	LaunchOnShield({ url = url }, { title = url, app = '', transient = true }, tParams.Room)
 end
 
 function EC.Search(tParams)
@@ -2385,7 +2420,7 @@ function EC.Search(tParams)
 end
 
 function EC.Wake_Shield(tParams)
-	WakeShield()
+	WakeShield(true)
 end
 
 function EC.Refresh(tParams)
@@ -2571,6 +2606,30 @@ end
 function OnDriverInit()
 end
 
+-- Settings stored by versions before 0.8.2. Until 0.8, opening the lists put
+-- the room on the Shield by itself; now a launch does. So the "Never" those
+-- versions stored (their default) becomes "From touch screens", and says so in
+-- the Lua output. It is recognised by its old spelling, which this version no
+-- longer offers: a Never chosen in 0.8.2 or later is kept, whatever happens to
+-- the driver's saved state.
+function MoveRoomSelectSetting()
+	local v = Properties['Select Room Source']
+	if (v == 'Select Shield Bridge') then
+		C4:UpdateProperty('Select Room Source', ROOM_SELECT_ALL)
+	elseif (v == 'Never') then
+		if (PersistData.roomSelectMoved) then
+			-- chosen in 0.8.2, after the move: it means what it says
+			C4:UpdateProperty('Select Room Source', ROOM_SELECT_NEVER)
+		else
+			C4:UpdateProperty('Select Room Source', ROOM_SELECT_NAV)
+			print('Shield Bridge: Select Room Source was "Never" and is now "' .. ROOM_SELECT_NAV .. '". Opening the lists no longer selects the source, so starting a show from a touch screen now puts that room on Shield Bridge Remote, unless it is already there. Choose "' .. ROOM_SELECT_NEVER .. '" to stop the driver switching rooms.')
+		end
+	elseif (v ~= ROOM_SELECT_NAV and v ~= ROOM_SELECT_ALL and v ~= ROOM_SELECT_NEVER) then
+		print('Shield Bridge: Select Room Source holds "' .. tostring(v) .. '", which this version reads as no room commands. Choose one of its three settings.')
+	end
+	PersistData.roomSelectMoved = true
+end
+
 function OnDriverLateInit()
 	KillAllTimers()
 	pcall(function() C4:urlSetTimeout(8) end)
@@ -2579,20 +2638,7 @@ function OnDriverLateInit()
 	C4:AddVariable('BRIDGE_ONLINE', 'false', 'STRING', true, false)
 	C4:UpdateProperty('Driver Version', DRIVER_VERSION)
 	CheckDriverFile()
-	-- One-time settings move for installs from before 0.8.2. Until 0.8, opening
-	-- the lists put the room on the Shield by itself; now a launch does. So an
-	-- older "Never" becomes "From touch screens" once. Setting it to Never
-	-- afterwards sticks: the driver then sends no room command at all.
-	if (not PersistData.roomSelectMoved) then
-		local v = Properties['Select Room Source']
-		if (v == 'Select Shield Bridge') then
-			C4:UpdateProperty('Select Room Source', ROOM_SELECT_ALL)
-		elseif (v ~= ROOM_SELECT_NAV and v ~= ROOM_SELECT_ALL) then
-			C4:UpdateProperty('Select Room Source', ROOM_SELECT_NAV)
-			print('Shield Bridge: Select Room Source is now "' .. ROOM_SELECT_NAV .. '". Starting a show from a touch screen puts that room on Shield Bridge Remote, unless it is already there. Set it to Never to stop the driver switching rooms.')
-		end
-		PersistData.roomSelectMoved = true
-	end
+	MoveRoomSelectSetting()
 	for name, _ in pairs(Properties) do
 		OnPropertyChanged(name)
 	end

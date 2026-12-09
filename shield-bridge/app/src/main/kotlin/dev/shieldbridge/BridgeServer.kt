@@ -42,7 +42,7 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
     private val startedAt = System.currentTimeMillis()
 
     companion object {
-        const val VERSION = "0.2.1"
+        const val VERSION = "0.2.2"
         private const val JSON = "application/json; charset=utf-8"
     }
 
@@ -55,9 +55,9 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
     }
 
     private fun route(session: IHTTPSession): Response {
-        // Read the body before anything else, whatever the path. NanoHTTPD
-        // leaves an unread body on a keep-alive connection and then parses it
-        // as the start of the next request, which fails with
+        // Read a POST or PUT body before anything else, whatever the path.
+        // NanoHTTPD leaves an unread body on a keep-alive connection and then
+        // parses it as the start of the next request, which fails with
         // "HTTP verb {}POST unhandled".
         val body = body(session)
         val uri = session.uri.trimEnd('/').ifEmpty { "/" }
@@ -350,6 +350,9 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
         var detail = ""
         try {
             val pm = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
+            // Already awake: leave the screen alone. The wake activity would
+            // land on top of whatever is playing, and can pause it.
+            if (pm.isInteractive) return ok(JSONObject().put("message", "already awake"))
             @Suppress("DEPRECATION")
             val wl = pm.newWakeLock(
                 PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE,

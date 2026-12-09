@@ -461,9 +461,15 @@ Properties['Search Country'] = 'ca'
 FetchEpisodes('1004', function(err, full) if (not err and full) then got = got + 1 end end)
 check(respondTo('country=ca', 200, WEDNESDAY) ~= nil, 'another country fetches its own episode list')
 eq(got, 3, 'all three lookups answered')
--- and changing the property drops what was cached
+-- and changing the property drops what was cached, including lists already on a screen
+Properties['Search Country'] = 'us'
+ReceivedFromProxy(5001, 'GetEpisodes', { NAVID = 'navE', SEQ = '79', ARGS = '<params><param name="id">1004</param></params>' })
+check(next(Finder.episodeCache) ~= nil and next(Finder.episodeLists) ~= nil, 'an open episode list is cached')
 OnPropertyChanged('Search Country')
-check(next(Finder.episodeCache) == nil and next(Finder.episodeLists) == nil, 'changing Search Country clears the episode cache')
+check(next(Finder.episodeCache) == nil and next(Finder.episodeLists) == nil, 'changing Search Country clears the episode cache and the open lists')
+ReceivedFromProxy(5001, 'PlayEpisode', { NAVID = 'navE', SEQ = '79b', ROOMID = '12', ARGS = '<params><param name="id">1004|1|2</param></params>' })
+find(lastReply().ERROR or '', 'episode list has expired', 'an episode from a cleared list is refused with a reply')
+eq(pending('/api/launch'), 0, 'and launches nothing')
 Properties['Search Country'] = 'us'
 OnPropertyChanged('Search Country')
 RememberShows(JSON.decode(SEARCH_JSON))
@@ -490,6 +496,73 @@ drainLaunches()
 eq(Bridge.lastLaunched.subtitle, 'Specials E1' .. DOT .. 'Behind the Scenes', 'a special is labelled by its season name')
 Bridge.items, Bridge.itemsById = {}, {}
 Finder.episodeCache, Finder.episodeLists = {}, {}
+
+-- search launches follow the same room rule as everything else, and a refused link is still one launch
+do
+	local function selects()
+		local n = 0
+		for _, m in ipairs(stub.deviceMessages) do if (m.command == 'SELECT_VIDEO_DEVICE') then n = n + 1 end end
+		return n
+	end
+	-- one action in room 12 (on another source); refuse the first `refusals` launch requests
+	local function run(fn, refusals)
+		RoomSelects = {}
+		stub.roomDevice[12] = 555
+		Bridge.lastWakeAt, Bridge.lastLaunchAt = nil, nil
+		stub.urlRequests = {}
+		local before = { selects = selects(), events = #stub.events, wol = #stub.wol }
+		fn()
+		local launches = 0
+		while (pending('/api/launch') > 0) do
+			launches = launches + 1
+			if (launches <= (refusals or 0)) then
+				respondTo('/api/launch', 400, '{"ok":false,"message":"no app can handle it"}')
+			else
+				respondTo('/api/launch', 200, '{"ok":true,"message":"launched"}')
+			end
+		end
+		local wakes = 0
+		for _, r in ipairs(stub.urlRequests) do if (r.url:find('/api/wake', 1, true)) then wakes = wakes + 1 end end
+		stub.urlRequests = {}
+		return { selects = selects() - before.selects, events = #stub.events - before.events, wol = #stub.wol - before.wol, wakes = wakes, launches = launches }
+	end
+	Finder.episodeCache, Finder.episodeLists = {}, {}
+	RememberShows(JSON.decode(SEARCH_JSON))
+	ReceivedFromProxy(5001, 'GetEpisodes', { NAVID = 'navE', SEQ = '84', ARGS = '<params><param name="id">1004</param></params>' })
+	respondTo('movieofthenight', 200, WEDNESDAY)
+	local actions = {
+		{ 'a movie result', function() ReceivedFromProxy(5001, 'SearchPick', { NAVID = 'navE', SEQ = '85', ROOMID = '12', ARGS = '<params><param name="id">1001</param></params>' }) end, 2 },
+		{ 'a Where to watch choice', function()
+			Properties['Series In Search'] = 'Open the show'
+			ReceivedFromProxy(5001, 'SearchPlay', { NAVID = 'navE', SEQ = '86', ROOMID = '12', ARGS = '<params><param name="id">1002|2</param></params>' })
+			Properties['Series In Search'] = 'Show episodes'
+		end, 2 },
+		{ 'an episode', function() ReceivedFromProxy(5001, 'PlayEpisode', { NAVID = 'navE', SEQ = '87', ROOMID = '12', ARGS = '<params><param name="id">1004|1|2</param></params>' }) end, 3 },
+		{ 'the show page row', function() ReceivedFromProxy(5001, 'PlayEpisode', { NAVID = 'navE', SEQ = '88', ROOMID = '12', ARGS = '<params><param name="id">1004|1|show</param></params>' }) end, 2 },
+	}
+	Properties['Wake on Select'] = 'On'
+	Properties['Shield MAC Address'] = '00:04:4b:aa:bb:cc'   -- so Wake-on-LAN packets are counted too
+	for _, mode in ipairs({ { 'From touch screens', 1 }, { 'From touch screens and programming', 1 }, { 'Never (no room commands)', 0 } }) do
+		Properties['Select Room Source'] = mode[1]
+		for _, a in ipairs(actions) do
+			local r = run(a[2], 0)
+			eq(r.selects, mode[2], mode[1] .. ': ' .. a[1] .. ' sends ' .. mode[2] .. ' room select(s)')
+			eq(r.launches, 1, mode[1] .. ': ' .. a[1] .. ' is one launch request')
+			check(r.events == 1 and r.wol == 1 and r.wakes == 1, mode[1] .. ': ' .. a[1] .. ' announces once and wakes once (events ' .. r.events .. ', wol ' .. r.wol .. ', wakes ' .. r.wakes .. ')')
+			-- every link refused: each fallback is tried, and it is still one launch
+			r = run(a[2], 9)
+			eq(r.launches, a[3], mode[1] .. ': ' .. a[1] .. ' refused tries ' .. a[3] .. ' targets in all')
+			eq(r.selects, mode[2], mode[1] .. ': ' .. a[1] .. ' refused still sends ' .. mode[2] .. ' room select(s)')
+			check(r.events == 1 and r.wol == 1 and r.wakes == 1, mode[1] .. ': ' .. a[1] .. ' refused still announces once and wakes once (events ' .. r.events .. ', wol ' .. r.wol .. ', wakes ' .. r.wakes .. ')')
+		end
+	end
+	Properties['Wake on Select'] = 'Off'
+	Properties['Shield MAC Address'] = nil
+	Properties['Select Room Source'] = 'Never (no room commands)'
+	RoomSelects = {}
+	stub.roomDevice[12] = nil
+	Bridge.lastWakeAt, Bridge.lastLaunchAt = nil, nil
+end
 
 -- Open the show mode keeps the one-tap behaviour
 Properties['Series In Search'] = 'Open the show'

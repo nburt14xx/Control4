@@ -113,8 +113,9 @@ curl -X POST http://192.168.1.50:8765/api/launch -H 'Content-Type: application/j
 curl 'http://192.168.1.50:8765/api/launch?url=https://www.youtube.com/watch?v=dQw4w9WgXcQ'
 ```
 
-Response `{"ok":true,"message":"launched","launched":"..."}` or `400` with an
-`error`. The message carries a warning when 'Display over other apps' is not
+Response `{"ok":true,"message":"launched","launched":"..."}`, or `400` with
+`"ok":false` and the reason in `message` when the app could not open what was
+asked. The message carries a warning when 'Display over other apps' is not
 granted, because Android then silently drops background launches.
 
 ## GET /api/nowplaying
@@ -144,11 +145,14 @@ cache busting.
 
 ## GET or POST /api/wake
 
-Clients should use GET, or a POST with no body: app versions up to 0.2.0 did
-not read a body sent here, and the unread bytes broke the next request on the
-same connection (`HTTP verb {}POST unhandled`). 0.2.1 reads the body of every
-request.
+Send it without a body. App versions up to 0.2.0 did not read a body sent
+here, and the unread bytes broke the next request on the same connection
+(`HTTP verb {}POST unhandled`). From 0.2.1 the app reads the body of every POST
+and PUT, whatever the path; a body on any other method is still left unread.
 
 Best-effort display wake: acquires a short wake lock and shows a transparent
-activity that asks for the screen to turn on. Pair it with Wake-on-LAN from the
-Control4 side for a Shield in deep standby.
+activity that asks for the screen to turn on. From 0.2.2 it does nothing when
+the Shield is already awake (`"message":"already awake"`), so a wake can no
+longer cover or pause what is playing, and the wake activity runs in its own
+task. Pair it with Wake-on-LAN from the Control4 side for a Shield in deep
+standby.
