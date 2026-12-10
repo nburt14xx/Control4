@@ -1,11 +1,143 @@
 # Shield Bridge handoff
 
 Written 9 December 2026, at driver 0.8.3 (commit `de95ffd`, release `build-72`).
+**Updated 10 December 2026, at `shield_bridge2` 1.0.6 and app 0.2.3.** Start
+with **section 0**. It covers everything since 9 December. Sections 1 to 13
+describe the project as it stood at 0.8.3 and are kept as history and
+background. Where they are now out of date, an *Update* note says so.
 Branch: `claude/control4-roku-shield-integration-y0555d`.
 
 Read this first if you are picking the project up, whether you're a person or a
 new Claude session. It explains what we are building, how it got to where it is,
 what works, what doesn't and why, what we learned, and where it goes next.
+
+---
+
+## 0. Where we are now (10 December 2026)
+
+### 0.1 The short version
+
+- **One new driver, `shield_bridge2.c4z`, replaces `shield_bridge.c4z`.** It
+  holds two devices:
+  - **Shield Bridge** (Media Service, proxy 5001): lists, search, Now Playing
+    with the poster, and Room Favorites. It is the room's source again
+    (`ui_selects_device` True, as in 0.7.1).
+  - **Shield Control** (UI Button, proxy 5003): the web-page D-pad. It is its
+    own button on the room's Watch menu.
+
+  **Shield Bridge Remote**, the media player device, is gone. That's why the
+  file has a new name: Control4 can't remove a device in an update (7.6), so
+  this was a one-time re-add in Composer.
+- **The latest build is 1.0.6** (`driver.xml` version 7):
+  `/mnt/project-files/driver-shield_bridge2-1.0.6/shield_bridge2.c4z`. Nick
+  installed 1.0.5. 1.0.6 was handed over on 10 Dec at 22:45 UTC and hasn't been
+  confirmed on the system yet.
+- **The app is 0.2.3** (build-74): Now Playing prefers the app that is
+  starting over an old paused session. It's built on 0.2.2, so **bug 8.1, the
+  screensaver wake bug, is still in it**. If the Shield stays behind the
+  screensaver after a launch, go back to build-70 (0.2.1).
+- **No driver or room command is ever sent on the driver's own initiative.**
+  Ground rule 1 holds in every build since 0.9.0.
+
+### 0.2 Where the code is (read this before changing anything)
+
+**The `shield_bridge2` source is not in the GitHub repo.** It was committed
+only in other Claude sessions' containers, on branch
+`claude/project-thread-qsi9en`, and never pushed. Those containers are
+temporary.
+
+| What | Where |
+|---|---|
+| `shield_bridge2` 1.0.0 to 1.0.6, built | `/mnt/project-files/driver-shield_bridge2*/shield_bridge2.c4z` (project files, not git) |
+| `shield_bridge2` source | **Only inside the c4z**: unzip it to get `driver.lua`, `driver.xml`, `www/control.html`, `www/documentation/index.html` and `icons/` |
+| The 1.0.6 Now Playing scenario test | `/mnt/project-files/driver-shield_bridge2-1.0.6/nowplaying_scenario_test.lua` |
+| `test_bridge2.lua`, the `shield_bridge2` mutation and build-script changes | **Lost** unless that container still exists; rebuild them from `test_driver.lua` |
+| Driver 0.9.0 (`shield_bridge.c4z`, xml version 20) | `/mnt/project-files/driver-0.9.0/` only; never pushed and now superseded |
+| Shield Control prototype 0.1.x (`shield_control.c4z`) | `/mnt/project-files/shield-control/` only; superseded by `shield_bridge2` |
+| App 0.2.3 | Pushed: branch `claude/project-thread-ui9qs3`, commit `4848dc3`, release **build-74** |
+| Sunset icon sources | `/mnt/project-files/driver-icons/` (`svg/`, `make.py`) |
+
+**First job for the next session:** commit the 1.0.6 source into the repo as
+`control4/shield_bridge2/`, rebuild its tests from `test_driver.lua`, and push
+it, with Nick's OK. Until that happens, the c4z in project files is the only
+copy.
+
+### 0.3 What happened on 9 and 10 December
+
+| Build | What changed | Result on Nick's system |
+|---|---|---|
+| `shield_bridge` **0.9.0** | Main device is the source again; no room commands after a launch; Select Room Source retired (old values ignored, noted once in the log); bugs 2 to 7 fixed; xml version 20; settings printed at startup and by Test Connection; poster URLs carry a version tag so touch screens don't show a cached old poster; reads each room's source every 30 s to start and stop Now Playing checks | Superseded before install by the combined driver |
+| `shield_control` **0.1.0 to 0.1.2** | Separate web D-pad driver (plan 10.2, option A). 0.1.1: the page address wrongly included `www/`. 0.1.2: the button's connection was missing | Worked: the button opens the page, and keys reach SHIELD TV (1285) |
+| `shield_bridge2` **1.0.0** | Combined driver: Shield Bridge + Shield Control, no Remote device. Requires a re-add | Installed |
+| **1.0.1** | Test: Control4's dynamic transport D-pad (10.4) on the Media Service device | **Nothing appeared.** Dropped |
+| **1.0.2** | Spelled-out **Remote** tab removed | Installed. Arrows and OK now live only on the Now Playing bar's D-pad mode |
+| **1.0.3** | **Sunset** icons (coral-to-pink tile; Bridge = play button over a bridge, Control = plus-shaped D-pad) | Icons didn't show: saved as palette PNGs |
+| **1.0.4** | Icons saved as 8-bit RGBA; Now Playing polled every 5 s **always**, not only while the room is on Shield Bridge; extra checks 5 and 10 s after OK or Play | Icons still "?"; thumbnail still didn't follow the remote |
+| **1.0.5** | All 266 `controller://` icon paths checked against the package; **no fallback to an old launch** once something else has played; launch hold cut from 20 to 12 s and ended early when the launched app shows up; new read-only **Now Playing Status** property | Now Playing still didn't change. Nick's browser check of `/api/nowplaying` found the cause: Netflix (0.4) |
+| app **0.2.3** | Prefers a starting or buffering session, then the most recently paused one | Built as build-74 |
+| **1.0.6** | Netflix handling (0.4); Now Playing Status says "app publishes no title" | Not yet confirmed |
+
+Decided along the way:
+
+- **The graphic D-pad can't live inside Shield Bridge.** Navigator draws a
+  Media Service device's tabs itself, and only a UI Button can show a web
+  page. The native D-pad test (1.0.1) showed nothing. So the D-pad is the
+  **Shield Control** button on the Watch menu, and inside Shield Bridge there
+  is only the D-pad mode on the Now Playing bar (Back, Left, Up, OK, Down,
+  Right). Nick accepted this.
+- **The file name stays `shield_bridge2`.** In Composer it shows as *Shield
+  Bridge* by NVIDIA, model "Shield TV - Continue Watching + touch D-pad".
+- **Sunset icons for both devices.** No NVIDIA branding.
+
+### 0.4 Netflix publishes no title
+
+Netflix (`com.netflix.ninja`) tells Android that something is playing, but it
+leaves the title, artwork and length blank. Every driver version threw that
+report away. Before 1.0.5 the driver then fell back to the last show launched
+from Control4, which is why it "worked before" for shows started from Control4.
+No driver or app change can get the episode out of Netflix. 1.0.6 does this:
+
+- Netflix is playing, and the last Control4 launch was a Netflix show: Now
+  Playing keeps that show and its poster.
+- Netflix is playing, but the last launch was another app (for example, you
+  switched with the remote): Now Playing shows "Netflix" with the Netflix
+  icon, not a stale show from another app.
+- Apps that publish details (YouTube, Plex and others) update the title and
+  poster on their own.
+
+### 0.5 Open issues
+
+1. **Icons show "?" or a generic icon** (reported on 1.0.3, 1.0.4 and 1.0.5).
+   The package is verified. The likely cause is the file name: Control4 finds
+   icons by the *installed* file name, and three downloads in one day probably
+   made the browser save `shield_bridge2 (1).c4z`. Check the **Driver File**
+   property, delete old copies from Downloads, update with the file named
+   exactly `shield_bridge2.c4z`, then refresh Navigators or restart the app.
+   Icon PNGs must be 8-bit RGBA, never palette mode.
+2. **Confirm 1.0.6 on the system:** Netflix cases, and a non-Netflix app
+   changed with the remote. Now Playing Status shows what the Shield reported.
+3. **Bug 8.1 (screensaver wake) is still open** in app 0.2.3. Fix: always take
+   the wake lock, and only skip starting the wake screen.
+4. **Continue Watching looks behind.** Streaming apps update Android's row only
+   when you stop or leave the player, and a list that is already open doesn't
+   refresh itself. This is a platform limit; the poster version tag (0.9.0)
+   fixed only the cached-poster part.
+5. **Room Favorites** had to be added again after the switch to
+   `shield_bridge2`, because they're saved in the old driver.
+6. **Repo docs** (README.md, SETUP.md) still describe `shield_bridge` 0.8.x.
+   The driver's own documentation page inside the c4z is the current setup
+   guide, including the switch-over steps (section 2a).
+
+### 0.6 Next steps, in order
+
+1. Put the `shield_bridge2` source and tests in the repo (0.2) and push, with
+   Nick's OK.
+2. Confirm 1.0.6 and fix the icons (0.5, items 1 and 2).
+3. App 0.2.4: fix bug 8.1, on top of 0.2.3.
+4. Bring README.md and SETUP.md up to `shield_bridge2`; retire the
+   `shield_bridge` setup text.
+5. Decide whether to keep or delete the side branches (section 13) and the
+   0.9.0 and 0.1.x builds in project files.
 
 ---
 
@@ -29,6 +161,18 @@ experience on an NVIDIA Shield:
 - The Shield runs an **older app** (0.2.1 or earlier), not 0.2.2. **Keep it that
   way for now:** 0.2.2 has a confirmed regression where Wake does nothing while
   the screensaver runs (section 8).
+
+**Which build to install.** CI publishes a release for every push to every
+branch, so the newest release on GitHub isn't always Shield Bridge.
+
+| Piece | Use | Why |
+|---|---|---|
+| Driver | `shield_bridge2.c4z` **1.0.6** from project files (section 0.2) | No GitHub release contains `shield_bridge2`. The `shield_bridge.c4z` on every release, build-74 included, is the old 0.8.3 driver |
+| App | `shield-bridge.apk` from **build-74** (0.2.3), or **build-70** (0.2.1) if the screensaver bug bites | 0.2.3 has the Now Playing fix; 0.2.2 and 0.2.3 still have the wake bug (8.1) |
+
+Releases from side branches (build-71, 69, 68, 65 and earlier) contain other
+work (section 13). Build-74 came from `claude/project-thread-ui9qs3` and only
+changes the app.
 
 **The problem with 0.8.x.** Since 0.8.0, launching a show (from search, an
 episode or Continue Watching) puts the room on the second device, **Shield
@@ -74,7 +218,27 @@ follow:
 | Display chain | BenQ LK952 projector on an IR **power toggle**, plus an AVR. Discrete IR codes exist (NEC address 0x30, on 0x4F, off 0x4E) but you chose no power commands |
 | Remotes and screens | Halo remote; Control4 touch screens and the Control4 app |
 | Also owned | Roku Ultra (Roku Bridge 0.4.0 exists, but the Roku is shelved; see 7.5) |
-| Installed now | Driver 0.8.3 (`shield_bridge.c4z`), app 0.2.1 or earlier |
+| Installed now | *Update 10 Dec:* `shield_bridge2.c4z` 1.0.5 (1.0.6 handed over), app 0.2.3. Before that: driver 0.8.3 (`shield_bridge.c4z`), app 0.2.1 |
+
+**Driver properties in the showroom** (`shield_bridge2`). Only the addresses
+are recorded so far. Test Connection prints every setting (API keys hidden),
+so paste its output here the next time you're in Composer:
+
+| Property | Value |
+|---|---|
+| Bridge Address | 192.168.1.47 (port 8765) |
+| Shield Control Device ID | 1285 |
+| Shield MAC Address | _to confirm_ |
+| API Key (app) | _to confirm: on or off_ |
+| Wake on Select / Launch Delay (ms) / After Launch | _to confirm_ |
+| Forward Remote Commands / Back Key / Hold to Repeat / Repeat Interval (ms) | _to confirm_ |
+| Rows / Max Items / Refresh Interval (s) / Now Playing Refresh (s) | _to confirm_ |
+| Search API Service / Search Country / Search Includes | _to confirm_ |
+| Show Titles Not On Shield / Series In Search | _to confirm_ |
+| Debug Mode | _to confirm_ |
+
+Read-only diagnostics: Bridge Status, Now Playing Status, Last Key, Search
+Status, Driver Version, Driver File.
 
 ---
 
@@ -88,11 +252,18 @@ follow:
 2. **The Now Playing poster is key.** "That will remove the thumbnail, that's
    key!" Any design that loses it is out.
 3. **Talk it through before building.** Big design changes are discussed first.
-4. **The driver file is always named exactly `shield_bridge.c4z`.** Delete old
-   copies from Downloads first, so the browser doesn't save it as
-   `shield_bridge (1).c4z` (why: section 9.1).
-5. Work and push only on branch `claude/control4-roku-shield-integration-y0555d`.
-   No pull requests unless asked. Never paste API keys into chat.
+4. **The driver file is always named exactly `shield_bridge2.c4z`** (it was
+   `shield_bridge.c4z` up to 0.9.0). Delete old copies from Downloads first,
+   so the browser doesn't save it as `shield_bridge2 (1).c4z` (why: section
+   9.1).
+5. **Push only with Nick's OK.** No pull requests unless asked. Never paste
+   API keys into chat. The repo's default branch is
+   `claude/control4-roku-shield-integration-y0555d`; there is no `main`. Since
+   9 Dec, driver work goes on `claude/project-thread-qsi9en` (Nick's choice),
+   and app 0.2.3 is on `claude/project-thread-ui9qs3`.
+6. **Talk through big changes; a new file name means a re-add.** Each new
+   driver file name costs Nick a re-add in Composer (bindings, favorites,
+   programming, properties), so settle the name before he installs it.
 
 ---
 
@@ -128,6 +299,9 @@ Full setup is in [SETUP.md](SETUP.md); the app's API is in [API.md](API.md).
 ---
 
 ## 5. How we got here
+
+*Update:* this table ends at 0.8.3. For 0.9.0 and `shield_bridge2` 1.0.0 to
+1.0.6, see section 0.3.
 
 | Commit | Version | What changed and why |
 |---|---|---|
@@ -178,7 +352,7 @@ poster wins.
 
 ## 7. What doesn't work, and why
 
-### 7.1 0.8.x: launching moves the room to Shield Bridge Remote (your current complaint)
+### 7.1 0.8.x: launching moves the room to Shield Bridge Remote (fixed in 0.9.0 and `shield_bridge2`)
 
 - **What happens:** after a launch from a touch screen, the driver selects
   **Shield Bridge Remote** as the room's video source (Select Room Source =
@@ -250,7 +424,10 @@ The real cure is discrete on/off IR codes, but you chose no power commands.
 
 ---
 
-## 8. Known bugs in 0.8.3 / app 0.2.2 (found by the 0.8.3 review, not yet fixed)
+## 8. Known bugs in 0.8.3 / app 0.2.2 (found by the 0.8.3 review)
+
+*Update 10 Dec:* bugs 2 to 7 are fixed in 0.9.0 and carried into
+`shield_bridge2`. **Bug 1 is still open**, in app 0.2.3 too.
 
 All seven were confirmed by an independent review pass.
 
@@ -258,7 +435,7 @@ All seven were confirmed by an independent review pass.
 |---|---|---|---|
 | 1 | **App 0.2.2** | `/api/wake` does nothing while the Shield's screensaver runs: Android reports the screen as "interactive" during the screensaver, so the app answers "already awake" and a launched show can stay hidden behind it. **This is why you should not install 0.2.2 yet** | Always take the wake lock; only skip starting the wake screen |
 | 2 | Driver | If the controller's clock steps backwards, the wake and select hold-offs block until the clock catches up | Re-stamp holds that are in the future (`HoldAge` helper) |
-| 3 | Docs and startup message | They say "versions before 0.8.2 relied on Control4 selecting the source", which is wrong for 0.8.0 and 0.8.1 | Fix the text |
+| 3 | Docs and startup message | They say "versions before 0.8.2 relied on Control4 selecting the source", which is wrong for 0.8.0 and 0.8.1 | Fix the text in all three places: `driver.lua` (~line 2609, comment and startup message), `www/documentation/index.html` (line 49) and `docs/SETUP.md` (line 135) |
 | 4 | Driver | A failed launch can still be shown as "Now playing" while another app is really playing | Add `not last.failed` to `CurrentDisplay`'s rule, then refresh |
 | 5 | Driver | A retry (`RelaunchOnShield`) marks the latest launch, not the one being retried | Skip the fallback if a newer launch replaced it |
 | 6 | Tests | The "no wake when Wake on Select is off" test is masked by the launch hold | Run it outside the hold |
@@ -345,6 +522,11 @@ the next request, so the launch that followed failed with HTTP 400.
 
 ## 10. Where to go next
 
+*Update 10 Dec:* steps 10.1 and 10.2 are done, merged into one driver,
+`shield_bridge2` (option B in 10.2's table, chosen by Nick). Experiment 10.4
+was tried in 1.0.1, and nothing appeared. The current next steps are in
+section 0.6.
+
 The order matters. Step 1 brings back what you lost and needs no re-add. Step 2
 is the web-page D-pad, built so it can be tried and thrown away without
 touching Shield Bridge.
@@ -373,6 +555,21 @@ An in-place update with the same file name, `shield_bridge.c4z`.
   look at it then. 0.7.1 behaved fine for you.
 - **App:** stay on 0.2.1 or earlier. If we touch the app, ship 0.2.3 with
   bug 1 fixed.
+- **Bump both version numbers:** `DRIVER_VERSION` in `driver.lua` *and*
+  `<version>` in `driver.xml` (19 at 0.8.3). Composer only treats the file as
+  an update when the XML version goes up.
+- **Settings migration:** `driver.lua` (~line 2609) converts settings stored
+  by versions before 0.8.2. Once Select Room Source is retired, decide what
+  that code does with a stored value (most likely: ignore it and say so once
+  in the Lua output), and test the upgrade from 0.8.3.
+- **Docs that must change with 0.9.0:**
+  - `docs/SETUP.md`, sections 3 and 4: they describe Shield Bridge Remote as
+    the room's source;
+  - the driver's own `www/documentation/index.html`;
+  - `README.md`, which still dates from the first cut ("not yet exercised on
+    hardware", "powers up the room", "selects room source");
+  - this file.
+- **Mutants:** update `control4/tools/mutate.py` to match the new code.
 
 ### 10.2 Step 2: "Shield Control", a web-page D-pad
 
@@ -576,11 +773,19 @@ in a 0.9.x build.
 | `python3 control4/tools/gen_icons.py` | Regenerates the icon sets |
 | `cd shield-bridge && ./gradlew assembleDebug` | Builds the app, signed with the fixed key |
 
-**CI:** `.github/workflows/build.yml` runs on every push to the branch:
+**CI:** `.github/workflows/build.yml` runs on every push to **any** branch
+(and on pull requests):
 
 - the tests;
 - both c4z builds and the APK;
-- a GitHub prerelease named `build-N` with the APK and the c4z attached.
+- a GitHub prerelease named `build-N` with the APK and the c4z attached. The
+  release title names the branch it came from; see "Which build to install"
+  in section 1.
+
+CI does **not** run `mutate.py`; run it by hand before a release.
+
+**In a Claude cloud session,** Lua 5.1 isn't preinstalled:
+`apt-get update && apt-get install -y lua5.1`.
 
 **Claude Code skills and features that helped, or will:**
 
@@ -612,5 +817,26 @@ docs/HANDOFF.md                this file
 .github/workflows/build.yml    CI and releases
 ```
 
+**Other branches** (as of 9 December 2026; none of them is Shield Bridge
+driver work):
+
+| Branch | What it holds |
+|---|---|
+| `claude/exciting-gauss-oya80p` | Shield home-screen design mock-ups, three rounds (9 Dec); 3 commits off this branch |
+| `claude/modest-mayer-psn7ii` | "Chew Box" player and backup work (6 Dec); 48 commits, unrelated to Shield Bridge |
+| `claude/exciting-edison-eu64il` | An earlier version of the fixed signing key commit; superseded by `a4f5862` |
+
+Their pushes also produce releases (section 12). Decide whether each one is
+live work, an archive, or safe to delete.
+
+**`shield_bridge2` layout** (inside the c4z; not in the repo yet, see 0.2):
+
+```
+driver.lua, driver.xml        proxies 5001 media_service "Shield Bridge", 5003 uibutton "Shield Control"
+www/control.html              the D-pad page, served as controller://driver/shield_bridge2/control.html
+www/documentation/index.html  Composer's Documentation tab, including the switch-over steps (2a)
+icons/                        device, branding, control (Sunset), nav_* buttons, tab_* icons
+```
+
 **Starting a new session:** point it at this file and the branch, and repeat
-the ground rules in section 3.
+the ground rules in section 3. Read section 0 first.
