@@ -51,13 +51,22 @@ object NowPlaying {
         return enabled.split(':').any { ComponentName.unflattenFromString(it) == me }
     }
 
-    /** The session worth showing: one that is playing, else one paused or buffering. */
+    /**
+     * The session worth showing: one that is playing; else one starting up
+     * (buffering, seeking), which is usually the app just switched to; else
+     * the most recently active paused one. Many apps keep a paused session
+     * alive in the background, so an old paused show must not win over the
+     * app that is starting, nor over a show paused more recently.
+     */
     fun current(ctx: Context): MediaController? {
         val msm = ctx.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
         val sessions = msm.getActiveSessions(listener(ctx)).filter { it.packageName != ctx.packageName }
         fun state(c: MediaController) = c.playbackState?.state ?: PlaybackState.STATE_NONE
+        fun updated(c: MediaController) = c.playbackState?.lastPositionUpdateTime ?: 0L
         return sessions.firstOrNull { state(it) == PlaybackState.STATE_PLAYING }
-            ?: sessions.firstOrNull { state(it) in LIVE_STATES }
+            ?: sessions.filter { state(it) in LIVE_STATES && state(it) != PlaybackState.STATE_PAUSED }
+                .maxByOrNull { updated(it) }
+            ?: sessions.filter { state(it) == PlaybackState.STATE_PAUSED }.maxByOrNull { updated(it) }
     }
 
     fun read(ctx: Context): Info? {
