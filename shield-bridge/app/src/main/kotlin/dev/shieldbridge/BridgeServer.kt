@@ -322,8 +322,39 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
                 .put("positionMs", info.positionMs)
                 .put("artKey", info.artKey)
                 .put("art", if (info.hasArt) "${baseUrl(session)}/api/nowplaying/art?v=${info.artKey}" else "")
+                .put("source", "session")
+            if (info.title.isNullOrBlank() && info.subtitle.isNullOrBlank()) fillFromWatchNext(obj, info, session)
         }
         return ok(obj)
+    }
+
+    /**
+     * Some apps (Netflix) publish a playing session with no title, artwork or
+     * length. Their Watch Next row does carry the show, so the newest row of the
+     * same app stands in, marked "source":"watchnext" as a best guess. The app
+     * may only update that row when playback pauses or stops.
+     */
+    private fun fillFromWatchNext(obj: JSONObject, info: NowPlaying.Info, session: IHTTPSession) {
+        val guess = try {
+            if (!WatchNextRepository.hasPermission(ctx)) return
+            WatchNextRepository.query(ctx)
+                .filter { it.packageName == info.pkg && !it.title.isNullOrBlank() }
+                .maxByOrNull { it.lastEngagementMs }
+        } catch (e: Exception) {
+            null
+        } ?: return
+        val episode = listOfNotNull(
+            guess.season?.takeIf { it.isNotBlank() }?.let { "S$it" },
+            guess.episode?.takeIf { it.isNotBlank() }?.let { "E$it" },
+        ).joinToString(" ")
+        val subtitle = listOf(episode, guess.episodeTitle ?: "").filter { it.isNotBlank() }.joinToString(" \u00b7 ")
+        obj.put("title", guess.title)
+            .put("subtitle", subtitle)
+            .put("source", "watchnext")
+            .put("watchNextId", guess.id)
+            .put("watchNextEngagementMs", guess.lastEngagementMs)
+        if (!info.hasArt && guess.artUri != null) obj.put("art", "${baseUrl(session)}/api/art/${guess.id}")
+        if (info.durationMs <= 0 && guess.durationMs > 0) obj.put("durationMs", guess.durationMs)
     }
 
     private fun nowPlayingArt(): Response {
