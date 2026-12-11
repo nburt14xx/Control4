@@ -492,11 +492,53 @@ No Android key injection and no new app work are needed for the keys.
 earns its place, do **B** once, at the same time as removing the Remote proxy
 for good. That's one re-add instead of two.
 
-### 10.3 Not doing
+### 10.3 Backlog: requested 11 Dec 2026, not started
+
+**App search, install and configure, from the Apps screen.**
+- **Wanted:** search for Android TV apps from Control4's Apps screen, install
+  them, and set them up.
+- **What Android allows:**
+  - The bridge app can't install apps silently. That needs device-owner status
+    or root.
+  - It *can* open the app's Play Store page on the Shield
+    (`market://details?id=<package>`), so one press of Install on the TV
+    finishes it.
+- **Search:** the Play Store has no public search API, so this needs a curated
+  list, or package names typed in. Mark apps that are already installed (the
+  app's `/api/apps` already lists them).
+- **"Configure":** the bridge app can open the app itself, or its Android
+  settings page (`Settings.ACTION_APPLICATION_DETAILS_SETTINGS`). It can't
+  change settings inside another app.
+
+**Keyboard: type text on the Shield from Control4.**
+- **Wanted:** an on-screen keyboard in Control4 that types into whatever text
+  field is open on the Shield (app search boxes, sign-ins).
+- **Most promising route:** give the bridge app an Android **input method**
+  (`InputMethodService`, its own keyboard).
+  - You pick it once as the Shield's keyboard.
+  - It takes text over the bridge's HTTP API (e.g. `POST /api/text`) and types
+    it into the focused field (`commitText`).
+  - No root needed.
+- **Control4 side:** reuse the Navigator text entry the Search tab already
+  uses.
+- **To check:**
+  - how the Shield behaves when its default keyboard is swapped;
+  - Backspace and Enter handling;
+  - whether apps that draw their own keyboard (some do) accept typed text.
+
+**Netflix (and similar apps) in Now Playing.**
+- **Problem:** Netflix reports "playing" with an empty title and picture.
+- **Planned fix:** fill in from the newest Watch Next entry of the same app
+  (details in the chat of 10 Dec).
+- **Check first:** whether Netflix updates Watch Next during playback or only
+  on pause or exit. While Netflix plays, compare `/api/continue?limit=5` with
+  what's on screen.
+
+### 10.4 Not doing
 
 Roku and Apple TV are out of scope for this, at your request.
 
-### 10.4 A cheap native experiment (optional, parallel to step 2)
+### 10.5 A cheap native experiment (optional, parallel to step 2)
 
 **Dynamic Transport Controls** (OS 3.2.3+, proxy docs section 31.5) let a
 driver declare `<transports><supported>…DPAD…</supported>`, plus its own button
