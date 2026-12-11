@@ -156,3 +156,41 @@ the Shield is already awake (`"message":"already awake"`), so a wake can no
 longer cover or pause what is playing, and the wake activity runs in its own
 task. Pair it with Wake-on-LAN from the Control4 side for a Shield in deep
 standby.
+
+## Playlists (app 0.2.7+)
+
+Named lists of shows, episodes and movies, stored on the Shield in `filesDir/playlists.json`
+(kept across app updates, lost on uninstall: use export/import). Every answer is JSON with `ok`.
+
+An item: `{id, itemId (same), title, subtitle, app (label), package, art, intentUri, url, uri (whichever
+link is set), durationMs, addedMs}`. `art` is a web URL; a poster the Shield can only read itself
+comes back as `http://<shield>/api/playlists/{id}/art/{itemId}`.
+
+| Call | Body / query | Answer |
+|---|---|---|
+| `GET /api/playlists` | | `playlists: [{id, name, count, art: [<=4], apps, shuffle, updatedMs}]`, `player` |
+| `POST /api/playlists` | `name` | `id`, `playlist` (duplicate names get " 2") |
+| `GET /api/playlists/{id}` | | `playlist` with `items` |
+| `POST /api/playlists/{id}/rename` | `name` | `playlist` |
+| `DELETE /api/playlists/{id}` or `POST .../delete` | | `deleted` |
+| `POST /api/playlists/{id}/items` | `title, subtitle, app, package, art, uri\|intentUri\|url, durationMs, position`; or `fromId` = an id from `/api/continue` (negative for app rows) to copy that row's own link and poster | `item`, `playlist` |
+| `DELETE /api/playlists/{id}/items/{itemId}` or `POST .../items/{itemId}/delete` | | `playlist` |
+| `POST /api/playlists/{id}/move` | `itemId`, `to` (index) or `delta` (-1/+1) | `playlist` |
+| `POST /api/playlists/{id}/play` | `from` (itemId or index), `shuffle`, `repeat`, `advance` = `credits` (default) \| `end` \| `manual` | player state |
+| `GET /api/playlists/export` | | the whole file |
+| `POST /api/playlists/import` | `data` (an export), `replace` | `imported` |
+| `GET /api/player` | | player state |
+| `POST /api/player/next` (= `POST /api/playlists/skip`), `/previous`, `/resume`, `/stop` | | player state |
+
+Player state: `{active, phase (idle|launching|playing|paused|stopped|finished|interrupted|error), message,
+playlistId, playlistName, index, count, shuffle, repeat, advance, current, next, positionMs, durationMs, watchedMs}`.
+`GET /api/nowplaying` also carries it as `playlist`, plus `upNext: {playlistId, playlistName, index, count,
+title, subtitle, app, art}` or null.
+
+How the player decides an item is over (PlaylistRules.kt): it follows the item's app's media session every
+2 s. It moves on when the position reaches the credits (3 % of an episode, 20 to 90 s; 4 % of a film over
+75 min, 1 to 6 min), when the app rolls over to its own next episode, or when the session stops near the
+end (or, if the app reports no length, after 15 minutes of watching). Stopping early or another app playing
+sets `interrupted`; `POST /api/player/resume` reopens the item. If nothing plays 15 s after a launch it
+clicks the focused button once through the text-entry accessibility service (a link that opened the
+title's page), and gives up after 10 minutes.
