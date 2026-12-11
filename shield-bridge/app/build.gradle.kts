@@ -15,8 +15,8 @@ android {
         // Stay on 33: Android 14's foreground-service-type requirement adds
         // nothing for a TV box and would complicate installs on older Shields.
         targetSdk = 33
-        versionCode = 8
-        versionName = "0.2.6"
+        versionCode = 9
+        versionName = "0.2.7"
     }
 
     signingConfigs {
@@ -53,4 +53,8 @@ android {
 dependencies {
     // Tiny embeddable HTTP server; the whole LAN API runs on it.
     implementation("org.nanohttpd:nanohttpd:2.3.1")
+    // Plain JVM tests for logic with no Android in it (PlaylistRules).
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")       // the real org.json; android.jar only has stubs
+    testImplementation("org.mockito:mockito-core:5.14.2")
 }

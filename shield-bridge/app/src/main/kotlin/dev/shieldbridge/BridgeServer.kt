@@ -37,6 +37,24 @@ import java.util.LinkedHashMap
  *   GET|POST /api/store/search       q: open the Play Store's search results on the TV
  *   GET|POST /api/settings/app       package: open its Android settings page on the TV
  *
+ * Playlists (stored on the Shield, see Playlists.kt and PlaylistPlayer.kt):
+ *   GET    /api/playlists                       all playlists, summaries
+ *   POST   /api/playlists                       name: create one
+ *   GET    /api/playlists/export                every playlist as one JSON backup
+ *   POST   /api/playlists/import                data (the export), replace=true|false
+ *   POST   /api/playlists/skip                  same as /api/player/next
+ *   GET    /api/playlists/{id}                  one playlist with its items
+ *   DELETE /api/playlists/{id}                  (or POST /api/playlists/{id}/delete)
+ *   POST   /api/playlists/{id}/rename           name
+ *   POST   /api/playlists/{id}/items            title, subtitle, app, package, art, uri|intentUri|url, durationMs,
+ *                                               position; or fromId = a /api/continue item id to copy
+ *   DELETE /api/playlists/{id}/items/{itemId}   (or POST .../items/{itemId}/delete)
+ *   POST   /api/playlists/{id}/move             itemId, to | delta
+ *   POST   /api/playlists/{id}/play             from (itemId or index), shuffle, repeat, advance=credits|end|manual
+ *   GET    /api/playlists/{id}/art/{itemId}     an item's poster, when it is not a web URL
+ *   GET    /api/player                          playlist player state
+ *   POST   /api/player/next|previous|resume|stop
+ *
  * If an API key is configured it must arrive as X-Api-Key header or ?key=.
  */
 class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
@@ -48,7 +66,7 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
     private val startedAt = System.currentTimeMillis()
 
     companion object {
-        const val VERSION = "0.2.6"
+        const val VERSION = "0.2.7"
         private const val JSON = "application/json; charset=utf-8"
     }
 
@@ -93,6 +111,8 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
                 else launched(Launcher.openStoreSearch(ctx, q.take(100)))
             }
             uri == "/api/settings/app" -> needPackage(session, body) { Launcher.openAppSettings(ctx, it) }
+            uri == "/api/playlists" || uri.startsWith("/api/playlists/") -> playlistRoute(session, body, uri)
+            uri == "/api/player" || uri.startsWith("/api/player/") -> playerRoute(session, uri)
             else -> json(Response.Status.NOT_FOUND, JSONObject().put("ok", false).put("error", "unknown path $uri"))
         }
     }
@@ -382,6 +402,8 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
             )
         }
         val obj = JSONObject().put("active", info != null)
+        obj.put("upNext", PlaylistPlayer.upNext() ?: JSONObject.NULL)
+        obj.put("playlist", PlaylistPlayer.state())
         if (info != null && info.state == "playing") PreviewChannels.lastPlayed[info.pkg] = System.currentTimeMillis()
         if (info != null) {
             obj.put("package", info.pkg)
@@ -518,5 +540,182 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
             detail += "activity-failed(${e.message})"
         }
         return ok(JSONObject().put("message", detail.trim()))
+    }
+
+    // ---------------------------------------------------------------- playlists
+
+    private fun bad(msg: String, status: Response.Status = Response.Status.BAD_REQUEST): Response =
+        json(status, JSONObject().put("ok", false).put("error", msg))
+
+    private fun flag(session: IHTTPSession, body: JSONObject, name: String): Boolean? {
+        if (body.has(name) && !body.isNull(name)) {
+            val v = body.get(name)
+            if (v is Boolean) return v
+            return v.toString().lowercase() in setOf("1", "true", "yes", "on")
+        }
+        val q = param(session, name) ?: return null
+        return q.lowercase() in setOf("1", "true", "yes", "on")
+    }
+
+    private fun isWeb(u: String) = u.startsWith("http://") || u.startsWith("https://")
+
+    /** A stored poster that Control4 can't fetch itself (content://, file://) is served through us. */
+    private fun artUrl(session: IHTTPSession, playlistId: String, item: Playlists.Item): String = when {
+        item.art.isEmpty() -> ""
+        isWeb(item.art) -> item.art
+        else -> "${baseUrl(session)}/api/playlists/$playlistId/art/${item.id}"
+    }
+
+    private fun itemJson(session: IHTTPSession, playlistId: String, item: Playlists.Item): JSONObject =
+        item.toJson().put("art", artUrl(session, playlistId, item))
+
+    private fun summaryJson(session: IHTTPSession, p: Playlists.Playlist): JSONObject {
+        val arts = JSONArray()
+        p.items.filter { it.art.isNotEmpty() }.distinctBy { it.art }.take(4).forEach { arts.put(artUrl(session, p.id, it)) }
+        return p.summary().put("art", arts)
+    }
+
+    private fun playlistJson(session: IHTTPSession, p: Playlists.Playlist): JSONObject {
+        val arr = JSONArray()
+        p.items.forEach { arr.put(itemJson(session, p.id, it)) }
+        return summaryJson(session, p).put("items", arr).put("createdMs", p.createdMs)
+    }
+
+    /** A Continue Watching or app-row item (negative id) copied with its own deep link and poster. */
+    private fun itemFromRow(id: Long): Playlists.Item? {
+        val now = System.currentTimeMillis()
+        if (id < 0) {
+            val p = PreviewChannels.find(ctx, -id) ?: return null
+            return Playlists.Item(Playlists.newId(), p.title ?: "", episodeLine(p.season, p.episode, p.episodeTitle),
+                appName(p.packageName), p.packageName, p.intentUri ?: "", "", p.posterUri ?: p.thumbnailUri ?: "",
+                p.durationMs.coerceAtLeast(0), now)
+        }
+        val w = WatchNextRepository.find(ctx, id) ?: return null
+        return Playlists.Item(Playlists.newId(), w.title ?: "", episodeLine(w.season, w.episode, w.episodeTitle),
+            w.appLabel, w.packageName, w.intentUri ?: "", "", w.artUri ?: "", w.durationMs.coerceAtLeast(0), now)
+    }
+
+    private fun episodeLine(season: String?, episode: String?, episodeTitle: String?): String {
+        val se = listOfNotNull(
+            season?.takeIf { it.isNotBlank() }?.let { "S$it" },
+            episode?.takeIf { it.isNotBlank() }?.let { "E$it" },
+        ).joinToString(" ")
+        return listOf(se, episodeTitle ?: "").filter { it.isNotBlank() }.joinToString(" \u00b7 ")
+    }
+
+    private fun appName(pkg: String): String = try {
+        val pm = ctx.packageManager
+        pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+    } catch (e: Exception) {
+        pkg
+    }
+
+    private fun playlistRoute(session: IHTTPSession, body: JSONObject, uri: String): Response {
+        val parts = uri.removePrefix("/api/playlists").trim('/').split('/').filter { it.isNotEmpty() }
+        val method = session.method
+        val post = method == Method.POST || method == Method.PUT
+        return try {
+            when {
+                parts.isEmpty() && post -> {
+                    val p = Playlists.create(ctx, arg(session, body, "name") ?: "")
+                    ok(JSONObject().put("id", p.id).put("playlist", playlistJson(session, p)))
+                }
+                parts.isEmpty() -> {
+                    val arr = JSONArray()
+                    Playlists.all(ctx).forEach { arr.put(summaryJson(session, it)) }
+                    ok(JSONObject().put("playlists", arr).put("player", PlaylistPlayer.state()))
+                }
+                parts == listOf("export") -> ok(Playlists.export(ctx))
+                parts == listOf("import") && post -> {
+                    val data = body.optJSONObject("data") ?: body.takeIf { it.has("playlists") }
+                        ?: return bad("give data: the JSON from /api/playlists/export")
+                    val n = Playlists.import(ctx, data, flag(session, body, "replace") ?: false)
+                    ok(JSONObject().put("imported", n))
+                }
+                parts == listOf("skip") && post -> ok(PlaylistPlayer.next(ctx))
+                else -> onePlaylist(session, body, parts, method, post)
+            }
+        } catch (e: Playlists.Failure) {
+            bad(e.message ?: "failed", if ((e.message ?: "").startsWith("no playlist")) Response.Status.NOT_FOUND else Response.Status.BAD_REQUEST)
+        } catch (e: PlaylistPlayer.Failure) {
+            bad(e.message ?: "failed")
+        }
+    }
+
+    private fun onePlaylist(session: IHTTPSession, body: JSONObject, parts: List<String>, method: Method, post: Boolean): Response {
+        val id = parts[0]
+        val rest = parts.drop(1)
+        val del = method == Method.DELETE
+        return when {
+            rest.isEmpty() && del || rest == listOf("delete") && post -> {
+                Playlists.delete(ctx, id)
+                ok(JSONObject().put("deleted", id))
+            }
+            rest.isEmpty() -> {
+                val p = Playlists.get(ctx, id) ?: return bad("no playlist $id", Response.Status.NOT_FOUND)
+                ok(JSONObject().put("playlist", playlistJson(session, p)))
+            }
+            rest == listOf("rename") && post -> {
+                val p = Playlists.rename(ctx, id, arg(session, body, "name") ?: "")
+                ok(JSONObject().put("playlist", playlistJson(session, p)))
+            }
+            rest == listOf("items") && post -> {
+                val fromId = arg(session, body, "fromId")?.toLongOrNull()
+                val item = fromId?.let { itemFromRow(it) }
+                    ?: Playlists.Item.fromJson(body, keepId = false)
+                    ?: return bad(if (fromId != null) "no Continue Watching row $fromId (refresh) and no link given"
+                        else "give uri, intentUri, url or package (or fromId)")
+                val position = arg(session, body, "position")?.toIntOrNull() ?: -1
+                val (p, added) = Playlists.add(ctx, id, item, position)
+                ok(JSONObject().put("item", itemJson(session, p.id, added)).put("playlist", playlistJson(session, p)))
+            }
+            rest.size == 2 && rest[0] == "items" && del || rest.size == 3 && rest[0] == "items" && rest[2] == "delete" && post -> {
+                val p = Playlists.remove(ctx, id, rest[1])
+                ok(JSONObject().put("playlist", playlistJson(session, p)))
+            }
+            rest == listOf("move") && post -> {
+                val itemId = arg(session, body, "itemId") ?: return bad("give itemId")
+                val p = Playlists.move(ctx, id, itemId, arg(session, body, "to")?.toIntOrNull(), arg(session, body, "delta")?.toIntOrNull())
+                ok(JSONObject().put("playlist", playlistJson(session, p)))
+            }
+            rest == listOf("play") && post -> {
+                val from = arg(session, body, "from")
+                val fromIndex = from?.toIntOrNull() ?: arg(session, body, "index")?.toIntOrNull()
+                val fromItem = if (from != null && from.toIntOrNull() == null) from else arg(session, body, "itemId")
+                ok(PlaylistPlayer.play(ctx, id, fromItem, if (fromItem == null) fromIndex else null,
+                    flag(session, body, "shuffle"), flag(session, body, "repeat") ?: false,
+                    PlaylistRules.Mode.parse(arg(session, body, "advance"))))
+            }
+            rest.size == 2 && rest[0] == "art" -> playlistArt(id, rest[1])
+            else -> bad("unknown playlist path", Response.Status.NOT_FOUND)
+        }
+    }
+
+    private fun playlistArt(playlistId: String, itemId: String): Response {
+        val item = Playlists.get(ctx, playlistId)?.items?.firstOrNull { it.id == itemId }
+            ?: return bad("no such item", Response.Status.NOT_FOUND)
+        if (item.art.isEmpty()) return bad("that item has no art", Response.Status.NOT_FOUND)
+        val entry = art.get(item.art) ?: return bad("could not fetch art", Response.Status.SERVICE_UNAVAILABLE)
+        val r = newFixedLengthResponse(Response.Status.OK, entry.mime, FileInputStream(entry.file), entry.file.length())
+        r.addHeader("Cache-Control", "max-age=86400")
+        return r
+    }
+
+    private fun playerRoute(session: IHTTPSession, uri: String): Response {
+        val post = session.method == Method.POST || session.method == Method.PUT
+        return try {
+            when {
+                uri == "/api/player" -> ok(PlaylistPlayer.state())
+                uri == "/api/player/next" && post -> ok(PlaylistPlayer.next(ctx))
+                uri == "/api/player/previous" && post -> ok(PlaylistPlayer.previous(ctx))
+                uri == "/api/player/resume" && post -> ok(PlaylistPlayer.resume(ctx))
+                uri == "/api/player/stop" && post -> ok(PlaylistPlayer.stop())
+                else -> bad("unknown player path (POST next, previous, resume, stop)", Response.Status.NOT_FOUND)
+            }
+        } catch (e: PlaylistPlayer.Failure) {
+            bad(e.message ?: "failed")
+        } catch (e: Playlists.Failure) {
+            bad(e.message ?: "failed")
+        }
     }
 }

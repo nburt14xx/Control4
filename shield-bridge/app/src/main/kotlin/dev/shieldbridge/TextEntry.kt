@@ -94,6 +94,30 @@ object TextEntry {
         }
     }
 
+    /**
+     * Clicks whatever has focus on the TV, as the remote's OK would. The
+     * playlist player uses it once when a link opened a title's page instead
+     * of playing (Play is usually focused there). Needs the text entry service.
+     */
+    fun pressOk(): Boolean {
+        val svc = TextEntryService.instance ?: return false
+        return try {
+            val root = svc.rootInActiveWindow ?: return false
+            val focus = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                ?: root.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY) ?: return false
+            if (focus.isEditable) return false   // a search box: OK would do nothing useful
+            var node: AccessibilityNodeInfo? = focus
+            var hops = 0
+            while (node != null && !node.isClickable && hops < 4) {
+                node = node.parent
+                hops++
+            }
+            node?.performAction(AccessibilityNodeInfo.ACTION_CLICK) ?: false
+        } catch (e: Exception) {
+            false
+        }
+    }
+
     private fun focusedField(svc: AccessibilityService): AccessibilityNodeInfo? {
         val root = svc.rootInActiveWindow
         val focus = root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)

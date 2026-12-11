@@ -100,6 +100,37 @@ object NowPlaying {
         )
     }
 
+    /**
+     * The media session of [pkg] for the playlist player, plus whether some
+     * other app is playing. An empty [pkg] means "whatever plays now".
+     */
+    fun observe(ctx: Context, pkg: String): Pair<String, PlaylistRules.Obs> {
+        val msm = ctx.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
+        val sessions = msm.getActiveSessions(listener(ctx)).filter { it.packageName != ctx.packageName }
+        fun playing(c: MediaController) = c.playbackState?.state == PlaybackState.STATE_PLAYING
+        val mine = if (pkg.isEmpty()) sessions.firstOrNull { playing(it) } else
+            sessions.filter { it.packageName == pkg }.let { s -> s.firstOrNull { playing(it) } ?: s.firstOrNull() }
+        val other = sessions.firstOrNull { playing(it) && it.packageName != (mine?.packageName ?: pkg) }?.packageName ?: ""
+        if (mine == null) return Pair(pkg, PlaylistRules.Obs(present = false, otherPlaying = other))
+        val md = mine.metadata
+        val ps = mine.playbackState
+        val duration = md?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.takeIf { it > 0 } ?: 0L
+        var pos = position(ps)
+        if (duration > 0 && pos > duration) pos = duration
+        val title = listOfNotNull(
+            md.text(MediaMetadata.METADATA_KEY_DISPLAY_TITLE) ?: md.text(MediaMetadata.METADATA_KEY_TITLE),
+            md.text(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE),
+        ).joinToString(" | ")
+        return Pair(mine.packageName, PlaylistRules.Obs(
+            present = true,
+            state = stateName(ps?.state),
+            title = title,
+            positionMs = pos,
+            durationMs = duration,
+            otherPlaying = other,
+        ))
+    }
+
     /** The current artwork: JPEG bytes when the app sent a picture, else its art URI. */
     fun art(ctx: Context): Pair<ByteArray?, String?> {
         val c = current(ctx) ?: return Pair(null, null)
