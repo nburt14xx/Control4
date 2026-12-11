@@ -22,7 +22,8 @@ import java.util.LinkedHashMap
  * The LAN HTTP API. All responses are JSON unless the path serves an image.
  *
  *   GET  /api/status                 health, permissions, addresses
- *   GET  /api/continue               Watch Next rows (query: limit, types, package, all)
+ *   GET  /api/continue               Watch Next rows plus app-channel rows (query: limit, types, package, all, channels=0)
+ *   GET  /api/channels               diagnostic: every home-screen app channel and its programs (query: package)
  *   GET  /api/apps                   installed TV apps
  *   GET  /api/icon/{package}         PNG banner or icon for an app
  *   GET  /api/art/{id}               cached poster for a Watch Next row
@@ -42,7 +43,7 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
     private val startedAt = System.currentTimeMillis()
 
     companion object {
-        const val VERSION = "0.2.2"
+        const val VERSION = "0.2.5"
         private const val JSON = "application/json; charset=utf-8"
     }
 
@@ -70,6 +71,7 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
         return when {
             uri == "/api/status" -> status(session)
             uri == "/api/continue" -> continueList(session)
+            uri == "/api/channels" -> channels(session)
             uri == "/api/apps" -> apps(session)
             uri.startsWith("/api/icon/") -> icon(uri.removePrefix("/api/icon/"))
             uri.startsWith("/api/art/") -> artFor(uri.removePrefix("/api/art/"))
@@ -185,7 +187,15 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
             ?.takeIf { it.isNotEmpty() }
 
         val base = baseUrl(session)
-        val all = safeQuery()
+        val watchNext = safeQuery()
+        // Apps like Netflix publish no Watch Next rows, only their own home-screen
+        // row. Add those (see PreviewChannels.continueRows) unless channels=0.
+        val channelRows = if (param(session, "channels") == "0") emptyList() else try {
+            PreviewChannels.continueRows(ctx, watchNext.map { it.packageName }.toSet(), pkgFilter)
+        } catch (e: Exception) {
+            emptyList()
+        }
+        val all = (watchNext + channelRows).sortedByDescending { it.lastEngagementMs }
         val arr = JSONArray()
         var count = 0
         for (item in all) {
@@ -200,7 +210,47 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
             JSONObject()
                 .put("generatedAt", System.currentTimeMillis())
                 .put("total", all.size)
+                .put("channelRows", channelRows.size)
                 .put("items", arr)
+        )
+    }
+
+    /** Diagnostic: what this app can see of the home screen's app rows. */
+    private fun channels(session: IHTTPSession): Response {
+        if (!WatchNextRepository.hasPermission(ctx)) {
+            return json(
+                Response.Status.FORBIDDEN,
+                JSONObject().put("ok", false).put("error", "READ_TV_LISTINGS not granted; open the Shield Bridge app on the TV")
+            )
+        }
+        val pkgFilter = param(session, "package")
+        val snap = PreviewChannels.snapshot(ctx)
+        val base = baseUrl(session)
+        val byChannel = snap.programs.groupBy { it.channelId }
+        val arr = JSONArray()
+        val packages = sortedSetOf<String>()
+        for (ch in snap.channels) {
+            packages.add(ch.packageName)
+            if (pkgFilter != null && ch.packageName != pkgFilter) continue
+            arr.put(PreviewChannels.channelJson(ch, byChannel[ch.id] ?: emptyList(), base))
+        }
+        // Programs whose channel row we cannot see (it may be unsearchable).
+        val known = snap.channels.map { it.id }.toSet()
+        val orphans = snap.programs.filter { it.channelId !in known && (pkgFilter == null || it.packageName == pkgFilter) }
+        for ((chId, progs) in orphans.groupBy { it.channelId }) {
+            val pkg = progs.first().packageName
+            packages.add(pkg)
+            arr.put(PreviewChannels.channelJson(PreviewChannels.Channel(chId, pkg, "(channel not visible)", "", true, null), progs, base))
+        }
+        return ok(
+            JSONObject()
+                .put("generatedAt", System.currentTimeMillis())
+                .put("channelCount", snap.channels.size)
+                .put("programCount", snap.programs.size)
+                .put("packages", JSONArray(packages.toList()))
+                .put("netflixVisible", packages.contains("com.netflix.ninja"))
+                .put("error", snap.error ?: "")
+                .put("channels", arr)
         )
     }
 
@@ -258,10 +308,10 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
     private fun artFor(idText: String): Response {
         val id = idText.substringBefore('?').toLongOrNull()
             ?: return json(Response.Status.BAD_REQUEST, JSONObject().put("ok", false).put("error", "bad id"))
-        val item = WatchNextRepository.find(ctx, id)
-            ?: return json(Response.Status.NOT_FOUND, JSONObject().put("ok", false).put("error", "no watch next row $id"))
-        val uri = item.artUri
-            ?: return json(Response.Status.NOT_FOUND, JSONObject().put("ok", false).put("error", "row has no art"))
+        val uri = (if (id < 0) PreviewChannels.find(ctx, -id)?.let { it.posterUri ?: it.thumbnailUri ?: "" }
+            else WatchNextRepository.find(ctx, id)?.let { it.artUri ?: "" })
+            ?.ifEmpty { null }
+            ?: return json(Response.Status.NOT_FOUND, JSONObject().put("ok", false).put("error", "no row $id, or it has no art"))
         val entry = art.get(uri)
             ?: return json(Response.Status.SERVICE_UNAVAILABLE, JSONObject().put("ok", false).put("error", "could not fetch art"))
         val r = newFixedLengthResponse(Response.Status.OK, entry.mime, FileInputStream(entry.file), entry.file.length())
@@ -276,6 +326,14 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
         val pkg = arg(session, body, "package")
 
         val result: Launcher.Result = when {
+            id != null && id < 0 -> {
+                val p = PreviewChannels.find(ctx, -id)
+                when {
+                    p == null -> Launcher.Result(false, "no channel row $id (list may have changed; refresh)")
+                    !p.intentUri.isNullOrEmpty() -> Launcher.launchIntentUri(ctx, p.intentUri)
+                    else -> Launcher.launchPackage(ctx, p.packageName)
+                }
+            }
             id != null -> {
                 val item = WatchNextRepository.find(ctx, id)
                 when {
@@ -310,6 +368,7 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
             )
         }
         val obj = JSONObject().put("active", info != null)
+        if (info != null && info.state == "playing") PreviewChannels.lastPlayed[info.pkg] = System.currentTimeMillis()
         if (info != null) {
             obj.put("package", info.pkg)
                 .put("app", info.app)

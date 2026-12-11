@@ -110,6 +110,8 @@ data class WatchNextItem(
     val contentId: String?,
     val description: String?,
     val browsable: Boolean,
+    /** "watchnext", or "channel" for a row taken from an app's home-screen channel. */
+    val source: String = "watchnext",
 ) {
     val progressPercent: Int
         get() = if (durationMs > 0 && positionMs >= 0) ((positionMs * 100) / durationMs).toInt().coerceIn(0, 100) else 0
@@ -141,6 +143,7 @@ data class WatchNextItem(
             .put("contentId", contentId ?: "")
             .put("description", description ?: "")
             .put("browsable", browsable)
+            .put("source", source)
     }
 }
 
@@ -228,6 +231,8 @@ object WatchNextRepository {
         query(ctx)
         return cache[id]
     }
+
+    fun appLabelFor(ctx: Context, pkg: String): String = appLabel(ctx.packageManager, pkg)
 
     private fun appLabel(pm: PackageManager, pkg: String): String = try {
         pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
