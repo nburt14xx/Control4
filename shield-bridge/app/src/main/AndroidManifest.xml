@@ -21,6 +21,11 @@
          point of this app. -->
     <uses-permission android:name="android.permission.READ_TV_LISTINGS" />
 
+    <!-- App search in Control4 marks apps that are already installed, including
+         ones that are not on this list's launcher queries. Sideloaded app, so no
+         Play policy applies. -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+
     <!-- Package visibility (Android 11+) so we can list TV apps and resolve
          the deep links that Watch Next rows carry. -->
     <queries>
@@ -81,6 +86,21 @@
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
+        </service>
+
+        <!-- Enabled under Settings > Accessibility; types Control4's keyboard
+             text into the focused text box (/api/text). -->
+        <service
+            android:name=".TextEntryService"
+            android:exported="true"
+            android:label="@string/text_entry_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/text_entry_service" />
         </service>
 
         <receiver

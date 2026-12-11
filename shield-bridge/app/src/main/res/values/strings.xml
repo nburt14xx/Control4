@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Shield Bridge</string>
+    <string name="text_entry_label">Shield Bridge: text entry</string>
+    <string name="text_entry_description">Lets the Control4 keyboard type into the text box that has focus on this TV, such as a search box or a sign-in. It only acts when you type in Control4. Your normal keyboard stays as it is.</string>
 </resources>

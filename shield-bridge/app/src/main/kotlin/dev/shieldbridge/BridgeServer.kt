@@ -31,6 +31,11 @@ import java.util.LinkedHashMap
  *   GET  /api/nowplaying             what is playing now (media sessions)
  *   GET  /api/nowplaying/art         its artwork
  *   GET|POST /api/wake               best-effort screen wake
+ *   GET|POST /api/text               type into the TV's focused text box: op (get|set|append|backspace|clear|enter), text, count
+ *   GET  /api/installed              which of packages=a,b,c are installed
+ *   GET|POST /api/store/open         package: open its Play Store page on the TV
+ *   GET|POST /api/store/search       q: open the Play Store's search results on the TV
+ *   GET|POST /api/settings/app       package: open its Android settings page on the TV
  *
  * If an API key is configured it must arrive as X-Api-Key header or ?key=.
  */
@@ -43,7 +48,7 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
     private val startedAt = System.currentTimeMillis()
 
     companion object {
-        const val VERSION = "0.2.5"
+        const val VERSION = "0.2.6"
         private const val JSON = "application/json; charset=utf-8"
     }
 
@@ -79,6 +84,15 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
             uri == "/api/nowplaying" -> nowPlaying(session)
             uri == "/api/nowplaying/art" -> nowPlayingArt()
             uri == "/api/wake" -> wake()
+            uri == "/api/text" -> textEntry(session, body)
+            uri == "/api/installed" -> installed(session)
+            uri == "/api/store/open" -> needPackage(session, body) { Launcher.openStorePage(ctx, it) }
+            uri == "/api/store/search" -> {
+                val q = arg(session, body, "q")?.trim().orEmpty()
+                if (q.isEmpty()) json(Response.Status.BAD_REQUEST, JSONObject().put("ok", false).put("error", "give q"))
+                else launched(Launcher.openStoreSearch(ctx, q.take(100)))
+            }
+            uri == "/api/settings/app" -> needPackage(session, body) { Launcher.openAppSettings(ctx, it) }
             else -> json(Response.Status.NOT_FOUND, JSONObject().put("ok", false).put("error", "unknown path $uri"))
         }
     }
@@ -434,6 +448,49 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
         val r = newFixedLengthResponse(Response.Status.OK, entry.mime, FileInputStream(entry.file), entry.file.length())
         r.addHeader("Cache-Control", "max-age=300")
         return r
+    }
+
+    private val PACKAGE_RE = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+$")
+
+    private fun needPackage(session: IHTTPSession, body: JSONObject, action: (String) -> Launcher.Result): Response {
+        val pkg = arg(session, body, "package")?.trim().orEmpty()
+        if (!PACKAGE_RE.matches(pkg)) {
+            return json(Response.Status.BAD_REQUEST, JSONObject().put("ok", false).put("error", "give a package name like com.example.app"))
+        }
+        return launched(action(pkg))
+    }
+
+    private fun launched(result: Launcher.Result): Response {
+        val obj = JSONObject().put("message", result.message).put("launched", result.launched)
+        return if (result.ok) ok(obj) else json(Response.Status.BAD_REQUEST, obj.put("ok", false))
+    }
+
+    private fun installed(session: IHTTPSession): Response {
+        val obj = JSONObject()
+        for (pkg in (param(session, "packages") ?: "").split(',').map { it.trim() }.filter { it.isNotEmpty() }.take(200)) {
+            obj.put(pkg, Launcher.isInstalled(ctx, pkg))
+        }
+        return ok(JSONObject().put("installed", obj))
+    }
+
+    private fun textEntry(session: IHTTPSession, body: JSONObject): Response {
+        val op = (arg(session, body, "op") ?: "get").lowercase()
+        // set may legitimately be empty, so read text without arg()'s empty-skip.
+        val value = if (body.has("text") && !body.isNull("text")) body.get("text").toString() else session.parameters["text"]?.firstOrNull() ?: ""
+        val count = arg(session, body, "count")?.toIntOrNull() ?: 1
+        if (value.length > 500) return json(Response.Status.BAD_REQUEST, JSONObject().put("ok", false).put("error", "text longer than 500 characters"))
+        val r = TextEntry.perform(ctx, op, value, count.coerceIn(1, 500))
+        val obj = JSONObject()
+            .put("ok", r.ok)
+            .put("message", r.message)
+            .put("text", r.text)
+            .put("hint", r.hint)
+            .put("package", r.pkg)
+            .put("password", r.password)
+            .put("enabled", TextEntry.enabled(ctx))
+        if (!r.ok) obj.put("error", r.message)
+        // 200 even on failure: "no text box has focus" is an everyday answer, not an error.
+        return json(Response.Status.OK, obj)
     }
 
     private fun wake(): Response {

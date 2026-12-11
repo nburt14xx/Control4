@@ -75,6 +75,9 @@ class MainActivity : Activity() {
         addButton(buttons, "Allow 'Notification access' (shows what is playing in Control4)") {
             openNotificationAccess()
         }
+        addButton(buttons, "Turn on 'Text entry' (lets the Control4 keyboard type on this TV)") {
+            openAccessibility()
+        }
         addButton(buttons, "Test: read Continue Watching") { testContinue() }
         addButton(buttons, "Test: what is playing now") { testNowPlaying() }
         keyButton = addButton(buttons, "Require API key") { toggleApiKey() }
@@ -84,7 +87,9 @@ class MainActivity : Activity() {
             text = "If a permission screen does not open on this device, grant it from a computer with adb:\n" +
                 "  adb shell pm grant dev.shieldbridge android.permission.READ_TV_LISTINGS\n" +
                 "  adb shell appops set dev.shieldbridge SYSTEM_ALERT_WINDOW allow\n" +
-                "  adb shell cmd notification allow_listener dev.shieldbridge/dev.shieldbridge.MediaListener"
+                "  adb shell cmd notification allow_listener dev.shieldbridge/dev.shieldbridge.MediaListener\n" +
+                "  adb shell settings put secure enabled_accessibility_services dev.shieldbridge/dev.shieldbridge.TextEntryService\n" +
+                "  (the last line replaces any other accessibility service that is on)"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTextColor(Color.GRAY)
             setPadding(0, dp(16), 0, 0)
@@ -122,6 +127,13 @@ class MainActivity : Activity() {
         sb.append("TV listings:    ").append(if (WatchNextRepository.hasPermission(this)) "granted" else "NOT granted").append('\n')
         sb.append("Overlay perm:   ").append(if (Launcher.canLaunchFromBackground(this)) "granted" else "NOT granted").append('\n')
         sb.append("Notif. access:  ").append(if (NowPlaying.hasAccess(this)) "granted" else "NOT granted (Now Playing shows the last launch)").append('\n')
+        sb.append("Text entry:     ").append(
+            when {
+                TextEntry.running() -> "on"
+                TextEntry.enabled(this) -> "on (starting)"
+                else -> "off (the Control4 keyboard can't type)"
+            }
+        ).append('\n')
         sb.append("API key:        ").append(if (key.isEmpty()) "not required" else key).append('\n')
         status.text = sb.toString()
         serviceButton.text = if (BridgeService.running) "Stop service" else "Start service"
@@ -190,6 +202,19 @@ class MainActivity : Activity() {
             toast("Turn on 'Shield Bridge: what's playing'")
         } catch (e: Exception) {
             toast("This device has no notification access screen; use the adb command shown below")
+        }
+    }
+
+    private fun openAccessibility() {
+        if (TextEntry.enabled(this)) {
+            toast("Already on")
+            return
+        }
+        try {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            toast("Choose 'Shield Bridge: text entry' and turn it on")
+        } catch (e: Exception) {
+            toast("This device has no accessibility screen; use the adb command shown below")
         }
     }
 

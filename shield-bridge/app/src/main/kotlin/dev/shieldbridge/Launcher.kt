@@ -39,6 +39,38 @@ object Launcher {
         return start(ctx, intent, pkg)
     }
 
+    private const val PLAY_STORE = "com.android.vending"
+
+    /** The app's Play Store page on the TV, where one press of Install finishes it. */
+    fun openStorePage(ctx: Context, pkg: String): Result {
+        val market = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + Uri.encode(pkg))).setPackage(PLAY_STORE)
+        val r = start(ctx, market, "store page for $pkg")
+        if (r.ok) return r
+        return start(ctx, Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=" + Uri.encode(pkg))), "store page for $pkg")
+    }
+
+    /** The Play Store's own search results for [query], shown on the TV. */
+    fun openStoreSearch(ctx: Context, query: String): Result {
+        val q = Uri.encode(query)
+        val market = Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=$q&c=apps")).setPackage(PLAY_STORE)
+        val r = start(ctx, market, "store search for $query")
+        if (r.ok) return r
+        return start(ctx, Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/search?q=$q&c=apps")).setPackage(PLAY_STORE), "store search for $query")
+    }
+
+    /** Android's settings page for an app: permissions, storage, force stop. */
+    fun openAppSettings(ctx: Context, pkg: String): Result {
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg"))
+        return start(ctx, intent, "settings for $pkg")
+    }
+
+    fun isInstalled(ctx: Context, pkg: String): Boolean = try {
+        ctx.packageManager.getPackageInfo(pkg, 0)
+        true
+    } catch (e: Exception) {
+        false
+    }
+
     private fun start(ctx: Context, intent: Intent, what: String): Result {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return try {
