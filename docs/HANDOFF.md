@@ -203,7 +203,7 @@ poster wins.
   transport bar (arrows and OK on the bar) and the **Remote** list (a list of
   keys). Both work, but neither feels like a remote.
 - **Next idea:** a web-page D-pad (10.2).
-- **Untested native lead:** Dynamic Transport Controls (10.4).
+- **Untested native lead:** Dynamic Transport Controls (10.5).
 
 ### 7.3 "Media Interrupted… limited resources"
 
