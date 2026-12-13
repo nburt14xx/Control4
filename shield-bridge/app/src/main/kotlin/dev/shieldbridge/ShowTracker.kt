@@ -32,6 +32,10 @@ object ShowTracker {
     private const val GONE_MS = 90_000L
     private const val LIB_FILE = "shows-library.json"
     private const val CAL_FILE = "shows-calendar.json"
+    private const val RECS_FILE = "shows-recs.json"
+    private const val DETAILS_FILE = "shows-details.json"
+    private const val RECS_MS = 24 * 3600_000L
+    private const val DETAILS_MS = 7 * 24 * 3600_000L
 
     private val lock = Any()
     @Volatile private var started = false
@@ -46,6 +50,13 @@ object ShowTracker {
     private var calendarMs = 0L
     private var lastError = ""
     @Volatile private var syncWanted = true
+
+    // recommendations (0.2.10): built from the library, kept as ready-to-serve JSON
+    private var recsDoc: JSONObject? = null
+    private var recsMs = 0L
+    private var details = JSONObject()          // simkl id -> trimmed GET /tv/{id} record + fetchedMs
+    @Volatile private var recsWanted = false
+    private val recsLock = Any()
 
     // sign-in
     private var device: Simkl.DeviceCode? = null
@@ -95,6 +106,7 @@ object ShowTracker {
                     if (syncWanted || now - syncedMs > SYNC_MS) sync(false)
                     if (now - calendarMs > CALENDAR_MS) fetchCalendar()
                     if (now - lastWatch >= WATCH_TICK_MS) { lastWatch = now; watchTick(now) }
+                    if (recsWanted || (now - recsMs > RECS_MS && shows.isNotEmpty())) buildRecs()
                 }
             } catch (t: Throwable) {
                 Log.w(TAG, "loop", t)
@@ -161,7 +173,8 @@ object ShowTracker {
 
     fun unlink() {
         simkl.revoke()
-        synchronized(lock) { shows = emptyList(); snapshotAll = ""; syncedMs = 0L; pending.clear(); recent.clear(); save() }
+        synchronized(lock) { shows = emptyList(); snapshotAll = ""; syncedMs = 0L; pending.clear(); recent.clear(); recsDoc = null; recsMs = 0L; save() }
+        try { simkl.file(RECS_FILE).delete(); simkl.file(DETAILS_FILE).delete() } catch (e: Exception) { }
     }
 
     private fun linkJson(): JSONObject = synchronized(lock) {
@@ -190,13 +203,16 @@ object ShowTracker {
             }
             val lib = simkl.library()
             val list = ShowRules.parseLibrary(lib)
-            synchronized(lock) {
+            val changed = synchronized(lock) {
+                val before = shows.map { Triple(it.id, it.status, it.rating) }.toSet()
                 shows = list
                 snapshotAll = key
                 syncedMs = System.currentTimeMillis()
                 lastError = ""
                 save(lib)
+                before != list.map { Triple(it.id, it.status, it.rating) }.toSet()
             }
+            if (changed) recsWanted = true
             if (simkl.userName().isEmpty()) {
                 try { simkl.setUserName(ShowRules.str(simkl.userSettings().optJSONObject("user"), "name")) } catch (e: Exception) { }
             }
@@ -236,6 +252,86 @@ object ShowTracker {
                 calendarMs = prefs().getLong("calendarMs", 0L)
             }
         } catch (e: Exception) { Log.w(TAG, "load calendar", e) }
+        try {
+            val f = simkl.file(RECS_FILE)
+            if (f.exists()) { recsDoc = JSONObject(f.readText()); recsMs = recsDoc?.optLong("builtMs", 0L) ?: 0L }
+            val g = simkl.file(DETAILS_FILE)
+            if (g.exists()) details = JSONObject(g.readText())
+        } catch (e: Exception) { Log.w(TAG, "load recs", e) }
+    }
+
+    // ------------------------------------------------------------------ recommendations
+
+    /**
+     * Rebuilds the two lists: "because you watched" from the seeds' Simkl
+     * records (one GET /tv/{id} per seed, cached a week), and this week's
+     * trending shows from Simkl's public file. Runs on the tracker thread,
+     * or on a request thread for an on-demand refresh; never both at once.
+     */
+    fun buildRecs(force: Boolean = false) {
+        if (!simkl.linked()) return
+        synchronized(recsLock) {
+            recsWanted = false
+            val now = System.currentTimeMillis()
+            val lib = synchronized(lock) { shows }
+            val seeds = Recs.seeds(lib, now)
+            val have = HashMap<Long, JSONObject>()
+            var error = ""
+            for (seed in seeds) {
+                val cached = details.optJSONObject(seed.id.toString())
+                if (!force && cached != null && now - cached.optLong("fetchedMs", 0L) < DETAILS_MS) { have[seed.id] = cached; continue }
+                try {
+                    val d = Recs.trimDetails(simkl.showDetails(seed.id)).put("fetchedMs", now)
+                    details.put(seed.id.toString(), d)
+                    have[seed.id] = d
+                } catch (e: Exception) {
+                    Log.w(TAG, "details ${seed.id}", e)
+                    error = "Simkl: " + (e.message ?: "failed").take(160)
+                    if (cached != null) have[seed.id] = cached
+                    if (e is Simkl.Failure && e.code == 429) break
+                }
+            }
+            // drop cached records of shows that are no longer seeds, so the file stays small
+            val keep = seeds.map { it.id.toString() }.toSet()
+            for (k in details.keys().asSequence().toList()) if (k !in keep) details.remove(k)
+            val exclude = lib.map { it.id }.toSet()
+            val recs = Recs.build(seeds, have, exclude)
+            val trending: JSONArray = try {
+                ShowRules.jsonArray(Recs.trending(simkl.trendingTv(), exclude).map { Recs.toJson(it) })
+            } catch (e: Exception) {
+                Log.w(TAG, "trending", e)
+                if (error.isEmpty()) error = "Simkl trending: " + (e.message ?: "failed").take(160)
+                synchronized(lock) { recsDoc?.optJSONArray("trending") } ?: JSONArray()   // keep last week's list
+            }
+            val doc = JSONObject().put("builtMs", now).put("error", error)
+                .put("seeds", JSONArray(seeds.filter { it.weight > 0 }.map { it.title }))
+                .put("recs", ShowRules.jsonArray(recs.map { Recs.toJson(it) }))
+                .put("trending", trending)
+            synchronized(lock) { recsDoc = doc; recsMs = now }
+            try { simkl.file(RECS_FILE).writeText(doc.toString()); simkl.file(DETAILS_FILE).writeText(details.toString()) } catch (e: Exception) { Log.w(TAG, "save recs", e) }
+        }
+    }
+
+    fun requestRecs() { recsWanted = true }
+
+    /** The recommendation lists as last built (empty lists with building=true until the first build is done). */
+    fun recs(): JSONObject {
+        val d = synchronized(lock) { recsDoc }
+        val out = JSONObject().put("linked", simkl.linked()).put("building", d == null && simkl.linked())
+        if (d == null) return out.put("builtMs", 0L).put("seeds", JSONArray()).put("recs", JSONArray()).put("trending", JSONArray()).put("error", "")
+        for (k in d.keys()) out.put(k, d.get(k))
+        return out
+    }
+
+    private fun recsCount(): Int = synchronized(lock) { recsDoc?.optJSONArray("recs")?.length() ?: 0 }
+
+    /** Rates a show 1-10 on Simkl; 0 clears the rating. */
+    fun rate(showId: Long, rating: Int) {
+        if (rating !in 0..10) throw Simkl.Failure(400, "rating is 1 to 10, or 0 to clear")
+        simkl.rate(idsOf(showId), rating)
+        synchronized(lock) { shows = shows.map { if (it.id == showId) it.copy(rating = rating, ratedMs = System.currentTimeMillis()) else it } }
+        recsWanted = true
+        requestSync()
     }
 
     private var lastLib: JSONObject? = null
@@ -277,6 +373,8 @@ object ShowTracker {
                 .put("autoMark", autoMark())
                 .put("pending", pendingJson())
                 .put("recent", recentJson())
+                .put("recsCount", recsCount())
+                .put("recsMs", recsMs)
         }
     }
 
@@ -297,6 +395,7 @@ object ShowTracker {
         return synchronized(lock) {
             JSONObject().put("linked", simkl.linked()).put("newCount", list.size).put("new", arr)
                 .put("pendingCount", pending.size).put("syncedMs", syncedMs).put("error", lastError)
+                .put("recsCount", recsCount())
         }
     }
 
@@ -367,12 +466,14 @@ object ShowTracker {
         if (to !in setOf("watching", "plantowatch", "hold", "dropped", "completed")) throw Simkl.Failure(400, "unknown status $to")
         simkl.moveTo(idsOf(showId), to)
         synchronized(lock) { shows = shows.map { if (it.id == showId) it.copy(status = to) else it } }
+        recsWanted = true
         requestSync()
     }
 
     fun remove(showId: Long) {
         simkl.removeShow(idsOf(showId))
         synchronized(lock) { shows = shows.filter { it.id != showId } }
+        recsWanted = true
         requestSync()
     }
 

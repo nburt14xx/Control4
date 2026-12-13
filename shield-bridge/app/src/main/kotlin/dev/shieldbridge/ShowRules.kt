@@ -46,6 +46,9 @@ object ShowRules {
         val nextAiredMs: Long,
         /** The next airing still to come, from the calendar. */
         val upcoming: Airing? = null,
+        /** The person's own 1-10 rating on Simkl, 0 when unrated. */
+        val rating: Int = 0,
+        val ratedMs: Long = 0L,
     ) {
         fun url(): String = "https://simkl.com/tv/$id/$slug"
 
@@ -91,6 +94,8 @@ object ShowRules {
             next = parseSxE(str(it, "next_to_watch")),
             nextTitle = info?.let { str(it, "title") } ?: "",
             nextAiredMs = info?.let { isoMs(str(it, "date")) } ?: 0L,
+            rating = it.optInt("user_rating", 0).coerceIn(0, 10),
+            ratedMs = isoMs(str(it, "user_rated_at")),
         )
     }
 
@@ -183,6 +188,7 @@ object ShowRules {
             .put("watched", s.watched).put("total", s.total).put("notAired", s.notAired)
             .put("aired", (s.total - s.notAired).coerceAtLeast(0))
             .put("lastWatchedMs", s.lastWatchedMs)
+            .put("rating", s.rating)
             .put("isNew", s.isNew(now))
         s.last?.let {
             o.put("last", JSONObject().put("season", it.season).put("episode", it.number).put("label", it.label()))

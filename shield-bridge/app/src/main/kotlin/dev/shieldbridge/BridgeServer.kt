@@ -71,6 +71,9 @@ import java.util.LinkedHashMap
  *   POST /api/shows/{id}/status        to=watching|plantowatch|hold|dropped|completed
  *   POST /api/shows/{id}/remove        take it out of the Simkl library
  *   POST /api/shows/pending/{pid}/confirm | /dismiss
+ *   GET  /api/shows/recs               (0.2.10) recommendations: recs [{id,title,year,poster,because[]}], trending [...]
+ *   POST /api/shows/recs/refresh       build them again now
+ *   POST /api/shows/{id}/rate          rating=1..10 (0 clears); shows carry "rating"
  *
  * If an API key is configured it must arrive as X-Api-Key header or ?key=.
  */
@@ -83,7 +86,7 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
     private val startedAt = System.currentTimeMillis()
 
     companion object {
-        const val VERSION = "0.2.9"
+        const val VERSION = "0.2.10"
         private const val JSON = "application/json; charset=utf-8"
     }
 
@@ -754,6 +757,8 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
                     ok(ShowTracker.state())
                 }
                 parts == listOf("summary") -> ok(ShowTracker.summary())
+                parts == listOf("recs") -> ok(ShowTracker.recs())
+                parts == listOf("recs", "refresh") && post -> { ShowTracker.buildRecs(force = true); ok(ShowTracker.recs()) }
                 parts == listOf("config") && post -> {
                     ShowTracker.configure(arg(session, body, "clientId"), arg(session, body, "autoMark"))
                     ok(ShowTracker.state())
@@ -791,6 +796,10 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
                         }
                         "status" -> { ShowTracker.setStatus(id, arg(session, body, "to") ?: ""); ok(JSONObject().put("status", arg(session, body, "to"))) }
                         "remove" -> { ShowTracker.remove(id); ok(JSONObject().put("removed", id)) }
+                        "rate" -> {
+                            val r = arg(session, body, "rating")?.toIntOrNull() ?: return bad("give rating 1-10, or 0 to clear")
+                            ShowTracker.rate(id, r); ok(JSONObject().put("rating", r))
+                        }
                         else -> bad("unknown shows path", Response.Status.NOT_FOUND)
                     }
                 }

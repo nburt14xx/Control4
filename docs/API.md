@@ -217,3 +217,13 @@ The library lives in the person's Simkl account (free, personal use). The app si
 | `POST /api/shows/pending/{pid}/confirm` or `/dismiss` | Answers a "did you finish ...?" question. |
 
 A show row: `{id, title, year, status, poster, url, imdb, tmdb, tvdb, watched, total, notAired, aired, lastWatchedMs, isNew, last:{season,episode,label}, next:{season,episode,label,title,airedMs}, upcoming:{season,episode,label,title,atMs}}`. `isNew` = an unwatched episode that aired in the last 7 days. Rows come sorted: new first, then shows with something to watch, then shows waiting for an airing, then the rest.
+
+### Recommendations and ratings (app 0.2.10+)
+
+| Route | What it does |
+|---|---|
+| `GET /api/shows/recs` | `recs`: shows picked from the library (for each seed show, Simkl's "people who liked this also liked" and "similar" lists, added up; seeds are the rated, finished and currently watched shows, recent first; a show rated 4 or lower counts against; the library itself is left out). `trending`: Simkl's weekly trending TV file minus the library. `seeds`: the seed titles. `building` is true until the first build after sign-in. Built again in the background when the library or a rating changes, and daily. |
+| `POST /api/shows/recs/refresh` | Builds the lists again now and returns them. |
+| `POST /api/shows/{id}/rate` | `rating` 1-10 on Simkl; 0 clears it. Library rows carry `rating`. |
+
+Rec row: `{id, title, year, poster, url, imdb, tmdb, tvdb, score, because: [seed titles], overview, genres, rating, votes, network, status}` (overview, genres and ratings are filled for trending rows; the per-show lists give only title, year, poster and ids).

@@ -25,6 +25,8 @@ class Simkl(private val ctx: Context) {
     companion object {
         const val API = "https://api.simkl.com"
         const val CALENDAR = "https://data.simkl.in/calendar/v2/tv.json"
+        /** This week's most watched shows on Simkl, a public file refreshed daily. */
+        const val TRENDING = "https://data.simkl.in/discover/trending/tv/week_100.json"
         const val APP_NAME = "shield-bridge"
         /** Fill in to ship a client id with the app; the one set from Control4 wins. */
         const val DEFAULT_CLIENT_ID = ""
@@ -224,7 +226,23 @@ class Simkl(private val ctx: Context) {
         return if (t.startsWith("[")) JSONArray(t) else JSONArray()
     }
 
+    /** Full record of one show (GET /tv/{id}): overview, genres, ratings, and the lists
+     *  "users_recommendations" (people who liked this also liked) and "similar". */
+    fun showDetails(simklId: Long): JSONObject = JSONObject(get("/tv/$simklId", auth = linked()).trim().ifEmpty { "{}" })
+
+    fun trendingTv(): JSONArray {
+        val t = call("GET", TRENDING, null, false).trim()
+        return if (t.startsWith("[")) JSONArray(t) else JSONArray()
+    }
+
     private fun showRef(ids: JSONObject): JSONObject = JSONObject().put("ids", ids)
+
+    /** The person's own 1-10 rating of a show; 0 or less removes it. */
+    fun rate(ids: JSONObject, rating: Int): String {
+        val ref = showRef(ids)
+        if (rating in 1..10) return postJson("/sync/ratings", JSONObject().put("shows", JSONArray().put(ref.put("rating", rating))))
+        return postJson("/sync/ratings/remove", JSONObject().put("shows", JSONArray().put(ref)))
+    }
 
     fun markEpisodes(ids: JSONObject, eps: List<ShowRules.Episode>, watchedAtMs: Long, remove: Boolean): String {
         val seasons = JSONArray()
