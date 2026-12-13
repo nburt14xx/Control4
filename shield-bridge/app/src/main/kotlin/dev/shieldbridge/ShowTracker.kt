@@ -26,7 +26,7 @@ import org.json.JSONObject
 object ShowTracker {
 
     private const val TAG = "ShowTracker"
-    private const val SYNC_MS = 30 * 60_000L
+    private const val SYNC_MS = 45 * 60_000L        // activities check; Simkl's free allowance is 500 calls a day
     private const val CALENDAR_MS = 6 * 3600_000L
     private const val WATCH_TICK_MS = 15_000L
     private const val GONE_MS = 90_000L
@@ -50,6 +50,17 @@ object ShowTracker {
     private var calendarMs = 0L
     private var lastError = ""
     @Volatile private var syncWanted = true
+    /** Sync no earlier than this: edits in a row are let settle first (one activities call, not one per tap). */
+    @Volatile private var syncNotBeforeMs = 0L
+    /** Simkl's daily allowance for this user is spent until this time (0: fine). */
+    @Volatile private var quotaUntilMs = 0L
+
+    // the write queue (0.2.13): every change to Simkl goes out from here, one POST a second,
+    // retried quietly on a rate limit, so a burst of taps on the page never fails
+    private class Write(val label: String, val run: () -> Unit) { var attempts = 0; var notBeforeMs = 0L }
+    private val writes = ArrayDeque<Write>()
+    private var lastPostMs = 0L
+    private const val POST_GAP_MS = 1_100L
 
     // recommendations (0.2.10): built from the library, kept as ready-to-serve JSON
     private var recsDoc: JSONObject? = null
@@ -103,10 +114,13 @@ object ShowTracker {
                 val now = System.currentTimeMillis()
                 pollLink(now)
                 if (simkl.linked()) {
-                    if (syncWanted || now - syncedMs > SYNC_MS) sync(false)
+                    runWrites(now)
+                    val idle = synchronized(writes) { writes.isEmpty() } && now >= syncNotBeforeMs && now >= quotaUntilMs
+                    val low = simkl.remaining in 0..24   // keep the last calls for what the person does
+                    if (idle && (syncWanted || (!low && now - syncedMs > SYNC_MS))) sync(false)
                     if (now - calendarMs > CALENDAR_MS) fetchCalendar()
                     if (now - lastWatch >= WATCH_TICK_MS) { lastWatch = now; watchTick(now) }
-                    if (recsWanted || (now - recsMs > RECS_MS && shows.isNotEmpty())) buildRecs()
+                    if (idle && (recsWanted || (now - recsMs > RECS_MS && shows.isNotEmpty()))) buildRecs()
                 }
             } catch (t: Throwable) {
                 Log.w(TAG, "loop", t)
@@ -172,6 +186,7 @@ object ShowTracker {
     }
 
     fun unlink() {
+        synchronized(writes) { writes.clear() }
         simkl.revoke()
         synchronized(lock) { shows = emptyList(); snapshotAll = ""; syncedMs = 0L; pending.clear(); recent.clear(); recsDoc = null; recsMs = 0L; save() }
         try { simkl.file(RECS_FILE).delete(); simkl.file(DETAILS_FILE).delete() } catch (e: Exception) { }
@@ -187,22 +202,87 @@ object ShowTracker {
 
     // ------------------------------------------------------------------ sync
 
-    fun requestSync() { syncWanted = true }
+    /** Asks for a sync once the edits settle (6 s after the last one). */
+    fun requestSync() { syncWanted = true; syncNotBeforeMs = System.currentTimeMillis() + 20_000L }
 
-    /** Library sync, gated by /sync/activities. force skips the gate. */
+    // ------------------------------------------------------------------ the write queue
+
+    private fun enqueue(label: String, run: () -> Unit) {
+        synchronized(writes) { writes.addLast(Write(label, run)) }
+    }
+
+    fun writesPending(): Int = synchronized(writes) { writes.size }
+
+    /** Sends the next queued change when a second has passed since the last one. */
+    private fun runWrites(now: Long) {
+        if (now < quotaUntilMs) return
+        val w = synchronized(writes) { writes.firstOrNull() } ?: return
+        if (now < w.notBeforeMs || now - lastPostMs < POST_GAP_MS) return
+        try {
+            w.run()
+            lastPostMs = System.currentTimeMillis()
+            synchronized(writes) { writes.remove(w) }
+            synchronized(lock) { if (lastError.startsWith("Saving")) lastError = "" }
+            requestSync()
+        } catch (e: Exception) {
+            lastPostMs = System.currentTimeMillis()
+            w.attempts++
+            val f = e as? Simkl.Failure
+            val text = f?.message ?: ""
+            when {
+                f != null && f.code == 429 && text.contains("limit_exceeded") -> {
+                    // the daily allowance (free accounts: 500 calls) is spent; Simkl says for how long
+                    val secs = Regex("retry_after\\D*(\\d+)").find(text)?.groupValues?.get(1)?.toLongOrNull() ?: simkl.lastRetryAfter.takeIf { it > 0 } ?: 3600L
+                    quotaUntilMs = System.currentTimeMillis() + secs * 1000L
+                    synchronized(lock) { lastError = "Simkl's daily limit for your account is used up; changes resume in about ${(secs / 60).coerceAtLeast(1)} min" }
+                    w.notBeforeMs = quotaUntilMs
+                }
+                f != null && (f.code == 429 || (f.code == 400 && text.contains("RATE_LIMIT", ignoreCase = true)) || f.code == 412) && w.attempts <= 8 -> {
+                    // too fast, or Simkl's 20-second lock on history writes: wait and try again, nobody is told
+                    w.notBeforeMs = System.currentTimeMillis() + minOf(2_000L * w.attempts, 25_000L)
+                    synchronized(lock) { lastError = "Saving to Simkl… (${w.label})" }
+                }
+                e is java.io.IOException && w.attempts <= 5 -> {
+                    w.notBeforeMs = System.currentTimeMillis() + 5_000L * w.attempts
+                    synchronized(lock) { lastError = "Saving to Simkl… (no connection)" }
+                }
+                else -> {
+                    Log.w(TAG, "write failed: ${w.label}", e)
+                    synchronized(writes) { writes.remove(w) }
+                    synchronized(lock) { lastError = "Simkl refused ${w.label}: " + simklText(text.ifEmpty { e.message ?: "failed" }).take(160) }
+                    requestSync()   // put the local copy right again
+                }
+            }
+        }
+    }
+
+    private fun simklText(m: String): String = try {
+        JSONObject(m).let { o -> o.optString("error_description").ifEmpty { o.optString("message").ifEmpty { o.optString("error") } } }.ifEmpty { m }
+    } catch (x: Exception) { m }
+
+    /** Library sync, gated by /sync/activities; only the types whose activity moved are fetched. force skips the gate. */
     fun sync(force: Boolean) {
         syncWanted = false
         try {
             val act = simkl.activities()
             val all = ShowRules.str(act, "all")
-            val tv = act.optJSONObject("tv_shows")?.toString() ?: ""
-            val anime = act.optJSONObject("anime")?.toString() ?: ""
-            val key = "$all|$tv|$anime"
-            if (!force && key == synchronized(lock) { snapshotAll } && shows.isNotEmpty()) {
+            val perType = mapOf("shows" to "tv_shows", "anime" to "anime", "movies" to "movies").mapValues { (_, k) -> act.optJSONObject(k)?.toString() ?: "" }
+            val key = "$all|" + perType.values.joinToString("|")
+            val oldKey = synchronized(lock) { snapshotAll }
+            if (!force && key == oldKey && shows.isNotEmpty()) {
                 synchronized(lock) { syncedMs = System.currentTimeMillis(); lastError = "" }
                 return
             }
-            val lib = simkl.library()
+            val oldParts = oldKey.split("|").drop(1)
+            val haveLib = synchronized(lock) { lastLib }
+            val lib: JSONObject = if (force || haveLib == null || oldParts.size != 3) simkl.library() else {
+                // fetch only what moved
+                val out = JSONObject()
+                perType.keys.forEachIndexed { i, type ->
+                    out.put(type, if (perType[type] != oldParts[i] || !haveLib.has(type)) simkl.library(type).optJSONArray(type) ?: JSONArray() else haveLib.optJSONArray(type) ?: JSONArray())
+                }
+                out
+            }
             val list = ShowRules.parseLibrary(lib)
             val changed = synchronized(lock) {
                 val before = shows.map { Triple(it.id, it.status, it.rating) }.toSet()
@@ -218,7 +298,14 @@ object ShowTracker {
                 try { simkl.setUserName(ShowRules.str(simkl.userSettings().optJSONObject("user"), "name")) } catch (e: Exception) { }
             }
         } catch (e: Exception) {
-            synchronized(lock) { lastError = "Simkl: " + (e.message ?: e.javaClass.simpleName).take(200); syncedMs = System.currentTimeMillis() - SYNC_MS + 5 * 60_000L }
+            val f = e as? Simkl.Failure
+            if (f != null && f.code == 429 && (f.message ?: "").contains("limit_exceeded")) {
+                val secs = simkl.lastRetryAfter.takeIf { it > 0 } ?: 3600L
+                quotaUntilMs = System.currentTimeMillis() + secs * 1000L
+                synchronized(lock) { lastError = "Simkl's daily limit for your account is used up; back in about ${(secs / 60).coerceAtLeast(1)} min (resets at midnight US Eastern)"; syncedMs = System.currentTimeMillis() }
+            } else {
+                synchronized(lock) { lastError = "Simkl: " + simklText(e.message ?: e.javaClass.simpleName).take(200); syncedMs = System.currentTimeMillis() - SYNC_MS + 5 * 60_000L }
+            }
             Log.w(TAG, "sync failed", e)
         }
     }
@@ -374,7 +461,8 @@ object ShowTracker {
     /** Rates a show 1-10 on Simkl; 0 clears the rating. */
     fun rate(showId: Long, rating: Int) {
         if (rating !in 0..10) throw Simkl.Failure(400, "rating is 1 to 10, or 0 to clear")
-        simkl.rate(idsOf(showId), rating, find(showId)?.kind ?: ShowRules.SHOW)
+        val s = find(showId)
+        enqueue("rating of " + (s?.title ?: showId)) { simkl.rate(idsOf(showId), rating, s?.kind ?: ShowRules.SHOW) }
         synchronized(lock) { shows = shows.map { if (it.id == showId) it.copy(rating = rating, ratedMs = System.currentTimeMillis()) else it } }
         recsWanted = true
         requestSync()
@@ -421,6 +509,9 @@ object ShowTracker {
                 .put("recent", recentJson())
                 .put("recsCount", recsCount())
                 .put("recsMs", recsMs)
+                .put("saving", writesPending())
+                .put("quotaLeft", simkl.remaining)
+                .put("quotaUntilMs", quotaUntilMs)
         }
     }
 
@@ -441,7 +532,7 @@ object ShowTracker {
         return synchronized(lock) {
             JSONObject().put("linked", simkl.linked()).put("newCount", list.size).put("new", arr)
                 .put("pendingCount", pending.size).put("syncedMs", syncedMs).put("error", lastError)
-                .put("recsCount", recsCount())
+                .put("recsCount", recsCount()).put("quotaLeft", simkl.remaining).put("saving", writesPending())
         }
     }
 
@@ -464,23 +555,23 @@ object ShowTracker {
         return a
     }
 
-    /** Simkl's TV results, then anime (anime movies left out), then movies, flagged with kind. */
+    /** One Simkl search over TV, anime and movies (anime movies left out), results flagged with kind. */
     fun search(q: String): JSONArray {
+        if (System.currentTimeMillis() < quotaUntilMs) throw Simkl.Failure(429, "{\"error\":\"user_limit_exceeded\"}")
         val inLib = synchronized(lock) { shows.associateBy { it.id } }
         val out = JSONArray()
         val seen = HashSet<Long>()
-        for (kind in ShowRules.KINDS) {
-            val src = try { simkl.search(q, kind) } catch (e: Exception) { if (kind == ShowRules.SHOW) throw e else JSONArray() }
-            for (i in 0 until src.length()) {
-                val o = src.optJSONObject(i) ?: continue
-                val ids = o.optJSONObject("ids") ?: continue
-                val id = ids.optLong("simkl_id", ids.optLong("simkl", 0L))
-                if (id <= 0 || !seen.add(id)) continue
-                if (kind == ShowRules.ANIME && ShowRules.str(o, "type") == "movie") continue
-                out.put(JSONObject().put("id", id).put("title", ShowRules.str(o, "title")).put("year", o.optInt("year", 0))
-                    .put("poster", ShowRules.posterUrl(ShowRules.str(o, "poster"))).put("kind", kind)
-                    .put("status", inLib[id]?.status ?: ""))
-            }
+        val src = simkl.search(q, "all")
+        for (i in 0 until src.length()) {
+            val o = src.optJSONObject(i) ?: continue
+            val ids = o.optJSONObject("ids") ?: continue
+            val id = ids.optLong("simkl_id", ids.optLong("simkl", 0L))
+            if (id <= 0 || !seen.add(id)) continue
+            val kind = when (ShowRules.str(o, "endpoint_type")) { "anime" -> ShowRules.ANIME; "movies", "movie" -> ShowRules.MOVIE; else -> ShowRules.SHOW }
+            if (kind == ShowRules.ANIME && ShowRules.str(o, "type") == "movie") continue
+            out.put(JSONObject().put("id", id).put("title", ShowRules.str(o, "title")).put("year", o.optInt("year", 0))
+                .put("poster", ShowRules.posterUrl(ShowRules.str(o, "poster"))).put("kind", kind)
+                .put("status", inLib[id]?.status ?: ""))
         }
         return out
     }
@@ -497,7 +588,8 @@ object ShowTracker {
         if (show?.kind == ShowRules.MOVIE) {
             // a movie: watched or not, no episodes
             val e = ShowRules.Episode(0, 0)
-            simkl.markMovie(idsOf(showId), System.currentTimeMillis(), remove)
+            val at = System.currentTimeMillis()
+            enqueue((if (remove) "unmark " else "mark ") + show.title) { simkl.markMovie(idsOf(showId), at, remove) }
             synchronized(lock) {
                 if (!remove) {
                     recent.add(0, Mark(showId, show.title, e, System.currentTimeMillis(), auto, appName))
@@ -511,7 +603,9 @@ object ShowTracker {
             return e
         }
         val e = ep ?: show?.next ?: throw Simkl.Failure(400, "no next episode to mark")
-        simkl.markEpisodes(idsOf(showId), listOf(e), System.currentTimeMillis(), remove, show?.kind ?: ShowRules.SHOW)
+        val kind = show?.kind ?: ShowRules.SHOW
+        val at = System.currentTimeMillis()
+        enqueue((if (remove) "unmark " else "mark ") + (show?.title ?: "") + " " + e.label(kind)) { simkl.markEpisodes(idsOf(showId), listOf(e), at, remove, kind) }
         synchronized(lock) {
             if (!remove) {
                 recent.add(0, Mark(showId, show?.title ?: "", e, System.currentTimeMillis(), auto, appName))
@@ -531,14 +625,16 @@ object ShowTracker {
 
     fun setStatus(showId: Long, to: String) {
         if (to !in setOf("watching", "plantowatch", "hold", "dropped", "completed")) throw Simkl.Failure(400, "unknown status $to")
-        simkl.moveTo(idsOf(showId), to, kind = find(showId)?.kind ?: ShowRules.SHOW)
+        val s = find(showId)
+        enqueue("status of " + (s?.title ?: showId)) { simkl.moveTo(idsOf(showId), to, kind = s?.kind ?: ShowRules.SHOW) }
         synchronized(lock) { shows = shows.map { if (it.id == showId) it.copy(status = to) else it } }
         recsWanted = true
         requestSync()
     }
 
     fun remove(showId: Long) {
-        simkl.removeShow(idsOf(showId), find(showId)?.kind ?: ShowRules.SHOW)
+        val s = find(showId)
+        enqueue("remove " + (s?.title ?: showId)) { simkl.removeShow(idsOf(showId), s?.kind ?: ShowRules.SHOW) }
         synchronized(lock) { shows = shows.filter { it.id != showId } }
         recsWanted = true
         requestSync()
@@ -547,19 +643,18 @@ object ShowTracker {
     /** Adds a show by any id Simkl knows (simkl, imdb, tmdb, tvdb), with title and year as a fallback. */
     fun add(ids: JSONObject, title: String, year: Int, to: String, kind: String = ShowRules.SHOW): String {
         if (ids.length() == 0 && title.isEmpty()) throw Simkl.Failure(400, "give an id or a title")
-        val r = simkl.moveTo(ids, if (to in setOf("watching", "plantowatch", "hold", "completed")) to else "watching", title, year, kind)
+        val dest = if (to in setOf("watching", "plantowatch", "hold", "completed")) to else "watching"
+        enqueue("add " + title.ifEmpty { ids.toString() }) { simkl.moveTo(ids, dest, title, year, kind) }
         requestSync()
-        return r
+        return "queued"
     }
 
     fun resolvePending(id: String, confirm: Boolean): Boolean {
         val p = synchronized(lock) { pending.firstOrNull { it.id == id } } ?: return false
         if (confirm) {
-            if (p.addFirst) {
-                simkl.moveTo(p.ids, "watching", p.title, p.year, p.kind)
-            }
-            val ep = p.episode ?: find(p.showId)?.next ?: throw Simkl.Failure(400, "no episode to mark")
-            simkl.markEpisodes(p.ids, listOf(ep), p.atMs, false, p.kind)
+            val ep = p.episode ?: find(p.showId)?.next ?: (if (p.kind == ShowRules.MOVIE) ShowRules.Episode(0, 0) else null) ?: throw Simkl.Failure(400, "no episode to mark")
+            if (p.addFirst) enqueue("add " + p.title) { simkl.moveTo(p.ids, if (p.kind == ShowRules.MOVIE) "completed" else "watching", p.title, p.year, p.kind) }
+            enqueue("mark " + p.title + " " + ep.label(p.kind)) { simkl.markEpisodes(p.ids, listOf(ep), p.atMs, false, p.kind) }
             synchronized(lock) {
                 recent.add(0, Mark(p.showId, p.title, ep, System.currentTimeMillis(), false, p.app))
                 while (recent.size > 10) recent.removeAt(recent.size - 1)

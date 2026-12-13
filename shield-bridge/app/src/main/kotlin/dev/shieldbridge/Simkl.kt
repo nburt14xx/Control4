@@ -152,6 +152,11 @@ class Simkl(private val ctx: Context) {
         return path + sep + "client_id=" + enc(clientId()) + "&app-name=" + APP_NAME + "&app-version=" + BridgeServer.VERSION
     }
 
+    /** Calls left in the user's daily allowance, from Simkl's X-RateLimit-Remaining header (-1: unknown). */
+    @Volatile var remaining: Int = -1
+    /** Seconds Simkl asked us to wait on the last daily-limit 429 (0: none). */
+    @Volatile var lastRetryAfter: Long = 0L
+
     private fun raw(method: String, path: String, body: String?, token: String?): String {
         val url = if (path.startsWith("http")) withParams(path) else withParams(API + path)
         val c = URL(url).openConnection() as HttpURLConnection
@@ -193,6 +198,8 @@ class Simkl(private val ctx: Context) {
 
     private fun read(c: HttpURLConnection): String {
         val code = c.responseCode
+        c.getHeaderField("X-RateLimit-Remaining")?.trim()?.toIntOrNull()?.let { remaining = it }
+        if (code == 429) lastRetryAfter = c.getHeaderField("Retry-After")?.trim()?.toLongOrNull() ?: 0L
         val stream = if (code in 200..299) c.inputStream else c.errorStream
         val text = stream?.use { it.readBytes().toString(Charsets.UTF_8) } ?: ""
         if (code !in 200..299) throw Failure(code, text.ifEmpty { "HTTP $code" }.take(400))
@@ -212,15 +219,18 @@ class Simkl(private val ctx: Context) {
 
     fun activities(): JSONObject = JSONObject(get("/sync/activities"))
 
+    /** One type of the library ("shows", "anime" or "movies"), as {type:[...]}. */
+    fun library(type: String): JSONObject {
+        val t = get("/sync/all-items/$type?next_watch_info=yes").trim()
+        // an empty list comes back as null or []
+        val o = if (t.startsWith("{")) JSONObject(t) else JSONObject()
+        return JSONObject().put(type, o.optJSONArray(type) ?: JSONArray())
+    }
+
     /** The TV shows, anime and movies of the library, as one object {shows:[...], anime:[...], movies:[...]}. */
     fun library(): JSONObject {
         val out = JSONObject()
-        for (key in listOf("shows", "anime", "movies")) {
-            val t = get("/sync/all-items/$key?next_watch_info=yes").trim()
-            // an empty list comes back as null or []
-            val o = if (t.startsWith("{")) JSONObject(t) else JSONObject()
-            out.put(key, o.optJSONArray(key) ?: JSONArray())
-        }
+        for (key in listOf("shows", "anime", "movies")) out.put(key, library(key).optJSONArray(key))
         return out
     }
 
@@ -233,7 +243,7 @@ class Simkl(private val ctx: Context) {
     /** Search is public on Simkl, but a client id can be set to demand a user token on every
      *  request, so the token goes along whenever the user is signed in. */
     fun search(q: String, kind: String = ShowRules.SHOW): JSONArray {
-        val t = get("/search/" + (when (kind) { ShowRules.ANIME -> "anime"; ShowRules.MOVIE -> "movie"; else -> "tv" }) + "?q=" + enc(q) + "&limit=20", auth = linked()).trim()
+        val t = get("/search/" + (when (kind) { ShowRules.ANIME -> "anime"; ShowRules.MOVIE -> "movie"; "all" -> "all"; else -> "tv" }) + "?q=" + enc(q) + "&limit=20", auth = linked()).trim()
         return if (t.startsWith("[")) JSONArray(t) else JSONArray()
     }
 

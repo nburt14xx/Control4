@@ -77,6 +77,8 @@ import java.util.LinkedHashMap
  *   POST /api/shows/recs/{id}/hide     (0.2.12) never suggest this one again (/unhide brings it back; /recs/unhide all)
  *   Rows and results carry kind "show", "anime" or "movie" (0.2.12); POST /add takes kind; a movie's
  *   /watched and /unwatched need no season/episode
+ *   0.2.13: writes are queued on the Shield (one a second, retried on rate limits) and answered at once;
+ *   GET /api/shows reports "saving" (queued writes) and "error" when one was refused
  *
  * If an API key is configured it must arrive as X-Api-Key header or ?key=.
  */
@@ -89,7 +91,7 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
     private val startedAt = System.currentTimeMillis()
 
     companion object {
-        const val VERSION = "0.2.12"
+        const val VERSION = "0.2.13"
         private const val JSON = "application/json; charset=utf-8"
     }
 
@@ -825,7 +827,7 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
         val text = try { JSONObject(m).let { o -> o.optString("error_description").ifEmpty { o.optString("message").ifEmpty { o.optString("error") } } } } catch (x: Exception) { m }
         return when (e.code) {
             401 -> "Simkl sign-in needed: $text"
-            429 -> "Simkl is busy, try again in a minute"
+            429 -> if (m.contains("limit_exceeded")) "Simkl's daily limit for your account is used up; it resets at midnight US Eastern" else "Simkl is busy, try again in a few seconds"
             else -> text.ifEmpty { m }
         }
     }

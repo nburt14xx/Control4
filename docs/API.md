@@ -235,3 +235,7 @@ The library, calendar, search, writes and recommendations cover Simkl's three ty
 | Route | What it does |
 |---|---|
 | `POST /api/shows/recs/{id}/hide` | Never suggest this title again (kept on the Shield; survives rebuilds). `/unhide` brings one back, `POST /api/shows/recs/unhide` all of them. `GET /api/shows/recs` reports `hiddenCount`. |
+
+### Write queue and Simkl's allowance (app 0.2.13+)
+
+Simkl allows 1 POST a second and, for a free account, about 500 counted calls a day per user (reset at midnight US Eastern; `GET /tv|anime|movies/{id}`, the calendar and trending files are free). So every change (mark, status, rating, add, remove) is queued on the Shield and answered at once; the queue sends one write a second and retries quietly on `429`/`RATE_LIMIT`. `GET /api/shows` reports `saving` (writes still queued), `quotaLeft` (Simkl's X-RateLimit-Remaining), `quotaUntilMs` (when the daily limit lifts, 0 when fine) and `error` (a refused write, or the limit). The library sync waits 20 s after the last edit, checks `/sync/activities` and fetches only the types that moved; the periodic check is every 45 min and pauses when fewer than 25 calls are left. Search is one call (`/search/all`).
