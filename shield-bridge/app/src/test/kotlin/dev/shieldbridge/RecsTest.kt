@@ -106,4 +106,50 @@ class RecsTest {
         assertEquals(9, ShowRules.toJson(s, now).getInt("rating"))
         assertEquals(0, ShowRules.parseItem(JSONObject("""{"status":"watching","user_rating":null,"show":{"title":"N","ids":{"simkl":6}}}"""))!!.rating)
     }
+
+    @Test fun `anime and movies are read with their kind`() {
+        val lib = JSONObject("""{"shows":[],"anime":[{"status":"watching","last_watched":"E12","next_to_watch":"E13","watched_episodes_count":12,"total_episodes_count":24,
+            "show":{"title":"Frieren","year":2023,"ids":{"simkl":7,"slug":"frieren","mal":"52991"}},"anime_type":"tv","next_to_watch_info":{"episode":13,"date":"2026-12-12T00:00:00Z"}}],
+            "movies":[{"status":"plantowatch","movie":{"title":"Dune","year":2021,"ids":{"simkl":8,"slug":"dune","imdb":"tt1160419"}}},
+                      {"status":"completed","user_rating":9,"movie":{"title":"Heat","year":1995,"ids":{"simkl":9,"slug":"heat"}}}]}""")
+        val rows = ShowRules.parseLibrary(lib)
+        assertEquals(listOf("anime", "movie", "movie"), rows.map { it.kind })
+        val anime = rows[0]
+        assertEquals(ShowRules.Episode(1, 13), anime.next)
+        assertEquals("E13", anime.epLabel(anime.next!!))
+        assertEquals("https://simkl.com/anime/7/frieren", anime.url())
+        assertTrue(anime.isNew(now))
+        val dune = rows[1]
+        assertEquals(0, dune.watched); assertEquals(1, dune.total); assertEquals("https://simkl.com/movies/8/dune", dune.url())
+        assertEquals(1, rows[2].watched)
+        assertEquals("movie", ShowRules.toJson(dune, now).getString("kind"))
+        assertEquals(3.0, Recs.weight(rows[2], now), 0.001)
+        assertEquals("shows", ShowRules.listKey("show")); assertEquals("anime", ShowRules.listKey("anime")); assertEquals("movies", ShowRules.listKey("movie"))
+    }
+
+    @Test fun `the anime and movie calendars have no season or episode`() {
+        val cal = JSONObject("""{"calendar":[
+            {"simkl_id":7,"date":"2026-12-19T08:00:00Z","episode":{"episode":14,"title":"Episode 14"}},
+            {"simkl_id":8,"date":"2026-12-25T05:00:00Z"}]}""")
+        val up = ShowRules.upcoming(cal, setOf(7L, 8L), now)
+        assertEquals(ShowRules.Airing(1, 14, "Episode 14", ShowRules.isoMs("2026-12-19T08:00:00Z")), up[7L])
+        assertEquals(0, up[8L]!!.number)
+        val movie = ShowRules.Show(8, "Dune", 2021, "dune", "", "plantowatch", "", "", "", 0, 1, 0, 0L, null, null, "", 0L, up[8L], 0, 0L, "movie")
+        assertEquals("Release", ShowRules.toJson(movie, now).getJSONObject("upcoming").getString("label"))
+    }
+
+    @Test fun `recommendation kinds come from the list entries and the lists interleave`() {
+        val seeds = listOf(Recs.Seed(1, "Heat", 3.0, "movie"), Recs.Seed(2, "Frieren", 2.0, "anime"))
+        val d = mapOf(
+            1L to JSONObject().put("users_recommendations", JSONArray(listOf(item(100, "Collateral").put("type", "movie"), item(101, "Fargo").put("type", "tv")))),
+            2L to JSONObject().put("users_recommendations", JSONArray(listOf(item(102, "Mushishi")))),   // no type: the seed's kind
+        )
+        val recs = Recs.build(seeds, d, emptySet())
+        assertEquals(listOf("movie", "show", "anime"), recs.map { it.kind })
+        assertEquals("https://simkl.com/movies/100/collateral", recs[0].url())
+        assertEquals("movie", Recs.toJson(recs[0]).getString("kind"))
+        val mixed = Recs.interleave(listOf(listOf(recs[0], recs[1]), listOf(recs[2])), 5)
+        assertEquals(listOf("Collateral", "Mushishi", "Fargo"), mixed.map { it.title })
+        assertEquals(2, Recs.interleave(listOf(recs, recs), 2).size)
+    }
 }

@@ -21,7 +21,7 @@ object Recs {
     private const val DAY = 24 * 3600_000L
     const val MAX_SEEDS = 12
 
-    data class Seed(val id: Long, val title: String, val weight: Double)
+    data class Seed(val id: Long, val title: String, val weight: Double, val kind: String = ShowRules.SHOW)
 
     data class Rec(
         val id: Long, val title: String, val year: Int, val slug: String, val poster: String,
@@ -31,8 +31,9 @@ object Recs {
         val because: List<String>,
         val overview: String = "", val genres: List<String> = emptyList(),
         val rating: Double = 0.0, val votes: Int = 0, val network: String = "", val status: String = "",
+        val kind: String = ShowRules.SHOW,
     ) {
-        fun url(): String = "https://simkl.com/tv/$id/$slug"
+        fun url(): String = "https://simkl.com/${ShowRules.pathOf(kind)}/$id/$slug"
     }
 
     // ------------------------------------------------------------------ seeds
@@ -63,7 +64,7 @@ object Recs {
 
     /** The seeds, strongest first: all the negative ones count, plus the best [max] positive ones. */
     fun seeds(shows: List<ShowRules.Show>, now: Long, max: Int = MAX_SEEDS): List<Seed> {
-        val all = shows.map { Seed(it.id, it.title, weight(it, now)) to it }
+        val all = shows.map { Seed(it.id, it.title, weight(it, now), it.kind) to it }
         val pos = all.filter { it.first.weight > 0 }
             .sortedWith(compareByDescending<Pair<Seed, ShowRules.Show>> { it.first.weight }.thenByDescending { it.second.lastWatchedMs }.thenBy { it.second.title.lowercase() })
             .take(max)
@@ -75,8 +76,8 @@ object Recs {
 
     /**
      * Adds up the lists of every seed. [details] maps a seed id to its
-     * GET /tv/{id} record (seeds without one are skipped). [exclude] is the
-     * library: nothing the person already has is suggested.
+     * GET /tv/{id} (or /anime/{id}) record (seeds without one are skipped).
+     * [exclude] is the library plus whatever the person hid: none of it is suggested.
      */
     fun build(seeds: List<Seed>, details: Map<Long, JSONObject>, exclude: Set<Long>, max: Int = 40): List<Rec> {
         class Acc(var score: Double, val because: HashMap<String, Double>, var item: JSONObject)
@@ -90,7 +91,7 @@ object Recs {
                     val id = idOf(it)
                     if (id <= 0 || id in exclude || id == seed.id) continue
                     val add = seed.weight * factor / (1.0 + 0.12 * i)
-                    val a = acc.getOrPut(id) { Acc(0.0, HashMap(), it) }
+                    val a = acc.getOrPut(id) { Acc(0.0, HashMap(), if (it.has("type")) it else JSONObject(it.toString()).put("type", seed.kind)) }
                     a.score += add
                     if (seed.weight > 0) a.because[seed.title] = (a.because[seed.title] ?: 0.0) + add
                 }
@@ -106,15 +107,26 @@ object Recs {
     }
 
     /** Simkl's trending file (an array of show records), minus the library. */
-    fun trending(file: JSONArray?, exclude: Set<Long>, max: Int = 24): List<Rec> {
+    fun trending(file: JSONArray?, exclude: Set<Long>, max: Int = 24, kind: String = ShowRules.SHOW): List<Rec> {
         if (file == null) return emptyList()
         val out = ArrayList<Rec>()
         for (i in 0 until file.length()) {
             val it = file.optJSONObject(i) ?: continue
             val id = idOf(it)
             if (id <= 0 || id in exclude) continue
-            out.add(rec(id, it, (file.length() - i).toDouble(), emptyList()))
+            out.add(rec(id, it, (file.length() - i).toDouble(), emptyList(), kind))
             if (out.size >= max) break
+        }
+        return out
+    }
+
+    /** Several trending lists as one, taking turns from the top of each (TV, movies, anime...). */
+    fun interleave(lists: List<List<Rec>>, max: Int = 30): List<Rec> {
+        val out = ArrayList<Rec>()
+        var i = 0
+        while (out.size < max && lists.any { i < it.size }) {
+            for (l in lists) if (i < l.size && out.size < max) out.add(l[i])
+            i++
         }
         return out
     }
@@ -124,7 +136,9 @@ object Recs {
         return ids.optLong("simkl", ids.optLong("simkl_id", 0L))
     }
 
-    private fun rec(id: Long, o: JSONObject, score: Double, because: List<String>): Rec {
+    private fun rec(id: Long, o: JSONObject, score: Double, because: List<String>, defaultKind: String = ShowRules.SHOW): Rec {
+        // list entries say type "tv" or "anime"; trending files are per type
+        val kind = when (ShowRules.str(o, "type")) { "anime" -> ShowRules.ANIME; "tv", "show" -> ShowRules.SHOW; "movie", "movies" -> ShowRules.MOVIE; else -> defaultKind }
         val ids = o.optJSONObject("ids") ?: JSONObject()
         val simkl = o.optJSONObject("ratings")?.optJSONObject("simkl")
         val imdb = o.optJSONObject("ratings")?.optJSONObject("imdb")
@@ -138,7 +152,7 @@ object Recs {
             overview = ShowRules.str(o, "overview"), genres = genres,
             rating = imdb?.optDouble("rating", 0.0)?.takeIf { it > 0 } ?: simkl?.optDouble("rating", 0.0) ?: 0.0,
             votes = imdb?.optInt("votes", 0)?.takeIf { it > 0 } ?: simkl?.optInt("votes", 0) ?: 0,
-            network = ShowRules.str(o, "network"), status = ShowRules.str(o, "status"),
+            network = ShowRules.str(o, "network"), status = ShowRules.str(o, "status"), kind = kind,
         )
     }
 
@@ -152,7 +166,7 @@ object Recs {
             val keep = JSONArray()
             for (i in 0 until minOf(arr.length(), 30)) {
                 val it = arr.optJSONObject(i) ?: continue
-                keep.put(JSONObject().put("title", ShowRules.str(it, "title")).put("year", it.optInt("year", 0))
+                keep.put(JSONObject().put("title", ShowRules.str(it, "title")).put("year", it.optInt("year", 0)).put("type", ShowRules.str(it, "type"))
                     .put("poster", ShowRules.str(it, "poster")).put("ids", it.optJSONObject("ids") ?: JSONObject()))
             }
             out.put(list, keep)
@@ -165,5 +179,5 @@ object Recs {
         .put("imdb", r.imdb).put("tmdb", r.tmdb).put("tvdb", r.tvdb)
         .put("score", Math.round(r.score * 100) / 100.0).put("because", JSONArray(r.because))
         .put("overview", r.overview).put("genres", JSONArray(r.genres))
-        .put("rating", r.rating).put("votes", r.votes).put("network", r.network).put("status", r.status)
+        .put("rating", r.rating).put("votes", r.votes).put("network", r.network).put("status", r.status).put("kind", r.kind)
 }

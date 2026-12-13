@@ -227,3 +227,11 @@ A show row: `{id, title, year, status, poster, url, imdb, tmdb, tvdb, watched, t
 | `POST /api/shows/{id}/rate` | `rating` 1-10 on Simkl; 0 clears it. Library rows carry `rating`. |
 
 Rec row: `{id, title, year, poster, url, imdb, tmdb, tvdb, score, because: [seed titles], overview, genres, rating, votes, network, status}` (overview, genres and ratings are filled for trending rows; the per-show lists give only title, year, poster and ids).
+
+### Anime, movies and hidden recommendations (app 0.2.12+)
+
+The library, calendar, search, writes and recommendations cover Simkl's three types. Every row, search result and recommendation carries `kind`: `show`, `anime` or `movie`. Anime episodes count straight through (`next.label` is "E13"); a movie has no episodes: `POST /api/shows/{id}/watched` marks it watched (status completed), `/unwatched` takes that back, and its calendar entry (`upcoming`, label "Release") is the release date. `POST /api/shows/add` takes `kind` (default show). Recommendations are one list across all three types, and so is `trending` (TV and movies taking turns, anime too when the library has anime).
+
+| Route | What it does |
+|---|---|
+| `POST /api/shows/recs/{id}/hide` | Never suggest this title again (kept on the Shield; survives rebuilds). `/unhide` brings one back, `POST /api/shows/recs/unhide` all of them. `GET /api/shows/recs` reports `hiddenCount`. |

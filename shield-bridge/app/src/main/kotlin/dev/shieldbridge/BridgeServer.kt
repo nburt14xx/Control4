@@ -74,6 +74,9 @@ import java.util.LinkedHashMap
  *   GET  /api/shows/recs               (0.2.10) recommendations: recs [{id,title,year,poster,because[]}], trending [...]
  *   POST /api/shows/recs/refresh       build them again now
  *   POST /api/shows/{id}/rate          rating=1..10 (0 clears); shows carry "rating"
+ *   POST /api/shows/recs/{id}/hide     (0.2.12) never suggest this one again (/unhide brings it back; /recs/unhide all)
+ *   Rows and results carry kind "show", "anime" or "movie" (0.2.12); POST /add takes kind; a movie's
+ *   /watched and /unwatched need no season/episode
  *
  * If an API key is configured it must arrive as X-Api-Key header or ?key=.
  */
@@ -86,7 +89,7 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
     private val startedAt = System.currentTimeMillis()
 
     companion object {
-        const val VERSION = "0.2.11"
+        const val VERSION = "0.2.12"
         private const val JSON = "application/json; charset=utf-8"
     }
 
@@ -759,6 +762,11 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
                 parts == listOf("summary") -> ok(ShowTracker.summary())
                 parts == listOf("recs") -> ok(ShowTracker.recs())
                 parts == listOf("recs", "refresh") && post -> { ShowTracker.buildRecs(force = true); ok(ShowTracker.recs()) }
+                parts == listOf("recs", "unhide") && post -> { ShowTracker.unhideAll(); ok(ShowTracker.recs()) }
+                parts.size == 3 && parts[0] == "recs" && post && parts[2] in setOf("hide", "unhide") -> {
+                    val id = parts[1].toLongOrNull() ?: return bad("show id is a number", Response.Status.NOT_FOUND)
+                    ShowTracker.hideRec(id, parts[2] == "hide"); ok(ShowTracker.recs())
+                }
                 parts == listOf("config") && post -> {
                     ShowTracker.configure(arg(session, body, "clientId"), arg(session, body, "autoMark"))
                     ok(ShowTracker.state())
@@ -779,7 +787,7 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
                         if (k == "simkl" || k == "tvdb") v.toLongOrNull()?.let { ids.put(k, it) } else ids.put(k, v)
                     }
                     ShowTracker.add(ids, arg(session, body, "title")?.trim().orEmpty(), arg(session, body, "year")?.toIntOrNull() ?: 0,
-                        arg(session, body, "to") ?: "watching")
+                        arg(session, body, "to") ?: "watching", arg(session, body, "kind")?.takeIf { it in ShowRules.KINDS } ?: ShowRules.SHOW)
                     ok(JSONObject().put("added", true))
                 }
                 parts.size == 3 && parts[0] == "pending" && post && parts[2] in setOf("confirm", "dismiss") -> {
@@ -789,10 +797,10 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
                 parts.size == 2 && post -> {
                     val id = parts[0].toLongOrNull() ?: return bad("show id is a number", Response.Status.NOT_FOUND)
                     when (parts[1]) {
-                        "watched" -> { val e = ShowTracker.markWatched(id, episode()); ok(JSONObject().put("marked", e.label())) }
+                        "watched" -> { val e = ShowTracker.markWatched(id, episode()); ok(JSONObject().put("marked", ShowTracker.find(id)?.epLabel(e) ?: e.label())) }
                         "unwatched" -> {
-                            val e = episode() ?: return bad("give season and episode")
-                            ShowTracker.markWatched(id, e, remove = true); ok(JSONObject().put("unmarked", e.label()))
+                            val e = episode() ?: (if (ShowTracker.find(id)?.kind == ShowRules.MOVIE) ShowRules.Episode(0, 0) else null) ?: return bad("give season and episode")
+                            ShowTracker.markWatched(id, e, remove = true); ok(JSONObject().put("unmarked", ShowTracker.find(id)?.epLabel(e) ?: e.label()))
                         }
                         "status" -> { ShowTracker.setStatus(id, arg(session, body, "to") ?: ""); ok(JSONObject().put("status", arg(session, body, "to"))) }
                         "remove" -> { ShowTracker.remove(id); ok(JSONObject().put("removed", id)) }

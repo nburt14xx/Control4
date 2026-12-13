@@ -67,7 +67,7 @@ object ShowTracker {
 
     // auto-mark
     class Pending(val id: String, val showId: Long, val title: String, val poster: String, val episode: ShowRules.Episode?,
-                  val ids: JSONObject, val year: Int, val app: String, val addFirst: Boolean, val atMs: Long)
+                  val ids: JSONObject, val year: Int, val app: String, val addFirst: Boolean, val atMs: Long, val kind: String = ShowRules.SHOW)
     class Mark(val showId: Long, val title: String, val episode: ShowRules.Episode, val atMs: Long, val auto: Boolean, val app: String)
 
     private val pending = ArrayList<Pending>()
@@ -196,7 +196,8 @@ object ShowTracker {
             val act = simkl.activities()
             val all = ShowRules.str(act, "all")
             val tv = act.optJSONObject("tv_shows")?.toString() ?: ""
-            val key = "$all|$tv"
+            val anime = act.optJSONObject("anime")?.toString() ?: ""
+            val key = "$all|$tv|$anime"
             if (!force && key == synchronized(lock) { snapshotAll } && shows.isNotEmpty()) {
                 synchronized(lock) { syncedMs = System.currentTimeMillis(); lastError = "" }
                 return
@@ -224,8 +225,17 @@ object ShowTracker {
 
     private fun fetchCalendar() {
         try {
-            val text = simkl.calendarText()
-            val o = JSONObject(text)
+            // TV, anime and movies are three files; one merged "calendar" array is kept
+            val tv = JSONObject(simkl.calendarText())
+            val merged = tv.optJSONArray("calendar") ?: JSONArray()
+            for (kind in listOf(ShowRules.ANIME, ShowRules.MOVIE)) {
+                try {
+                    val more = JSONObject(simkl.calendarText(kind)).optJSONArray("calendar") ?: JSONArray()
+                    for (i in 0 until more.length()) merged.put(more.get(i))
+                } catch (e: Exception) { Log.w(TAG, "$kind calendar", e) }
+            }
+            val o = JSONObject().put("calendar", merged)
+            val text = o.toString()
             synchronized(lock) { calendar = o; calendarMs = System.currentTimeMillis() }
             try { simkl.file(CAL_FILE).writeText(text) } catch (e: Exception) { }
             prefs().edit().putLong("calendarMs", calendarMs).apply()
@@ -268,12 +278,41 @@ object ShowTracker {
      * trending shows from Simkl's public file. Runs on the tracker thread,
      * or on a request thread for an on-demand refresh; never both at once.
      */
+    // ids the person said "not interested" to: never suggested again (kept in prefs, survives rebuilds)
+    private fun hidden(): MutableSet<Long> {
+        val out = LinkedHashSet<Long>()
+        try { val a = JSONArray(prefs().getString("hiddenRecs", "[]") ?: "[]"); for (i in 0 until a.length()) out.add(a.getLong(i)) } catch (e: Exception) { }
+        return out
+    }
+    private fun saveHidden(set: Set<Long>) = prefs().edit().putString("hiddenRecs", JSONArray(set.toList()).toString()).apply()
+
+    /** Hides one recommendation for good (or, with hide=false, shows it again). The lists are filtered at once. */
+    fun hideRec(id: Long, hide: Boolean = true) {
+        val h = hidden()
+        if (hide) h.add(id) else h.remove(id)
+        saveHidden(h)
+        synchronized(lock) {
+            val d = recsDoc ?: return
+            for (k in listOf("recs", "trending")) {
+                val src = d.optJSONArray(k) ?: continue
+                val keep = JSONArray()
+                for (i in 0 until src.length()) { val o = src.optJSONObject(i) ?: continue; if (o.optLong("id") !in h) keep.put(o) }
+                d.put(k, keep)
+            }
+            d.put("hiddenCount", h.size)
+        }
+        if (!hide) recsWanted = true
+    }
+
+    fun unhideAll() { saveHidden(emptySet()); recsWanted = true }
+
     fun buildRecs(force: Boolean = false) {
         if (!simkl.linked()) return
         synchronized(recsLock) {
             recsWanted = false
             val now = System.currentTimeMillis()
             val lib = synchronized(lock) { shows }
+            val hidden = hidden()
             val seeds = Recs.seeds(lib, now)
             val have = HashMap<Long, JSONObject>()
             var error = ""
@@ -281,7 +320,7 @@ object ShowTracker {
                 val cached = details.optJSONObject(seed.id.toString())
                 if (!force && cached != null && now - cached.optLong("fetchedMs", 0L) < DETAILS_MS) { have[seed.id] = cached; continue }
                 try {
-                    val d = Recs.trimDetails(simkl.showDetails(seed.id)).put("fetchedMs", now)
+                    val d = Recs.trimDetails(simkl.showDetails(seed.id, seed.kind)).put("fetchedMs", now)
                     details.put(seed.id.toString(), d)
                     have[seed.id] = d
                 } catch (e: Exception) {
@@ -294,19 +333,26 @@ object ShowTracker {
             // drop cached records of shows that are no longer seeds, so the file stays small
             val keep = seeds.map { it.id.toString() }.toSet()
             for (k in details.keys().asSequence().toList()) if (k !in keep) details.remove(k)
-            val exclude = lib.map { it.id }.toSet()
+            val exclude = lib.map { it.id }.toSet() + hidden
             val recs = Recs.build(seeds, have, exclude)
-            val trending: JSONArray = try {
-                ShowRules.jsonArray(Recs.trending(simkl.trendingTv(), exclude).map { Recs.toJson(it) })
-            } catch (e: Exception) {
-                Log.w(TAG, "trending", e)
-                if (error.isEmpty()) error = "Simkl trending: " + (e.message ?: "failed").take(160)
-                synchronized(lock) { recsDoc?.optJSONArray("trending") } ?: JSONArray()   // keep last week's list
+            // one trending list: TV and movies taking turns, anime too for someone who tracks anime
+            val kinds = listOf(ShowRules.SHOW, ShowRules.MOVIE) + (if (lib.any { it.kind == ShowRules.ANIME }) listOf(ShowRules.ANIME) else emptyList())
+            var trendingFailed = false
+            val lists = kinds.map { kind ->
+                try { Recs.trending(simkl.trending(kind), exclude, kind = kind) } catch (e: Exception) {
+                    Log.w(TAG, "trending $kind", e)
+                    if (error.isEmpty()) error = "Simkl trending: " + (e.message ?: "failed").take(160)
+                    trendingFailed = true
+                    emptyList()
+                }
             }
+            val trending = if (trendingFailed && lists.all { it.isEmpty() }) synchronized(lock) { recsDoc?.optJSONArray("trending") } ?: JSONArray()   // keep last week's list
+                else ShowRules.jsonArray(Recs.interleave(lists).map { Recs.toJson(it) })
             val doc = JSONObject().put("builtMs", now).put("error", error)
                 .put("seeds", JSONArray(seeds.filter { it.weight > 0 }.map { it.title }))
                 .put("recs", ShowRules.jsonArray(recs.map { Recs.toJson(it) }))
                 .put("trending", trending)
+                .put("hiddenCount", hidden.size)
             synchronized(lock) { recsDoc = doc; recsMs = now }
             try { simkl.file(RECS_FILE).writeText(doc.toString()); simkl.file(DETAILS_FILE).writeText(details.toString()) } catch (e: Exception) { Log.w(TAG, "save recs", e) }
         }
@@ -318,7 +364,7 @@ object ShowTracker {
     fun recs(): JSONObject {
         val d = synchronized(lock) { recsDoc }
         val out = JSONObject().put("linked", simkl.linked()).put("building", d == null && simkl.linked())
-        if (d == null) return out.put("builtMs", 0L).put("seeds", JSONArray()).put("recs", JSONArray()).put("trending", JSONArray()).put("error", "")
+        if (d == null) return out.put("builtMs", 0L).put("seeds", JSONArray()).put("recs", JSONArray()).put("trending", JSONArray()).put("hiddenCount", hidden().size).put("error", "")
         for (k in d.keys()) out.put(k, d.get(k))
         return out
     }
@@ -328,7 +374,7 @@ object ShowTracker {
     /** Rates a show 1-10 on Simkl; 0 clears the rating. */
     fun rate(showId: Long, rating: Int) {
         if (rating !in 0..10) throw Simkl.Failure(400, "rating is 1 to 10, or 0 to clear")
-        simkl.rate(idsOf(showId), rating)
+        simkl.rate(idsOf(showId), rating, find(showId)?.kind ?: ShowRules.SHOW)
         synchronized(lock) { shows = shows.map { if (it.id == showId) it.copy(rating = rating, ratedMs = System.currentTimeMillis()) else it } }
         recsWanted = true
         requestSync()
@@ -391,7 +437,7 @@ object ShowTracker {
         val now = System.currentTimeMillis()
         val list = rows(now).filter { it.isNew(now) }
         val arr = JSONArray()
-        list.forEach { s -> arr.put(JSONObject().put("id", s.id).put("title", s.title).put("label", s.next?.label() ?: "").put("airedMs", s.nextAiredMs)) }
+        list.forEach { s -> arr.put(JSONObject().put("id", s.id).put("title", s.title).put("label", s.next?.let { s.epLabel(it) } ?: "").put("airedMs", s.nextAiredMs)) }
         return synchronized(lock) {
             JSONObject().put("linked", simkl.linked()).put("newCount", list.size).put("new", arr)
                 .put("pendingCount", pending.size).put("syncedMs", syncedMs).put("error", lastError)
@@ -403,7 +449,7 @@ object ShowTracker {
         val a = JSONArray()
         pending.forEach { p ->
             a.put(JSONObject().put("id", p.id).put("showId", p.showId).put("title", p.title).put("poster", p.poster)
-                .put("label", p.episode?.label() ?: "").put("app", p.app).put("add", p.addFirst).put("atMs", p.atMs))
+                .put("label", p.episode?.label(p.kind) ?: "").put("app", p.app).put("add", p.addFirst).put("atMs", p.atMs).put("kind", p.kind))
         }
         return a
     }
@@ -411,25 +457,30 @@ object ShowTracker {
     private fun recentJson(): JSONArray {
         val a = JSONArray()
         recent.forEach { m ->
-            a.put(JSONObject().put("showId", m.showId).put("title", m.title).put("label", m.episode.label())
+            a.put(JSONObject().put("showId", m.showId).put("title", m.title).put("label", m.episode.label(find(m.showId)?.kind ?: ShowRules.SHOW))
                 .put("season", m.episode.season).put("episode", m.episode.number)
                 .put("atMs", m.atMs).put("auto", m.auto).put("app", m.app))
         }
         return a
     }
 
+    /** Simkl's TV results, then anime (anime movies left out), then movies, flagged with kind. */
     fun search(q: String): JSONArray {
-        val src = simkl.search(q)
         val inLib = synchronized(lock) { shows.associateBy { it.id } }
         val out = JSONArray()
-        for (i in 0 until src.length()) {
-            val o = src.optJSONObject(i) ?: continue
-            val ids = o.optJSONObject("ids") ?: continue
-            val id = ids.optLong("simkl_id", ids.optLong("simkl", 0L))
-            if (id <= 0) continue
-            out.put(JSONObject().put("id", id).put("title", ShowRules.str(o, "title")).put("year", o.optInt("year", 0))
-                .put("poster", ShowRules.posterUrl(ShowRules.str(o, "poster")))
-                .put("status", inLib[id]?.status ?: ""))
+        val seen = HashSet<Long>()
+        for (kind in ShowRules.KINDS) {
+            val src = try { simkl.search(q, kind) } catch (e: Exception) { if (kind == ShowRules.SHOW) throw e else JSONArray() }
+            for (i in 0 until src.length()) {
+                val o = src.optJSONObject(i) ?: continue
+                val ids = o.optJSONObject("ids") ?: continue
+                val id = ids.optLong("simkl_id", ids.optLong("simkl", 0L))
+                if (id <= 0 || !seen.add(id)) continue
+                if (kind == ShowRules.ANIME && ShowRules.str(o, "type") == "movie") continue
+                out.put(JSONObject().put("id", id).put("title", ShowRules.str(o, "title")).put("year", o.optInt("year", 0))
+                    .put("poster", ShowRules.posterUrl(ShowRules.str(o, "poster"))).put("kind", kind)
+                    .put("status", inLib[id]?.status ?: ""))
+            }
         }
         return out
     }
@@ -443,8 +494,24 @@ object ShowTracker {
     /** Marks one episode watched (or, with remove, unwatched). Episode null = the show's next one. */
     fun markWatched(showId: Long, ep: ShowRules.Episode?, remove: Boolean = false, auto: Boolean = false, appName: String = ""): ShowRules.Episode {
         val show = find(showId)
+        if (show?.kind == ShowRules.MOVIE) {
+            // a movie: watched or not, no episodes
+            val e = ShowRules.Episode(0, 0)
+            simkl.markMovie(idsOf(showId), System.currentTimeMillis(), remove)
+            synchronized(lock) {
+                if (!remove) {
+                    recent.add(0, Mark(showId, show.title, e, System.currentTimeMillis(), auto, appName))
+                    while (recent.size > 10) recent.removeAt(recent.size - 1)
+                } else recent.removeAll { it.showId == showId }
+                pending.removeAll { it.showId == showId }
+                shows = shows.map { if (it.id == showId) it.copy(status = if (remove) "plantowatch" else "completed", watched = if (remove) 0 else 1, lastWatchedMs = if (remove) 0L else System.currentTimeMillis()) else it }
+            }
+            recsWanted = true
+            requestSync()
+            return e
+        }
         val e = ep ?: show?.next ?: throw Simkl.Failure(400, "no next episode to mark")
-        simkl.markEpisodes(idsOf(showId), listOf(e), System.currentTimeMillis(), remove)
+        simkl.markEpisodes(idsOf(showId), listOf(e), System.currentTimeMillis(), remove, show?.kind ?: ShowRules.SHOW)
         synchronized(lock) {
             if (!remove) {
                 recent.add(0, Mark(showId, show?.title ?: "", e, System.currentTimeMillis(), auto, appName))
@@ -464,23 +531,23 @@ object ShowTracker {
 
     fun setStatus(showId: Long, to: String) {
         if (to !in setOf("watching", "plantowatch", "hold", "dropped", "completed")) throw Simkl.Failure(400, "unknown status $to")
-        simkl.moveTo(idsOf(showId), to)
+        simkl.moveTo(idsOf(showId), to, kind = find(showId)?.kind ?: ShowRules.SHOW)
         synchronized(lock) { shows = shows.map { if (it.id == showId) it.copy(status = to) else it } }
         recsWanted = true
         requestSync()
     }
 
     fun remove(showId: Long) {
-        simkl.removeShow(idsOf(showId))
+        simkl.removeShow(idsOf(showId), find(showId)?.kind ?: ShowRules.SHOW)
         synchronized(lock) { shows = shows.filter { it.id != showId } }
         recsWanted = true
         requestSync()
     }
 
     /** Adds a show by any id Simkl knows (simkl, imdb, tmdb, tvdb), with title and year as a fallback. */
-    fun add(ids: JSONObject, title: String, year: Int, to: String): String {
+    fun add(ids: JSONObject, title: String, year: Int, to: String, kind: String = ShowRules.SHOW): String {
         if (ids.length() == 0 && title.isEmpty()) throw Simkl.Failure(400, "give an id or a title")
-        val r = simkl.moveTo(ids, if (to in setOf("watching", "plantowatch", "hold", "completed")) to else "watching", title, year)
+        val r = simkl.moveTo(ids, if (to in setOf("watching", "plantowatch", "hold", "completed")) to else "watching", title, year, kind)
         requestSync()
         return r
     }
@@ -489,10 +556,10 @@ object ShowTracker {
         val p = synchronized(lock) { pending.firstOrNull { it.id == id } } ?: return false
         if (confirm) {
             if (p.addFirst) {
-                simkl.moveTo(p.ids, "watching", p.title, p.year)
+                simkl.moveTo(p.ids, "watching", p.title, p.year, p.kind)
             }
             val ep = p.episode ?: find(p.showId)?.next ?: throw Simkl.Failure(400, "no episode to mark")
-            simkl.markEpisodes(p.ids, listOf(ep), p.atMs, false)
+            simkl.markEpisodes(p.ids, listOf(ep), p.atMs, false, p.kind)
             synchronized(lock) {
                 recent.add(0, Mark(p.showId, p.title, ep, System.currentTimeMillis(), false, p.app))
                 while (recent.size > 10) recent.removeAt(recent.size - 1)
@@ -544,21 +611,28 @@ object ShowTracker {
                     if (nx != null && (ep.season < nx.season || (ep.season == nx.season && ep.number < nx.number))) return
                     if (nx == null && show.watched > 0 && show.notAired == 0 && show.status == "completed") return
                     if (autoMark() == "auto") markWatched(show.id, ep, auto = true, appName = w.app)
-                    else addPending(show.id, show.title, show.poster, ep, idsOf(show.id), show.year, w.app, false)
+                    else addPending(show.id, show.title, show.poster, ep, idsOf(show.id), show.year, w.app, false, show.kind)
+                }
+                show != null && show.kind == ShowRules.MOVIE -> {
+                    if (show.status == "completed") return
+                    if (autoMark() == "auto") markWatched(show.id, null, auto = true, appName = w.app)
+                    else addPending(show.id, show.title, show.poster, null, idsOf(show.id), show.year, w.app, false, show.kind)
                 }
                 show != null && show.next != null ->
-                    addPending(show.id, show.title, show.poster, null, idsOf(show.id), show.year, w.app, false)
+                    addPending(show.id, show.title, show.poster, null, idsOf(show.id), show.year, w.app, false, show.kind)
                 show == null && ep != null -> {
                     // a show that is not in the library: offer to add it, if Simkl knows the title
                     val name = listOf(w.title, w.subtitle, w.album).firstOrNull { !it.isNullOrBlank() && ShowRules.findEpisode(it) == null } ?: return
-                    val hits = simkl.search(name)
-                    for (i in 0 until minOf(hits.length(), 5)) {
-                        val h = hits.optJSONObject(i) ?: continue
-                        if (!ShowRules.sameTitle(name, ShowRules.str(h, "title"))) continue
-                        val id = h.optJSONObject("ids")?.let { it.optLong("simkl_id", it.optLong("simkl", 0L)) } ?: 0L
-                        if (id <= 0) continue
-                        addPending(id, ShowRules.str(h, "title"), ShowRules.str(h, "poster"), ep, idsOf(id), h.optInt("year", 0), w.app, true)
-                        break
+                    loop@ for (kind in listOf(ShowRules.SHOW, ShowRules.ANIME)) {   // an episode number means a series
+                        val hits = simkl.search(name, kind)
+                        for (i in 0 until minOf(hits.length(), 5)) {
+                            val h = hits.optJSONObject(i) ?: continue
+                            if (!ShowRules.sameTitle(name, ShowRules.str(h, "title"))) continue
+                            val id = h.optJSONObject("ids")?.let { it.optLong("simkl_id", it.optLong("simkl", 0L)) } ?: 0L
+                            if (id <= 0) continue
+                            addPending(id, ShowRules.str(h, "title"), ShowRules.str(h, "poster"), ep, idsOf(id), h.optInt("year", 0), w.app, true, kind)
+                            break@loop
+                        }
                     }
                 }
             }
@@ -568,10 +642,10 @@ object ShowTracker {
         }
     }
 
-    private fun addPending(showId: Long, title: String, poster: String, ep: ShowRules.Episode?, ids: JSONObject, year: Int, appName: String, addFirst: Boolean) {
+    private fun addPending(showId: Long, title: String, poster: String, ep: ShowRules.Episode?, ids: JSONObject, year: Int, appName: String, addFirst: Boolean, kind: String = ShowRules.SHOW) {
         synchronized(lock) {
             if (pending.any { it.showId == showId && it.episode == ep }) return
-            pending.add(0, Pending(Playlists.newId(), showId, title, ShowRules.posterUrl(poster), ep, ids, year, appName, addFirst, System.currentTimeMillis()))
+            pending.add(0, Pending(Playlists.newId(), showId, title, ShowRules.posterUrl(poster), ep, ids, year, appName, addFirst, System.currentTimeMillis(), kind))
             while (pending.size > 8) pending.removeAt(pending.size - 1)
         }
     }

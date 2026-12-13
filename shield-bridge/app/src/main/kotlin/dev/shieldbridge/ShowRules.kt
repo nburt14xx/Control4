@@ -18,8 +18,18 @@ object ShowRules {
     private const val DAY = 24 * 3600_000L
 
     data class Episode(val season: Int, val number: Int) {
-        fun label(): String = "S${season} E${number}"
+        /** "S2 E5"; anime counts episodes straight through, so "E5". */
+        fun label(kind: String = "show"): String = if (kind == ANIME && season <= 1) "E${number}" else "S${season} E${number}"
     }
+
+    const val SHOW = "show"
+    const val ANIME = "anime"
+    const val MOVIE = "movie"
+    val KINDS = listOf(SHOW, ANIME, MOVIE)
+    /** The key of this kind in Simkl's library and write bodies. */
+    fun listKey(kind: String): String = when (kind) { ANIME -> "anime"; MOVIE -> "movies"; else -> "shows" }
+    /** The path segment of this kind on simkl.com and in the API. */
+    fun pathOf(kind: String): String = when (kind) { ANIME -> "anime"; MOVIE -> "movies"; else -> "tv" }
 
     data class Airing(val season: Int, val number: Int, val title: String, val atMs: Long)
 
@@ -49,8 +59,11 @@ object ShowRules {
         /** The person's own 1-10 rating on Simkl, 0 when unrated. */
         val rating: Int = 0,
         val ratedMs: Long = 0L,
+        /** "show" (Simkl's TV type), "anime" or "movie": Simkl keeps them apart in every call. */
+        val kind: String = SHOW,
     ) {
-        fun url(): String = "https://simkl.com/tv/$id/$slug"
+        fun url(): String = "https://simkl.com/${pathOf(kind)}/$id/$slug"
+        fun epLabel(e: Episode): String = if (kind == MOVIE) "Movie" else e.label(kind)
 
         /** An unwatched episode that came out in the last [NEW_DAYS] days. */
         fun isNew(now: Long): Boolean =
@@ -59,19 +72,22 @@ object ShowRules {
 
     // ------------------------------------------------------------------ Simkl library
 
-    /** Rows of GET /sync/all-items/shows (the "shows" array). Movies and anime are not read. */
+    /** Rows of GET /sync/all-items: the "shows", "anime" and "movies" arrays. */
     fun parseLibrary(o: JSONObject?): List<Show> {
-        val arr = o?.optJSONArray("shows") ?: return emptyList()
+        if (o == null) return emptyList()
         val out = ArrayList<Show>()
-        for (i in 0 until arr.length()) {
-            val it = arr.optJSONObject(i) ?: continue
-            parseItem(it)?.let { out.add(it) }
+        for (kind in KINDS) {
+            val arr = o.optJSONArray(listKey(kind)) ?: continue
+            for (i in 0 until arr.length()) {
+                val it = arr.optJSONObject(i) ?: continue
+                parseItem(it, kind)?.let { out.add(it) }
+            }
         }
         return out
     }
 
-    fun parseItem(it: JSONObject): Show? {
-        val show = it.optJSONObject("show") ?: return null
+    fun parseItem(it: JSONObject, kind: String = SHOW): Show? {
+        val show = it.optJSONObject("show") ?: it.optJSONObject("movie") ?: return null
         val ids = show.optJSONObject("ids") ?: JSONObject()
         val id = ids.optLong("simkl", ids.optLong("simkl_id", 0L))
         if (id <= 0) return null
@@ -86,8 +102,9 @@ object ShowRules {
             imdb = str(ids, "imdb"),
             tmdb = str(ids, "tmdb"),
             tvdb = str(ids, "tvdb"),
-            watched = it.optInt("watched_episodes_count", 0),
-            total = it.optInt("total_episodes_count", 0),
+            // a movie is one "episode": watched once completed
+            watched = if (kind == MOVIE) (if (str(it, "status") == "completed") 1 else 0) else it.optInt("watched_episodes_count", 0),
+            total = if (kind == MOVIE) 1 else it.optInt("total_episodes_count", 0),
             notAired = it.optInt("not_aired_episodes_count", 0),
             lastWatchedMs = isoMs(str(it, "last_watched_at")),
             last = parseSxE(str(it, "last_watched")),
@@ -96,13 +113,16 @@ object ShowRules {
             nextAiredMs = info?.let { isoMs(str(it, "date")) } ?: 0L,
             rating = it.optInt("user_rating", 0).coerceIn(0, 10),
             ratedMs = isoMs(str(it, "user_rated_at")),
+            kind = kind,
         )
     }
 
-    /** "S08E03" -> Episode(8, 3). */
+    /** "S08E03" -> Episode(8, 3); anime's "E13" -> Episode(1, 13). */
     fun parseSxE(s: String?): Episode? {
-        val m = Regex("^S(\\d+)E(\\d+)$", RegexOption.IGNORE_CASE).find((s ?: "").trim()) ?: return null
-        return Episode(m.groupValues[1].toInt(), m.groupValues[2].toInt())
+        val t = (s ?: "").trim()
+        Regex("^S(\\d+)E(\\d+)$", RegexOption.IGNORE_CASE).find(t)?.let { return Episode(it.groupValues[1].toInt(), it.groupValues[2].toInt()) }
+        Regex("^E(\\d+)$", RegexOption.IGNORE_CASE).find(t)?.let { return Episode(1, it.groupValues[1].toInt()) }
+        return null
     }
 
     // ------------------------------------------------------------------ calendar
@@ -120,8 +140,11 @@ object ShowRules {
             if (id !in wanted) continue
             val at = isoMs(str(e, "date"))
             if (at <= now) continue
-            val ep = e.optJSONObject("episode") ?: continue
-            val a = Airing(ep.optInt("season", 0), ep.optInt("episode", 0), str(ep, "title"), at)
+            val ep = e.optJSONObject("episode")
+            // the anime calendar has no season (episodes count straight through), specials say season 0;
+            // a movie entry has no episode at all: its release
+            val a = if (ep == null) Airing(0, 0, "", at)
+                else Airing(if (ep.has("season")) ep.optInt("season", 0) else 1, ep.optInt("episode", 0), str(ep, "title"), at)
             val cur = out[id]
             if (cur == null || a.atMs < cur.atMs) out[id] = a
         }
@@ -182,7 +205,7 @@ object ShowRules {
 
     fun toJson(s: Show, now: Long): JSONObject {
         val o = JSONObject()
-            .put("id", s.id).put("title", s.title).put("year", s.year).put("status", s.status)
+            .put("id", s.id).put("title", s.title).put("year", s.year).put("status", s.status).put("kind", s.kind)
             .put("poster", posterUrl(s.poster)).put("url", s.url())
             .put("imdb", s.imdb).put("tmdb", s.tmdb).put("tvdb", s.tvdb)
             .put("watched", s.watched).put("total", s.total).put("notAired", s.notAired)
@@ -191,15 +214,15 @@ object ShowRules {
             .put("rating", s.rating)
             .put("isNew", s.isNew(now))
         s.last?.let {
-            o.put("last", JSONObject().put("season", it.season).put("episode", it.number).put("label", it.label()))
+            o.put("last", JSONObject().put("season", it.season).put("episode", it.number).put("label", s.epLabel(it)))
         }
         s.next?.let {
-            o.put("next", JSONObject().put("season", it.season).put("episode", it.number).put("label", it.label())
+            o.put("next", JSONObject().put("season", it.season).put("episode", it.number).put("label", s.epLabel(it))
                 .put("title", s.nextTitle).put("airedMs", s.nextAiredMs))
         }
         s.upcoming?.let {
             o.put("upcoming", JSONObject().put("season", it.season).put("episode", it.number)
-                .put("label", Episode(it.season, it.number).label()).put("title", it.title).put("atMs", it.atMs))
+                .put("label", if (s.kind == MOVIE) "Release" else s.epLabel(Episode(it.season, it.number))).put("title", it.title).put("atMs", it.atMs))
         }
         return o
     }

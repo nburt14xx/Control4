@@ -25,6 +25,10 @@ class Simkl(private val ctx: Context) {
     companion object {
         const val API = "https://api.simkl.com"
         const val CALENDAR = "https://data.simkl.in/calendar/v2/tv.json"
+        const val CALENDAR_ANIME = "https://data.simkl.in/calendar/v2/anime.json"
+        const val CALENDAR_MOVIES = "https://data.simkl.in/calendar/v2/movies.json"
+        const val TRENDING_ANIME = "https://data.simkl.in/discover/trending/anime/week_100.json"
+        const val TRENDING_MOVIES = "https://data.simkl.in/discover/trending/movies/week_100.json"
         /** This week's most watched shows on Simkl, a public file refreshed daily. */
         const val TRENDING = "https://data.simkl.in/discover/trending/tv/week_100.json"
         const val APP_NAME = "shield-bridge"
@@ -208,43 +212,71 @@ class Simkl(private val ctx: Context) {
 
     fun activities(): JSONObject = JSONObject(get("/sync/activities"))
 
+    /** The TV shows, anime and movies of the library, as one object {shows:[...], anime:[...], movies:[...]}. */
     fun library(): JSONObject {
-        val t = get("/sync/all-items/shows?next_watch_info=yes").trim()
-        // an empty library comes back as null or []
-        return if (t.startsWith("{")) JSONObject(t) else JSONObject()
+        val out = JSONObject()
+        for (key in listOf("shows", "anime", "movies")) {
+            val t = get("/sync/all-items/$key?next_watch_info=yes").trim()
+            // an empty list comes back as null or []
+            val o = if (t.startsWith("{")) JSONObject(t) else JSONObject()
+            out.put(key, o.optJSONArray(key) ?: JSONArray())
+        }
+        return out
     }
 
     fun userSettings(): JSONObject = JSONObject(get("/users/settings"))
 
     /** Calendar file: public, no token; cached by the caller for hours. */
-    fun calendarText(): String = call("GET", CALENDAR, null, false)
+    fun calendarText(kind: String = ShowRules.SHOW): String =
+        call("GET", when (kind) { ShowRules.ANIME -> CALENDAR_ANIME; ShowRules.MOVIE -> CALENDAR_MOVIES; else -> CALENDAR }, null, false)
 
     /** Search is public on Simkl, but a client id can be set to demand a user token on every
      *  request, so the token goes along whenever the user is signed in. */
-    fun search(q: String): JSONArray {
-        val t = get("/search/tv?q=" + enc(q) + "&limit=20", auth = linked()).trim()
+    fun search(q: String, kind: String = ShowRules.SHOW): JSONArray {
+        val t = get("/search/" + (when (kind) { ShowRules.ANIME -> "anime"; ShowRules.MOVIE -> "movie"; else -> "tv" }) + "?q=" + enc(q) + "&limit=20", auth = linked()).trim()
         return if (t.startsWith("[")) JSONArray(t) else JSONArray()
     }
 
     /** Full record of one show (GET /tv/{id}): overview, genres, ratings, and the lists
      *  "users_recommendations" (people who liked this also liked) and "similar". */
-    fun showDetails(simklId: Long): JSONObject = JSONObject(get("/tv/$simklId", auth = linked()).trim().ifEmpty { "{}" })
+    fun showDetails(simklId: Long, kind: String = ShowRules.SHOW): JSONObject =
+        JSONObject(get("/" + ShowRules.pathOf(kind) + "/" + simklId, auth = linked()).trim().ifEmpty { "{}" })
 
-    fun trendingTv(): JSONArray {
-        val t = call("GET", TRENDING, null, false).trim()
+    fun trending(kind: String = ShowRules.SHOW): JSONArray {
+        val t = call("GET", when (kind) { ShowRules.ANIME -> TRENDING_ANIME; ShowRules.MOVIE -> TRENDING_MOVIES; else -> TRENDING }, null, false).trim()
         return if (t.startsWith("[")) JSONArray(t) else JSONArray()
     }
 
     private fun showRef(ids: JSONObject): JSONObject = JSONObject().put("ids", ids)
 
     /** The person's own 1-10 rating of a show; 0 or less removes it. */
-    fun rate(ids: JSONObject, rating: Int): String {
+    fun rate(ids: JSONObject, rating: Int, kind: String = ShowRules.SHOW): String {
         val ref = showRef(ids)
-        if (rating in 1..10) return postJson("/sync/ratings", JSONObject().put("shows", JSONArray().put(ref.put("rating", rating))))
-        return postJson("/sync/ratings/remove", JSONObject().put("shows", JSONArray().put(ref)))
+        val key = ShowRules.listKey(kind)
+        if (rating in 1..10) return postJson("/sync/ratings", JSONObject().put(key, JSONArray().put(ref.put("rating", rating))))
+        return postJson("/sync/ratings/remove", JSONObject().put(key, JSONArray().put(ref)))
     }
 
-    fun markEpisodes(ids: JSONObject, eps: List<ShowRules.Episode>, watchedAtMs: Long, remove: Boolean): String {
+    /** A movie watched (or, with remove, not): one history write without episodes. */
+    fun markMovie(ids: JSONObject, watchedAtMs: Long, remove: Boolean): String {
+        val ref = showRef(ids)
+        if (!remove) ref.put("watched_at", ShowRules.isoUtc(watchedAtMs))
+        return postJson(if (remove) "/sync/history/remove" else "/sync/history", JSONObject().put("movies", JSONArray().put(ref)))
+    }
+
+    fun markEpisodes(ids: JSONObject, eps: List<ShowRules.Episode>, watchedAtMs: Long, remove: Boolean, kind: String = ShowRules.SHOW): String {
+        if (kind == ShowRules.MOVIE) return markMovie(ids, watchedAtMs, remove)
+        val path = if (remove) "/sync/history/remove" else "/sync/history"
+        if (kind == ShowRules.ANIME && eps.all { it.season <= 1 }) {
+            // anime counts episodes straight through: the top-level episodes shorthand
+            val e = JSONArray()
+            eps.forEach { ep ->
+                val o = JSONObject().put("number", ep.number)
+                if (!remove) o.put("watched_at", ShowRules.isoUtc(watchedAtMs))
+                e.put(o)
+            }
+            return postJson(path, JSONObject().put("anime", JSONArray().put(showRef(ids).put("episodes", e))))
+        }
         val seasons = JSONArray()
         eps.groupBy { it.season }.forEach { (season, list) ->
             val e = JSONArray()
@@ -255,20 +287,22 @@ class Simkl(private val ctx: Context) {
             }
             seasons.put(JSONObject().put("number", season).put("episodes", e))
         }
-        val body = JSONObject().put("shows", JSONArray().put(showRef(ids).put("seasons", seasons)))
-        return postJson(if (remove) "/sync/history/remove" else "/sync/history", body)
+        val ref = showRef(ids).put("seasons", seasons)
+        // an anime with TVDB-style seasons (S2 E5): tell Simkl which numbering this is
+        if (kind == ShowRules.ANIME) ref.put("use_tvdb_anime_seasons", true)
+        return postJson(path, JSONObject().put(ShowRules.listKey(kind), JSONArray().put(ref)))
     }
 
-    fun moveTo(ids: JSONObject, to: String, title: String = "", year: Int = 0): String {
+    fun moveTo(ids: JSONObject, to: String, title: String = "", year: Int = 0, kind: String = ShowRules.SHOW): String {
         val ref = showRef(ids)
         if (title.isNotEmpty()) ref.put("title", title)
         if (year > 0) ref.put("year", year)
         // "to" goes on each item: Simkl answers 400 'Missed "to" parameter' to a top-level one
-        return postJson("/sync/add-to-list", JSONObject().put("shows", JSONArray().put(ref.put("to", to))))
+        return postJson("/sync/add-to-list", JSONObject().put(ShowRules.listKey(kind), JSONArray().put(ref.put("to", to))))
     }
 
-    fun removeShow(ids: JSONObject): String =
-        postJson("/sync/history/remove", JSONObject().put("shows", JSONArray().put(showRef(ids))))
+    fun removeShow(ids: JSONObject, kind: String = ShowRules.SHOW): String =
+        postJson("/sync/history/remove", JSONObject().put(ShowRules.listKey(kind), JSONArray().put(showRef(ids))))
 
     // ------------------------------------------------------------- files
 
