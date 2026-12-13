@@ -263,7 +263,8 @@ class Simkl(private val ctx: Context) {
         val ref = showRef(ids)
         if (title.isNotEmpty()) ref.put("title", title)
         if (year > 0) ref.put("year", year)
-        return postJson("/sync/add-to-list", JSONObject().put("to", to).put("shows", JSONArray().put(ref)))
+        // "to" goes on each item: Simkl answers 400 'Missed "to" parameter' to a top-level one
+        return postJson("/sync/add-to-list", JSONObject().put("shows", JSONArray().put(ref.put("to", to))))
     }
 
     fun removeShow(ids: JSONObject): String =
