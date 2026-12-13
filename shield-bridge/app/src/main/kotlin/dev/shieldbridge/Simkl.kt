@@ -217,8 +217,10 @@ class Simkl(private val ctx: Context) {
     /** Calendar file: public, no token; cached by the caller for hours. */
     fun calendarText(): String = call("GET", CALENDAR, null, false)
 
+    /** Search is public on Simkl, but a client id can be set to demand a user token on every
+     *  request, so the token goes along whenever the user is signed in. */
     fun search(q: String): JSONArray {
-        val t = get("/search/tv?q=" + enc(q) + "&limit=20", auth = false).trim()
+        val t = get("/search/tv?q=" + enc(q) + "&limit=20", auth = linked()).trim()
         return if (t.startsWith("[")) JSONArray(t) else JSONArray()
     }
 

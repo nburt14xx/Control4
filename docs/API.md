@@ -197,6 +197,8 @@ title's page), and gives up after 10 minutes.
 
 ## Shows (app 0.2.8+): the Simkl show tracker
 
+App 0.2.9: `/api/shows/search` sends the user token when signed in (some Simkl client ids demand it on every request).
+
 The library lives in the person's Simkl account (free, personal use). The app signs in with Simkl's device flow (a code to enter at simkl.com/pin), keeps a copy of the library in `filesDir/shows-library.json`, syncs it when `GET /sync/activities` says something changed (every 30 min and after each change made here), reads air dates from Simkl's public calendar file every 6 hours, and watches media sessions: a library show that plays to the credits (85 % of a known length, at least 3 min played) is marked watched when its title names the episode (`S2:E5`, `2x05`, `Season 2 Episode 5`); otherwise, or when `autoMark=ask`, a question is queued under `pending`.
 
 | Route | What it does |

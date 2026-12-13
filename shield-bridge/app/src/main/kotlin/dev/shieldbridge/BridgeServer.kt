@@ -83,7 +83,7 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
     private val startedAt = System.currentTimeMillis()
 
     companion object {
-        const val VERSION = "0.2.8"
+        const val VERSION = "0.2.9"
         private const val JSON = "application/json; charset=utf-8"
     }
 
