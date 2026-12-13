@@ -194,3 +194,24 @@ end (or, if the app reports no length, after 15 minutes of watching). Stopping e
 sets `interrupted`; `POST /api/player/resume` reopens the item. If nothing plays 15 s after a launch it
 clicks the focused button once through the text-entry accessibility service (a link that opened the
 title's page), and gives up after 10 minutes.
+
+## Shows (app 0.2.8+): the Simkl show tracker
+
+The library lives in the person's Simkl account (free, personal use). The app signs in with Simkl's device flow (a code to enter at simkl.com/pin), keeps a copy of the library in `filesDir/shows-library.json`, syncs it when `GET /sync/activities` says something changed (every 30 min and after each change made here), reads air dates from Simkl's public calendar file every 6 hours, and watches media sessions: a library show that plays to the credits (85 % of a known length, at least 3 min played) is marked watched when its title names the episode (`S2:E5`, `2x05`, `Season 2 Episode 5`); otherwise, or when `autoMark=ask`, a question is queued under `pending`.
+
+| Route | What it does |
+| - | - |
+| `GET /api/shows` | `{configured, linked, user, link:{state,userCode,url,secondsLeft}, shows:[...], newCount, pending:[...], recent:[...], syncedMs, calendarMs, error, autoMark}`. `?refresh=1` asks for a sync first. |
+| `GET /api/shows/summary` | `{linked, newCount, new:[{id,title,label,airedMs}], pendingCount}` for the driver's poll. |
+| `POST /api/shows/config` | `clientId` (Simkl app, type "TV, devices & command line"; changing it signs out), `autoMark` = `auto`, `ask` or `off`. |
+| `POST /api/shows/link`, `/link/cancel`, `/unlink` | Start the device code (answer carries `link.userCode`), stop waiting, or revoke the Simkl grant. |
+| `POST /api/shows/sync` | Fetch the library again now. |
+| `GET /api/shows/search?q=` | Simkl TV search: `[{id, title, year, poster, status}]` (`status` set when already in the library). |
+| `POST /api/shows/add` | `simkl`, `imdb`, `tmdb` or `tvdb` id (plus `title`, `year` as a fallback), `to` = `watching` (default), `plantowatch`, `hold`, `completed`. |
+| `POST /api/shows/{id}/watched` | `season`, `episode`; without them, the show's next episode. |
+| `POST /api/shows/{id}/unwatched` | `season`, `episode`. |
+| `POST /api/shows/{id}/status` | `to` = `watching`, `plantowatch`, `hold`, `dropped`, `completed`. |
+| `POST /api/shows/{id}/remove` | Removes the show from the Simkl library. |
+| `POST /api/shows/pending/{pid}/confirm` or `/dismiss` | Answers a "did you finish ...?" question. |
+
+A show row: `{id, title, year, status, poster, url, imdb, tmdb, tvdb, watched, total, notAired, aired, lastWatchedMs, isNew, last:{season,episode,label}, next:{season,episode,label,title,airedMs}, upcoming:{season,episode,label,title,atMs}}`. `isNew` = an unwatched episode that aired in the last 7 days. Rows come sorted: new first, then shows with something to watch, then shows waiting for an airing, then the rest.

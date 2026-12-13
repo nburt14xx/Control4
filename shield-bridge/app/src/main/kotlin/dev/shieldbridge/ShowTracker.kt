@@ -1,0 +1,477 @@
+package dev.shieldbridge
+
+import android.content.Context
+import android.util.Log
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * The show tracker (0.2.8): the person's Simkl library on the Shield, with
+ * the next episode of each show, when new ones air, and episodes marked
+ * watched by themselves when they finish playing on the Shield.
+ *
+ *  - Library: GET /sync/all-items/shows, fetched again only when
+ *    /sync/activities says something changed (Simkl's own rule), checked
+ *    every 30 minutes and after every change made here. When an episode airs,
+ *    Simkl moves activities too, so a new episode shows up within the half hour.
+ *  - Air dates: Simkl's public calendar file (yesterday plus 33 days), every 6 hours.
+ *  - Auto-mark: what plays on the Shield (media sessions, as Now Playing) is
+ *    followed; a show from the library that plays to the credits with a
+ *    season and episode in its title is marked watched. When the app does
+ *    not say which episode, or the show is not in the library, the touch
+ *    page asks instead ("pending").
+ *
+ * All of it runs on one background thread started by BridgeService.
+ */
+object ShowTracker {
+
+    private const val TAG = "ShowTracker"
+    private const val SYNC_MS = 30 * 60_000L
+    private const val CALENDAR_MS = 6 * 3600_000L
+    private const val WATCH_TICK_MS = 15_000L
+    private const val GONE_MS = 90_000L
+    private const val LIB_FILE = "shows-library.json"
+    private const val CAL_FILE = "shows-calendar.json"
+
+    private val lock = Any()
+    @Volatile private var started = false
+    private lateinit var app: Context
+    private lateinit var simkl: Simkl
+
+    // library and calendar
+    private var shows: List<ShowRules.Show> = emptyList()
+    private var syncedMs = 0L
+    private var snapshotAll = ""
+    private var calendar: JSONObject? = null
+    private var calendarMs = 0L
+    private var lastError = ""
+    @Volatile private var syncWanted = true
+
+    // sign-in
+    private var device: Simkl.DeviceCode? = null
+    private var deviceNextPollMs = 0L
+    private var deviceInterval = 5
+    private var linkState = "idle"       // idle | pending | expired | error
+    private var linkError = ""
+
+    // auto-mark
+    class Pending(val id: String, val showId: Long, val title: String, val poster: String, val episode: ShowRules.Episode?,
+                  val ids: JSONObject, val year: Int, val app: String, val addFirst: Boolean, val atMs: Long)
+    class Mark(val showId: Long, val title: String, val episode: ShowRules.Episode, val atMs: Long, val auto: Boolean, val app: String)
+
+    private val pending = ArrayList<Pending>()
+    private val recent = ArrayList<Mark>()
+
+    private class Watch(val key: String, val pkg: String, val app: String, val title: String?, val subtitle: String?,
+                        val artist: String?, val album: String?) {
+        var playedMs = 0L
+        var maxPosMs = 0L
+        var durationMs = 0L
+        var lastSeenMs = 0L
+        var lastTickMs = 0L
+    }
+    private var watch: Watch? = null
+
+    // ------------------------------------------------------------------ start
+
+    fun start(ctx: Context) {
+        synchronized(lock) {
+            if (started) return
+            started = true
+            app = ctx.applicationContext
+            simkl = Simkl(app)
+            load()
+        }
+        Thread({ loop() }, "show-tracker").apply { isDaemon = true }.start()
+    }
+
+    private fun loop() {
+        var lastWatch = 0L
+        while (true) {
+            try {
+                val now = System.currentTimeMillis()
+                pollLink(now)
+                if (simkl.linked()) {
+                    if (syncWanted || now - syncedMs > SYNC_MS) sync(false)
+                    if (now - calendarMs > CALENDAR_MS) fetchCalendar()
+                    if (now - lastWatch >= WATCH_TICK_MS) { lastWatch = now; watchTick(now) }
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "loop", t)
+            }
+            try { Thread.sleep(2_500L) } catch (e: InterruptedException) { return }
+        }
+    }
+
+    // ------------------------------------------------------------------ settings
+
+    fun configure(clientId: String?, autoMark: String?) {
+        if (clientId != null) {
+            val before = simkl.clientId()
+            simkl.setClientId(clientId)
+            if (before != simkl.clientId()) synchronized(lock) { device = null; linkState = "idle"; shows = emptyList(); snapshotAll = ""; save() }
+        }
+        if (autoMark != null && autoMark in setOf("auto", "ask", "off")) prefs().edit().putString("autoMark", autoMark).apply()
+    }
+
+    private fun prefs() = app.getSharedPreferences("shows", Context.MODE_PRIVATE)
+    private fun autoMark(): String = prefs().getString("autoMark", "auto") ?: "auto"
+
+    // ------------------------------------------------------------------ sign-in
+
+    fun startLink(): JSONObject {
+        if (simkl.clientId().isEmpty()) throw Simkl.Failure(0, "Set the Simkl Client ID first (Shield Stream driver property, or POST /api/shows/config)")
+        val d = simkl.startDevice()
+        synchronized(lock) {
+            device = d
+            deviceInterval = d.intervalS
+            deviceNextPollMs = System.currentTimeMillis() + d.intervalS * 1000L
+            linkState = "pending"
+            linkError = ""
+        }
+        return linkJson()
+    }
+
+    fun cancelLink() = synchronized(lock) { device = null; linkState = "idle" }
+
+    private fun pollLink(now: Long) {
+        val d = synchronized(lock) { if (linkState != "pending") null else device } ?: return
+        if (now < deviceNextPollMs) return
+        // give up a minute before Simkl does: a "no" on the approval page never reaches us
+        if (now > d.expiresAtMs - 60_000L) {
+            synchronized(lock) { linkState = "expired"; device = null }
+            return
+        }
+        val r = try { simkl.pollDevice(d.deviceCode) } catch (e: Exception) {
+            synchronized(lock) { linkState = "error"; linkError = e.message ?: "sign-in failed"; device = null }
+            return
+        }
+        synchronized(lock) {
+            when (r) {
+                "ok" -> { linkState = "idle"; device = null; syncWanted = true; snapshotAll = "" }
+                "slow_down" -> deviceInterval += 5
+                "expired" -> { linkState = "expired"; device = null }
+            }
+            deviceNextPollMs = System.currentTimeMillis() + deviceInterval * 1000L
+        }
+        if (r == "ok") {
+            try { simkl.setUserName(ShowRules.str(simkl.userSettings().optJSONObject("user"), "name")) } catch (e: Exception) { }
+        }
+    }
+
+    fun unlink() {
+        simkl.revoke()
+        synchronized(lock) { shows = emptyList(); snapshotAll = ""; syncedMs = 0L; pending.clear(); recent.clear(); save() }
+    }
+
+    private fun linkJson(): JSONObject = synchronized(lock) {
+        val d = device
+        JSONObject().put("state", linkState).put("error", linkError)
+            .put("userCode", d?.userCode ?: "").put("url", d?.url ?: "https://simkl.com/pin")
+            .put("urlComplete", d?.urlComplete ?: "")
+            .put("secondsLeft", if (d == null) 0 else ((d.expiresAtMs - System.currentTimeMillis()) / 1000L).coerceAtLeast(0))
+    }
+
+    // ------------------------------------------------------------------ sync
+
+    fun requestSync() { syncWanted = true }
+
+    /** Library sync, gated by /sync/activities. force skips the gate. */
+    fun sync(force: Boolean) {
+        syncWanted = false
+        try {
+            val act = simkl.activities()
+            val all = ShowRules.str(act, "all")
+            val tv = act.optJSONObject("tv_shows")?.toString() ?: ""
+            val key = "$all|$tv"
+            if (!force && key == synchronized(lock) { snapshotAll } && shows.isNotEmpty()) {
+                synchronized(lock) { syncedMs = System.currentTimeMillis(); lastError = "" }
+                return
+            }
+            val lib = simkl.library()
+            val list = ShowRules.parseLibrary(lib)
+            synchronized(lock) {
+                shows = list
+                snapshotAll = key
+                syncedMs = System.currentTimeMillis()
+                lastError = ""
+                save(lib)
+            }
+            if (simkl.userName().isEmpty()) {
+                try { simkl.setUserName(ShowRules.str(simkl.userSettings().optJSONObject("user"), "name")) } catch (e: Exception) { }
+            }
+        } catch (e: Exception) {
+            synchronized(lock) { lastError = "Simkl: " + (e.message ?: e.javaClass.simpleName).take(200); syncedMs = System.currentTimeMillis() - SYNC_MS + 5 * 60_000L }
+            Log.w(TAG, "sync failed", e)
+        }
+    }
+
+    private fun fetchCalendar() {
+        try {
+            val text = simkl.calendarText()
+            val o = JSONObject(text)
+            synchronized(lock) { calendar = o; calendarMs = System.currentTimeMillis() }
+            try { simkl.file(CAL_FILE).writeText(text) } catch (e: Exception) { }
+            prefs().edit().putLong("calendarMs", calendarMs).apply()
+        } catch (e: Exception) {
+            synchronized(lock) { calendarMs = System.currentTimeMillis() - CALENDAR_MS + 30 * 60_000L }
+            Log.w(TAG, "calendar failed", e)
+        }
+    }
+
+    private fun load() {
+        try {
+            val f = simkl.file(LIB_FILE)
+            if (f.exists()) {
+                val o = JSONObject(f.readText())
+                shows = ShowRules.parseLibrary(o.optJSONObject("library"))
+                snapshotAll = o.optString("snapshot", "")
+                syncedMs = 0L     // check activities soon after a restart
+            }
+        } catch (e: Exception) { Log.w(TAG, "load library", e) }
+        try {
+            val f = simkl.file(CAL_FILE)
+            if (f.exists()) {
+                calendar = JSONObject(f.readText())
+                calendarMs = prefs().getLong("calendarMs", 0L)
+            }
+        } catch (e: Exception) { Log.w(TAG, "load calendar", e) }
+    }
+
+    private var lastLib: JSONObject? = null
+    private fun save(lib: JSONObject? = null) {
+        if (lib != null) lastLib = lib
+        try {
+            val f = simkl.file(LIB_FILE)
+            if (shows.isEmpty() && lib == null) { f.delete(); return }
+            val o = JSONObject().put("library", lastLib ?: JSONObject()).put("snapshot", snapshotAll)
+            f.writeText(o.toString())
+        } catch (e: Exception) { Log.w(TAG, "save", e) }
+    }
+
+    // ------------------------------------------------------------------ reading
+
+    private fun rows(now: Long): List<ShowRules.Show> = synchronized(lock) {
+        val ids = shows.map { it.id }.toSet()
+        val up = ShowRules.upcoming(calendar, ids, now)
+        ShowRules.sorted(shows.map { s -> up[s.id]?.let { s.copy(upcoming = it) } ?: s }, now)
+    }
+
+    fun state(): JSONObject {
+        val now = System.currentTimeMillis()
+        val list = rows(now)
+        val arr = JSONArray()
+        list.forEach { arr.put(ShowRules.toJson(it, now)) }
+        return synchronized(lock) {
+            JSONObject()
+                .put("configured", simkl.clientId().isNotEmpty())
+                .put("linked", simkl.linked())
+                .put("canWrite", simkl.scope().contains("media:write") || simkl.scope().isEmpty())
+                .put("user", simkl.userName())
+                .put("link", linkJsonUnlocked())
+                .put("shows", arr)
+                .put("newCount", list.count { it.isNew(now) })
+                .put("syncedMs", syncedMs)
+                .put("calendarMs", calendarMs)
+                .put("error", lastError)
+                .put("autoMark", autoMark())
+                .put("pending", pendingJson())
+                .put("recent", recentJson())
+        }
+    }
+
+    private fun linkJsonUnlocked(): JSONObject {
+        val d = device
+        return JSONObject().put("state", linkState).put("error", linkError)
+            .put("userCode", d?.userCode ?: "").put("url", d?.url ?: "https://simkl.com/pin")
+            .put("urlComplete", d?.urlComplete ?: "")
+            .put("secondsLeft", if (d == null) 0 else ((d.expiresAtMs - System.currentTimeMillis()) / 1000L).coerceAtLeast(0))
+    }
+
+    /** Small answer for the driver's programming variables. */
+    fun summary(): JSONObject {
+        val now = System.currentTimeMillis()
+        val list = rows(now).filter { it.isNew(now) }
+        val arr = JSONArray()
+        list.forEach { s -> arr.put(JSONObject().put("id", s.id).put("title", s.title).put("label", s.next?.label() ?: "").put("airedMs", s.nextAiredMs)) }
+        return synchronized(lock) {
+            JSONObject().put("linked", simkl.linked()).put("newCount", list.size).put("new", arr)
+                .put("pendingCount", pending.size).put("syncedMs", syncedMs).put("error", lastError)
+        }
+    }
+
+    private fun pendingJson(): JSONArray {
+        val a = JSONArray()
+        pending.forEach { p ->
+            a.put(JSONObject().put("id", p.id).put("showId", p.showId).put("title", p.title).put("poster", p.poster)
+                .put("label", p.episode?.label() ?: "").put("app", p.app).put("add", p.addFirst).put("atMs", p.atMs))
+        }
+        return a
+    }
+
+    private fun recentJson(): JSONArray {
+        val a = JSONArray()
+        recent.forEach { m ->
+            a.put(JSONObject().put("showId", m.showId).put("title", m.title).put("label", m.episode.label())
+                .put("season", m.episode.season).put("episode", m.episode.number)
+                .put("atMs", m.atMs).put("auto", m.auto).put("app", m.app))
+        }
+        return a
+    }
+
+    fun search(q: String): JSONArray {
+        val src = simkl.search(q)
+        val inLib = synchronized(lock) { shows.associateBy { it.id } }
+        val out = JSONArray()
+        for (i in 0 until src.length()) {
+            val o = src.optJSONObject(i) ?: continue
+            val ids = o.optJSONObject("ids") ?: continue
+            val id = ids.optLong("simkl_id", ids.optLong("simkl", 0L))
+            if (id <= 0) continue
+            out.put(JSONObject().put("id", id).put("title", ShowRules.str(o, "title")).put("year", o.optInt("year", 0))
+                .put("poster", ShowRules.posterUrl(ShowRules.str(o, "poster")))
+                .put("status", inLib[id]?.status ?: ""))
+        }
+        return out
+    }
+
+    // ------------------------------------------------------------------ changes
+
+    private fun idsOf(showId: Long): JSONObject = JSONObject().put("simkl", showId)
+
+    fun find(showId: Long): ShowRules.Show? = synchronized(lock) { shows.firstOrNull { it.id == showId } }
+
+    /** Marks one episode watched (or, with remove, unwatched). Episode null = the show's next one. */
+    fun markWatched(showId: Long, ep: ShowRules.Episode?, remove: Boolean = false, auto: Boolean = false, appName: String = ""): ShowRules.Episode {
+        val show = find(showId)
+        val e = ep ?: show?.next ?: throw Simkl.Failure(400, "no next episode to mark")
+        simkl.markEpisodes(idsOf(showId), listOf(e), System.currentTimeMillis(), remove)
+        synchronized(lock) {
+            if (!remove) {
+                recent.add(0, Mark(showId, show?.title ?: "", e, System.currentTimeMillis(), auto, appName))
+                while (recent.size > 10) recent.removeAt(recent.size - 1)
+            } else {
+                recent.removeAll { it.showId == showId && it.episode == e }
+            }
+            pending.removeAll { it.showId == showId && (it.episode == null || it.episode == e) }
+            // show the change before the next sync comes back
+            if (show != null && !remove && show.next == e) {
+                shows = shows.map { if (it.id == showId) it.copy(last = e, next = null, nextAiredMs = 0L, nextTitle = "", watched = it.watched + 1, lastWatchedMs = System.currentTimeMillis()) else it }
+            }
+        }
+        requestSync()
+        return e
+    }
+
+    fun setStatus(showId: Long, to: String) {
+        if (to !in setOf("watching", "plantowatch", "hold", "dropped", "completed")) throw Simkl.Failure(400, "unknown status $to")
+        simkl.moveTo(idsOf(showId), to)
+        synchronized(lock) { shows = shows.map { if (it.id == showId) it.copy(status = to) else it } }
+        requestSync()
+    }
+
+    fun remove(showId: Long) {
+        simkl.removeShow(idsOf(showId))
+        synchronized(lock) { shows = shows.filter { it.id != showId } }
+        requestSync()
+    }
+
+    /** Adds a show by any id Simkl knows (simkl, imdb, tmdb, tvdb), with title and year as a fallback. */
+    fun add(ids: JSONObject, title: String, year: Int, to: String): String {
+        if (ids.length() == 0 && title.isEmpty()) throw Simkl.Failure(400, "give an id or a title")
+        val r = simkl.moveTo(ids, if (to in setOf("watching", "plantowatch", "hold", "completed")) to else "watching", title, year)
+        requestSync()
+        return r
+    }
+
+    fun resolvePending(id: String, confirm: Boolean): Boolean {
+        val p = synchronized(lock) { pending.firstOrNull { it.id == id } } ?: return false
+        if (confirm) {
+            if (p.addFirst) {
+                simkl.moveTo(p.ids, "watching", p.title, p.year)
+            }
+            val ep = p.episode ?: find(p.showId)?.next ?: throw Simkl.Failure(400, "no episode to mark")
+            simkl.markEpisodes(p.ids, listOf(ep), p.atMs, false)
+            synchronized(lock) {
+                recent.add(0, Mark(p.showId, p.title, ep, System.currentTimeMillis(), false, p.app))
+                while (recent.size > 10) recent.removeAt(recent.size - 1)
+            }
+            requestSync()
+        }
+        synchronized(lock) { pending.removeAll { it.id == id } }
+        return true
+    }
+
+    // ------------------------------------------------------------------ auto-mark
+
+    private fun watchTick(now: Long) {
+        if (autoMark() == "off") { watch = null; return }
+        val info = try { NowPlaying.read(app) } catch (e: Exception) { null }
+        val live = info != null && !info.title.isNullOrBlank() && info.state in setOf("playing", "paused", "buffering", "seeking")
+        val cur = watch
+        if (!live) {
+            if (cur != null && now - cur.lastSeenMs > GONE_MS) { watch = null; finish(cur) }
+            return
+        }
+        info!!
+        val key = "${info.pkg}|${info.title}|${info.subtitle}"
+        var w = cur
+        if (w == null || w.key != key) {
+            if (w != null) finish(w)
+            w = Watch(key, info.pkg, info.app, info.title, info.subtitle, info.artist, info.album).also { it.lastTickMs = now }
+            watch = w
+        }
+        if (info.state == "playing") w.playedMs += (now - w.lastTickMs).coerceIn(0L, 30_000L)
+        w.lastTickMs = now
+        w.lastSeenMs = now
+        if (info.durationMs > 0) w.durationMs = maxOf(w.durationMs, info.durationMs)
+        w.maxPosMs = maxOf(w.maxPosMs, info.positionMs)
+    }
+
+    /** A play ended (another title started, or nothing has played for a while). */
+    private fun finish(w: Watch) {
+        val done = ShowRules.finished(w.maxPosMs, w.durationMs) && w.playedMs >= 3 * 60_000L
+        if (!done) return
+        val lib = synchronized(lock) { shows }
+        val show = ShowRules.matchShow(lib, w.title, w.subtitle, w.album, w.artist)
+        val ep = ShowRules.findEpisode(w.subtitle, w.title, w.album)
+        try {
+            when {
+                show != null && ep != null -> {
+                    // an episode before the next one is a rewatch: leave the history alone
+                    val nx = show.next
+                    if (nx != null && (ep.season < nx.season || (ep.season == nx.season && ep.number < nx.number))) return
+                    if (nx == null && show.watched > 0 && show.notAired == 0 && show.status == "completed") return
+                    if (autoMark() == "auto") markWatched(show.id, ep, auto = true, appName = w.app)
+                    else addPending(show.id, show.title, show.poster, ep, idsOf(show.id), show.year, w.app, false)
+                }
+                show != null && show.next != null ->
+                    addPending(show.id, show.title, show.poster, null, idsOf(show.id), show.year, w.app, false)
+                show == null && ep != null -> {
+                    // a show that is not in the library: offer to add it, if Simkl knows the title
+                    val name = listOf(w.title, w.subtitle, w.album).firstOrNull { !it.isNullOrBlank() && ShowRules.findEpisode(it) == null } ?: return
+                    val hits = simkl.search(name)
+                    for (i in 0 until minOf(hits.length(), 5)) {
+                        val h = hits.optJSONObject(i) ?: continue
+                        if (!ShowRules.sameTitle(name, ShowRules.str(h, "title"))) continue
+                        val id = h.optJSONObject("ids")?.let { it.optLong("simkl_id", it.optLong("simkl", 0L)) } ?: 0L
+                        if (id <= 0) continue
+                        addPending(id, ShowRules.str(h, "title"), ShowRules.str(h, "poster"), ep, idsOf(id), h.optInt("year", 0), w.app, true)
+                        break
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "auto-mark failed", e)
+            synchronized(lock) { lastError = "Auto-mark: " + (e.message ?: "failed").take(160) }
+        }
+    }
+
+    private fun addPending(showId: Long, title: String, poster: String, ep: ShowRules.Episode?, ids: JSONObject, year: Int, appName: String, addFirst: Boolean) {
+        synchronized(lock) {
+            if (pending.any { it.showId == showId && it.episode == ep }) return
+            pending.add(0, Pending(Playlists.newId(), showId, title, ShowRules.posterUrl(poster), ep, ids, year, appName, addFirst, System.currentTimeMillis()))
+            while (pending.size > 8) pending.removeAt(pending.size - 1)
+        }
+    }
+}

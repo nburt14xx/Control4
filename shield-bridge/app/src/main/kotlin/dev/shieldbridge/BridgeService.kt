@@ -66,6 +66,7 @@ class BridgeService : Service() {
             s.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
             server = s
             running = true
+            ShowTracker.start(applicationContext)
             lastError = null
             val addr = NetUtil.localAddresses().firstOrNull() ?: "?"
             updateNotification("Listening on http://$addr:$port")

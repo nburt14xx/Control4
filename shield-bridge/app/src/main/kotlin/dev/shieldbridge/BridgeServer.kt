@@ -55,6 +55,23 @@ import java.util.LinkedHashMap
  *   GET    /api/player                          playlist player state
  *   POST   /api/player/next|previous|resume|stop
  *
+ * Show tracker (0.2.8, Simkl; see ShowTracker.kt):
+ *   GET  /api/shows                    library rows, sign-in state, new-episode count, pending confirmations
+ *                                      (query refresh=1: check Simkl now)
+ *   GET  /api/shows/summary            linked, newCount, new [{id,title,label}], pendingCount
+ *   POST /api/shows/config             clientId, autoMark=auto|ask|off
+ *   POST /api/shows/link               start sign-in: returns userCode and url (simkl.com/pin)
+ *   POST /api/shows/link/cancel        stop waiting for the code
+ *   POST /api/shows/unlink             sign out of Simkl on this Shield
+ *   POST /api/shows/sync               fetch the library again
+ *   GET  /api/shows/search?q=          Simkl TV search
+ *   POST /api/shows/add                simkl | imdb | tmdb | tvdb, title, year, to=watching|plantowatch|hold|completed
+ *   POST /api/shows/{id}/watched       season, episode (default: the next episode)
+ *   POST /api/shows/{id}/unwatched     season, episode
+ *   POST /api/shows/{id}/status        to=watching|plantowatch|hold|dropped|completed
+ *   POST /api/shows/{id}/remove        take it out of the Simkl library
+ *   POST /api/shows/pending/{pid}/confirm | /dismiss
+ *
  * If an API key is configured it must arrive as X-Api-Key header or ?key=.
  */
 class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
@@ -66,7 +83,7 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
     private val startedAt = System.currentTimeMillis()
 
     companion object {
-        const val VERSION = "0.2.7"
+        const val VERSION = "0.2.8"
         private const val JSON = "application/json; charset=utf-8"
     }
 
@@ -113,6 +130,7 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
             uri == "/api/settings/app" -> needPackage(session, body) { Launcher.openAppSettings(ctx, it) }
             uri == "/api/playlists" || uri.startsWith("/api/playlists/") -> playlistRoute(session, body, uri)
             uri == "/api/player" || uri.startsWith("/api/player/") -> playerRoute(session, uri)
+            uri == "/api/shows" || uri.startsWith("/api/shows/") -> showsRoute(session, body, uri)
             else -> json(Response.Status.NOT_FOUND, JSONObject().put("ok", false).put("error", "unknown path $uri"))
         }
     }
@@ -716,6 +734,82 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
             bad(e.message ?: "failed")
         } catch (e: Playlists.Failure) {
             bad(e.message ?: "failed")
+        }
+    }
+
+    // ------------------------------------------------------------- show tracker
+
+    private fun showsRoute(session: IHTTPSession, body: JSONObject, uri: String): Response {
+        val parts = uri.removePrefix("/api/shows").trim('/').split('/').filter { it.isNotEmpty() }
+        val post = session.method == Method.POST || session.method == Method.PUT
+        fun episode(): ShowRules.Episode? {
+            val s = arg(session, body, "season")?.toIntOrNull()
+            val e = arg(session, body, "episode")?.toIntOrNull()
+            return if (s != null && e != null) ShowRules.Episode(s, e) else null
+        }
+        return try {
+            when {
+                parts.isEmpty() -> {
+                    if (param(session, "refresh") == "1") ShowTracker.requestSync()
+                    ok(ShowTracker.state())
+                }
+                parts == listOf("summary") -> ok(ShowTracker.summary())
+                parts == listOf("config") && post -> {
+                    ShowTracker.configure(arg(session, body, "clientId"), arg(session, body, "autoMark"))
+                    ok(ShowTracker.state())
+                }
+                parts == listOf("link") && post -> ok(JSONObject().put("link", ShowTracker.startLink()))
+                parts == listOf("link", "cancel") && post -> { ShowTracker.cancelLink(); ok(ShowTracker.state()) }
+                parts == listOf("unlink") && post -> { ShowTracker.unlink(); ok(ShowTracker.state()) }
+                parts == listOf("sync") && post -> { ShowTracker.sync(true); ok(ShowTracker.state()) }
+                parts == listOf("search") -> {
+                    val q = arg(session, body, "q")?.trim().orEmpty()
+                    if (q.isEmpty()) bad("give q") else ok(JSONObject().put("results", ShowTracker.search(q.take(100))))
+                }
+                parts == listOf("add") && post -> {
+                    val ids = JSONObject()
+                    for (k in listOf("simkl", "imdb", "tmdb", "tvdb")) {
+                        val v = arg(session, body, k)?.trim().orEmpty()
+                        if (v.isEmpty()) continue
+                        if (k == "simkl" || k == "tvdb") v.toLongOrNull()?.let { ids.put(k, it) } else ids.put(k, v)
+                    }
+                    ShowTracker.add(ids, arg(session, body, "title")?.trim().orEmpty(), arg(session, body, "year")?.toIntOrNull() ?: 0,
+                        arg(session, body, "to") ?: "watching")
+                    ok(JSONObject().put("added", true))
+                }
+                parts.size == 3 && parts[0] == "pending" && post && parts[2] in setOf("confirm", "dismiss") -> {
+                    if (!ShowTracker.resolvePending(parts[1], parts[2] == "confirm")) bad("that question has gone", Response.Status.NOT_FOUND)
+                    else ok(ShowTracker.state())
+                }
+                parts.size == 2 && post -> {
+                    val id = parts[0].toLongOrNull() ?: return bad("show id is a number", Response.Status.NOT_FOUND)
+                    when (parts[1]) {
+                        "watched" -> { val e = ShowTracker.markWatched(id, episode()); ok(JSONObject().put("marked", e.label())) }
+                        "unwatched" -> {
+                            val e = episode() ?: return bad("give season and episode")
+                            ShowTracker.markWatched(id, e, remove = true); ok(JSONObject().put("unmarked", e.label()))
+                        }
+                        "status" -> { ShowTracker.setStatus(id, arg(session, body, "to") ?: ""); ok(JSONObject().put("status", arg(session, body, "to"))) }
+                        "remove" -> { ShowTracker.remove(id); ok(JSONObject().put("removed", id)) }
+                        else -> bad("unknown shows path", Response.Status.NOT_FOUND)
+                    }
+                }
+                else -> bad("unknown shows path", Response.Status.NOT_FOUND)
+            }
+        } catch (e: Simkl.Failure) {
+            bad(simklMessage(e))
+        } catch (e: java.io.IOException) {
+            bad("Simkl unreachable: ${e.message}", Response.Status.SERVICE_UNAVAILABLE)
+        }
+    }
+
+    private fun simklMessage(e: Simkl.Failure): String {
+        val m = e.message ?: "failed"
+        val text = try { JSONObject(m).let { o -> o.optString("error_description").ifEmpty { o.optString("message").ifEmpty { o.optString("error") } } } } catch (x: Exception) { m }
+        return when (e.code) {
+            401 -> "Simkl sign-in needed: $text"
+            429 -> "Simkl is busy, try again in a minute"
+            else -> text.ifEmpty { m }
         }
     }
 }
