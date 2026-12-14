@@ -15,8 +15,8 @@ android {
         // Stay on 33: Android 14's foreground-service-type requirement adds
         // nothing for a TV box and would complicate installs on older Shields.
         targetSdk = 33
-        versionCode = 15
-        versionName = "0.2.13"
+        versionCode = 16
+        versionName = "0.2.14"
     }
 
     signingConfigs {

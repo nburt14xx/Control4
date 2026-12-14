@@ -681,7 +681,11 @@ object ShowTracker {
         var w = cur
         if (w == null || w.key != key) {
             if (w != null) finish(w)
-            w = Watch(key, info.pkg, info.app, info.title, info.subtitle, info.artist, info.album).also { it.lastTickMs = now }
+            // a film started from the Internet Archive: VLC reports the file name, the hint names the film
+            val h = Archive.hintFor(info.pkg, now)
+            w = (if (h != null) Watch(key, info.pkg, info.app, h.title, null, null, null)
+                 else Watch(key, info.pkg, info.app, info.title, info.subtitle, info.artist, info.album)).also { it.lastTickMs = now }
+            if (h != null && h.lengthMs > 0) w.durationMs = h.lengthMs
             watch = w
         }
         if (info.state == "playing") w.playedMs += (now - w.lastTickMs).coerceIn(0L, 30_000L)

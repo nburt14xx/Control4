@@ -239,3 +239,13 @@ The library, calendar, search, writes and recommendations cover Simkl's three ty
 ### Write queue and Simkl's allowance (app 0.2.13+)
 
 Simkl allows 1 POST a second and, for a free account, about 500 counted calls a day per user (reset at midnight US Eastern; `GET /tv|anime|movies/{id}`, the calendar and trending files are free). So every change (mark, status, rating, add, remove) is queued on the Shield and answered at once; the queue sends one write a second and retries quietly on `429`/`RATE_LIMIT`. `GET /api/shows` reports `saving` (writes still queued), `quotaLeft` (Simkl's X-RateLimit-Remaining), `quotaUntilMs` (when the daily limit lifts, 0 when fine) and `error` (a refused write, or the limit). The library sync waits 20 s after the last edit, checks `/sync/activities` and fetches only the types that moved; the periodic check is every 45 min and pauses when fewer than 25 calls are left. Search is one call (`/search/all`).
+
+### Internet Archive films (app 0.2.14+)
+
+archive.org's free films, played in VLC. None of these calls touch Simkl.
+
+- `GET /api/archive/search?q=<title>&rows=12` -> `{results:[{id, title, year, lengthSec, length ("1h 36m"), downloads, poster, description}]}`. archive.org advancedsearch, `mediatype:movies`, trailer collections left out, most downloaded first, cached 30 min.
+- `GET /api/archive/<identifier>` -> the file that would play: `{title, year, url, file, format, width, height, sizeMb, lengthSec, mime, player, poster, vlc}` (`vlc`: whether VLC is installed). Best container first (mp4/m4v, then mkv/webm, then the rest), then the tallest picture, then the biggest file; names with "sample"/"trailer" lose.
+- `POST /api/archive/play {id}` -> opens that file in VLC (`org.videolan.vlc`), or in whatever video player handles the file when VLC is missing. Same answer shape as `/api/launch`.
+- `POST /api/launch {intentUri:"archive://<identifier>"}` does the same, so a playlist item with that `intentUri` (and `package` `org.videolan.vlc`) plays from the Archive. The driver builds search results, playlist items and recently played rows with it.
+- The show tracker gets a hint of the film just started (clean title, year, length), so VLC reporting the file name still ends in "Did you finish <film>?" or an auto-mark when the film is in your Simkl movies.

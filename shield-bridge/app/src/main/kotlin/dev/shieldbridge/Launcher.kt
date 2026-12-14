@@ -16,6 +16,8 @@ object Launcher {
     fun canLaunchFromBackground(ctx: Context): Boolean = Settings.canDrawOverlays(ctx)
 
     fun launchIntentUri(ctx: Context, intentUri: String): Result {
+        // archive://<identifier>: an Internet Archive film, resolved to a file and opened in VLC (0.2.14)
+        if (Archive.isArchiveUri(intentUri)) return Archive.play(ctx, Archive.idOf(intentUri))
         val intent = try {
             Intent.parseUri(intentUri, Intent.URI_INTENT_SCHEME)
         } catch (e: URISyntaxException) {

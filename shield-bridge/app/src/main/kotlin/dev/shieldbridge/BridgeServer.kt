@@ -91,7 +91,7 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
     private val startedAt = System.currentTimeMillis()
 
     companion object {
-        const val VERSION = "0.2.13"
+        const val VERSION = "0.2.14"
         private const val JSON = "application/json; charset=utf-8"
     }
 
@@ -139,6 +139,7 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
             uri == "/api/playlists" || uri.startsWith("/api/playlists/") -> playlistRoute(session, body, uri)
             uri == "/api/player" || uri.startsWith("/api/player/") -> playerRoute(session, uri)
             uri == "/api/shows" || uri.startsWith("/api/shows/") -> showsRoute(session, body, uri)
+            uri.startsWith("/api/archive/") -> archiveRoute(session, body, uri)
             else -> json(Response.Status.NOT_FOUND, JSONObject().put("ok", false).put("error", "unknown path $uri"))
         }
     }
@@ -746,6 +747,33 @@ class BridgeServer(private val ctx: Context, port: Int) : NanoHTTPD(port) {
     }
 
     // ------------------------------------------------------------- show tracker
+
+    /** Internet Archive films (0.2.14): search, what would play, play. */
+    private fun archiveRoute(session: IHTTPSession, body: JSONObject, uri: String): Response {
+        val post = session.method == Method.POST
+        val rest = uri.removePrefix("/api/archive/").trim('/')
+        return try {
+            when {
+                rest == "search" -> {
+                    val q = arg(session, body, "q")?.trim().orEmpty()
+                    if (q.isEmpty()) return json(Response.Status.BAD_REQUEST, JSONObject().put("ok", false).put("error", "give q"))
+                    val rows = arg(session, body, "rows")?.toIntOrNull() ?: 12
+                    ok(JSONObject().put("results", Archive.search(q.take(120), rows)))
+                }
+                rest == "play" && post -> {
+                    val id = arg(session, body, "id")?.trim().orEmpty()
+                    if (id.isEmpty()) return json(Response.Status.BAD_REQUEST, JSONObject().put("ok", false).put("error", "give id"))
+                    launched(Archive.play(ctx, id))
+                }
+                rest.isNotEmpty() && !post -> ok(Archive.chosenJson(Archive.choose(rest)).put("vlc", Launcher.isInstalled(ctx, Archive.VLC)))
+                else -> json(Response.Status.NOT_FOUND, JSONObject().put("ok", false).put("error", "unknown path $uri"))
+            }
+        } catch (e: Archive.Failure) {
+            json(if (e.code == 404) Response.Status.NOT_FOUND else Response.Status.INTERNAL_ERROR, JSONObject().put("ok", false).put("error", e.message ?: "archive.org error"))
+        } catch (e: Exception) {
+            json(Response.Status.INTERNAL_ERROR, JSONObject().put("ok", false).put("error", "archive.org not reachable: " + (e.message ?: e.javaClass.simpleName)))
+        }
+    }
 
     private fun showsRoute(session: IHTTPSession, body: JSONObject, uri: String): Response {
         val parts = uri.removePrefix("/api/shows").trim('/').split('/').filter { it.isNotEmpty() }
